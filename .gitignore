@@ -1,0 +1,5 @@
+# Harness runtime files (GOAL.md, PLAN.md, STATUS.md, dod.sh stay tracked as the spec trail)
+.harness/active
+.harness/attempts
+.harness/.approved
+.harness/dod.log
