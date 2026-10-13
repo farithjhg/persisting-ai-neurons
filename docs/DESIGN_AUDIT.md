@@ -7,7 +7,40 @@ AI-NEURON lessons the proposal said it would reuse, the project vision, and the 
 
 ## Summary
 
-Written in step 4, once every requirement has been audited.
+Of the 33 requirements in the original proposal:
+
+| Verdict | Count | Requirements |
+|---|---|---|
+| IMPLEMENTED | 19 | R01–R09, R12–R14, R16, R17, R19–R22, R29 |
+| PARTIAL | 7 | R10, R15, R18, R23, R24, R27, R28 |
+| DIVERGES | 3 | R11, R25, R30 |
+| MISSING | 1 | R26 |
+| DEFERRED | 3 | R31, R32, R33 |
+
+**What matches.** The core of the idea is built as proposed:
+- **Three kinds of memory.** Facts, visits and learned links (R01–R04).
+- **A complete visit.** From arrival to payment, every message is understood, remembered and answered (R05–R09, R12).
+- **The safety line.** Facts are never learned, and learning never overrides an allergy (R13–R14). The bill is a record, not a guess, though money isn't yet exact (R15, partly).
+- **The backend parts.** The graph engine, event log, visit manager, recommendation engine and consolidation (R16, R17, R19–R22).
+- **The vision itself.** Knowledge persists as neurons with every interaction (R29).
+
+**What needs to change.** In priority order:
+
+1. **Personal data reaches the LLM and the disk (R26, MISSING).** A card number a guest types is sent to Claude
+   and written to the event log. This is the most important gap: the proposal said to sanitize before anything
+   reaches an LLM, and payment card data must not be stored.
+2. **Guests can't ask for a person, and the kitchen gets nothing (R24, PARTIAL).** "Can I speak to a human?" isn't
+   understood, and orders produce no kitchen ticket.
+3. **No limit on LLM calls (R27, PARTIAL).** A client that keeps sending messages costs money without bound.
+4. **The service flow is a line, not a graph (R11, DIVERGES; R10, PARTIAL).** Ordering dessert first jumps to the
+   bill, the `next` links are never used, and there's no COFFEE stage.
+5. **Money is stored as floating-point numbers (R15, PARTIAL).**
+6. **Smaller gaps:** no page for the guest's phone (R23), no activity digest (R28), and no replay to an earlier
+   point in time (R18).
+
+Two divergences are deliberate and should stay for now: Claude in the cloud for understanding (R25), and the
+Anthropic SDK in the LLM layer (R30). They're recorded below with what keeping them costs. The three open
+questions (R31–R33) are still open, and the payment one has never been framed as a decision.
 
 ## Method
 
@@ -88,8 +121,139 @@ as it is, the entry says so: "keep as is", with the effort and risk of keeping i
 
 ## Changes needed
 
-Written in step 4.
+Ordered by priority: safety and privacy first. Each entry is sized so a follow-up task can take it on its own.
+
+### 1. R26: mask personal data before it reaches the LLM or the disk
+- **Change:** a sanitizer in a new `waiter_brain/privacy.py`, applied in `Waiter.handle` before the message is
+  understood or stored. It masks card numbers (Luhn-checked digit runs), phone numbers and email addresses, as
+  `[card]`, `[phone]` and `[email]`. The original text is kept nowhere. The LLM request and the utterance node
+  both get the masked text.
+- **Files:** `waiter_brain/privacy.py` (new), `waiter_brain/waiter.py`, `waiter_brain/llm.py`,
+  `tests/test_privacy.py` (new).
+- **Test:** the R26 probe becomes a test: the card number must not appear in the LLM request, in `events.jsonl` or
+  in `snapshot.json`.
+- **Effort:** S. **Risk:** low; the main risk is masking a harmless number, such as a quantity, so digit runs
+  must be long enough and pass the Luhn check before they're treated as a card.
+
+### 2. R24: a staff channel with kitchen tickets and "call a human waiter"
+- **Change:**
+  - A `call_staff` intent, in both the keyword matcher and the LLM schema ("can I speak to someone", "call the
+    waiter"). It sets `needs_staff` with a reason and tells the guest a person is on the way.
+  - Kitchen tickets: each placed order line becomes a `ticket` node with status `new`, `preparing` or `served`.
+  - Staff endpoints, behind the admin token or a separate staff token: `GET /staff/tickets`,
+    `POST /staff/tickets/<id>/served` and `GET /staff/alerts`.
+  - "Served" from the kitchen replaces the simulated preparation time, which stays as the default for simulations.
+- **Files:** `waiter_brain/nlu.py`, `waiter_brain/llm.py`, `waiter_brain/waiter.py`, `waiter_brain/server.py`,
+  `waiter_brain/proactive.py`, tests.
+- **Effort:** M. **Risk:** medium. Proactive timing would depend on staff marking dishes served, so the simulated
+  time must stay as the fallback.
+
+### 3. R27: limit LLM calls
+- **Change:**
+  - A per-visit budget of LLM calls (for example 60), and a per-minute rate limit across the restaurant.
+  - When either is exceeded, the keyword matcher answers and the message is recorded as `fallback`.
+  - A circuit breaker: after several consecutive LLM failures, skip the LLM for a few minutes instead of waiting
+    on each message.
+  - Report the counts in the awareness report.
+- **Files:** `waiter_brain/waiter.py` (the per-visit count: `understand` doesn't receive the visit today),
+  `waiter_brain/llm.py` (rate limit and circuit breaker), `waiter_brain/orchestrator.py`, `tests/test_llm.py`.
+- **Effort:** S. **Risk:** low; the fallback path already exists and is tested.
+
+### 4. R11: navigate the service flow as a graph
+- **Change:**
+  - Replace the numeric stage index with traversal of the `next` links.
+  - Let a course ordered out of turn move the visit to that course's stage without skipping the ones still
+    open. A dessert ordered first should still be followed by "anything else to start with?", not the bill.
+  - Allow loops: a second round of drinks, coffee after dessert.
+  - Keep `order` only for display.
+- **Files:** `waiter_brain/restaurant.py`, `waiter_brain/waiter.py`, `waiter_brain/proactive.py`, tests.
+- **Effort:** M. **Risk:** medium; it changes the core of every visit, and several tests assume today's order.
+  Traversal must skip the inactive `GREETING → DRINKS` link that the v2 upgrade left behind
+  (`waiter_brain/restaurant.py:200`), and the ALLERGIES step must still come first. Do it together with change 5.
+
+### 5. R10: add the COFFEE stage
+- **Change:** a COFFEE stage between DESSERT and BILL, coffee and tea items on the menu, and a proactive
+  "Would you like a coffee?" after dessert. The new items need their ingredient → allergen facts (milk in a
+  latte, for example) so the hard check covers them. Brains already on disk get a knowledge-version 4 upgrade.
+- **Files:** `waiter_brain/restaurant.py`, `waiter_brain/proactive.py`, `tests/test_allergy_greeting.py` (the
+  upgrade), `tests/test_proactive.py` (the bill now follows coffee, not dessert).
+- **Effort:** S. **Risk:** low; tests that expect the bill straight after dessert change.
+
+### 6. R15: store money as whole cents
+- **Change:** prices, `unit_price`, subtotals and totals as integer cents (or `Decimal`), formatted only when
+  shown. Brains already on disk need migrating: the menu (facts), and also visit data already recorded
+  (`unit_price` on order lines, `paid_total`, visits in cold storage). The bill returned by the API changes format.
+- **Files:** `waiter_brain/restaurant.py`, `waiter_brain/waiter.py`, `waiter_brain/orchestrator.py` (stored-away
+  visits), `waiter_brain/admin.py` (add price validation), tests.
+- **Effort:** S–M. **Risk:** low–medium; every place that reads a price must change in the same commit, and API
+  clients see a new bill format.
+
+### 7. R23: a page for the guest's phone
+- **Change:** when a browser opens the QR link (`Accept: text/html`), serve a small chat page from the standard
+  library server. The page polls `/visits/<id>/messages` and posts what the guest types; API clients keep getting
+  JSON. Voice can come later, as speech-to-text in front of the same API.
+- **Files:** `waiter_brain/server.py`, `waiter_brain/static/` (new), `tests/test_server.py`.
+- **Effort:** M. **Risk:** low for the backend. A public page needs care: escape all text, and keep the token in
+  the link only.
+
+### 8. R28: an activity digest
+- **Change:** `GET /admin/digest?since=` and `python3 -m waiter_brain.orchestrator --digest`. A human-readable
+  summary of a period: covers, takings, popular dishes, suggestions accepted and declined, complaints, tables with
+  unconfirmed allergies, and the guest messages that weren't understood (the input for improving the waiter).
+- **Files:** `waiter_brain/orchestrator.py`, `waiter_brain/admin.py`, `tests/test_orchestrator.py`.
+- **Effort:** S. **Risk:** low; it only reads the graph.
+
+### 9. R18: replay to an earlier point in time
+- **Change:** `open_brain(directory, until_seq=…)` or `until_ts=…`, which stops replaying the log there. To keep
+  history through compaction, keep each compacted log segment, after removing what was forgotten, instead of
+  emptying the log.
+- **Files:** `waiter_brain/store.py`, `tests/test_crud.py`.
+- **Effort:** M. **Risk:** medium, because it pulls against forgetting. A forgotten visit must be removed from
+  kept segments too, so replay only ever covers what the brain is still allowed to know.
+
+### 10. R25: keep Claude in the cloud for now, with less data sent
+- **Change:** keep as is for now; it was a decision (see "Intentional divergences"). Two things reduce what
+  leaves the machine: change 1 (masking), and sending fewer past turns (today 6). A local model can later
+  replace Claude behind the same `Understander` interface, with the same validation, fallback and safety net.
+- **Files:** none now; `waiter_brain/llm.py` for the later local model.
+- **Effort:** none to keep; L for a local model. **Risk:** keeping it: guest messages are processed by a third
+  party, which the restaurant's privacy notice must say. A local model: lower accuracy.
+
+### 11. R30: keep the optional Anthropic SDK
+- **Change:** keep as is. The SDK is imported only in the two LLM layers, and only when Claude is used; everything
+  else, including the tests, runs on the standard library. If the no-library rule must hold strictly, replace the
+  two SDK calls with `urllib` requests to the same API.
+- **Files:** none to keep; `waiter_brain/llm.py` and `waiter_brain/customer.py` to replace it.
+- **Effort:** none to keep; S to replace. **Risk:** keeping it: one dependency to update. Replacing it: retries,
+  timeouts and API changes would be ours to maintain.
+
+### 12. R33: decide payment
+- **Change:** decide between a hand-off to the restaurant's payment terminal or provider and bill-only. Then
+  record it in `docs/DESIGN_VALIDATION.md`. Until it's decided, "card" and "cash" close the visit without
+  processing anything.
+- **Files:** `docs/DESIGN_VALIDATION.md`; later `waiter_brain/waiter.py` and `waiter_brain/server.py` for a
+  hand-off.
+- **Effort:** S to decide; M for a hand-off. **Risk:** a hand-off must never put card data through the waiter
+  (see change 1).
 
 ## Intentional divergences
 
-Written in step 4.
+These differ from the proposal because of decisions taken in the session, not by oversight.
+
+| Divergence | Decision | Cost of keeping it |
+|---|---|---|
+| **R25: guest messages are sent to the cloud.** The proposal said raw data stays local. | "Use an LLM for understanding", then cloud first, a local model later. | Guest messages, with the last 6 turns, go to Anthropic. Change 1 masks personal data; `--nlu rules` keeps everything local |
+| **R30: the LLM layers import the Anthropic SDK.** The proposal said no external libraries. | The decision to use an LLM, and the guidance to call Claude through its official SDK. | One optional dependency; replaceable by `urllib` calls (change 11) |
+| **The use case is a restaurant.** The repository's opening pitch is about saving the reasoning behind code written with AI agents. | The user chose the virtual waiter as the use case for the persisting-neurons idea. | The waiter is domain-specific (`waiter_brain/`). The graph, storage and orchestrator would carry over to other domains, but haven't been separated out as a library |
+
+The third row is framing rather than a requirement: the frozen proposal is itself about the waiter, so no
+R01–R33 verdict depends on it. It's recorded so the gap between the repository's opening pitch and its code is
+visible.
+
+**Additions beyond the proposal.** These aren't divergences: they extend it without contradicting any requirement.
+- The waiter asks about allergies at greeting.
+- Proactive service.
+- Seating by QR code.
+- Customer agents for simulation.
+- Full CRUD with an admin API.
+- The memory orchestrator.
