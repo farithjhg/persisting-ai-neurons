@@ -137,5 +137,80 @@ class MaskTest(unittest.TestCase):
         self.assertEqual(mask("hello"), "hello")
 
 
+class WaiterMasksTest(unittest.TestCase):
+    """Nothing a guest types reaches the LLM or the disk unmasked."""
+
+    CARD, PHONE, EMAIL = "4111 1111 1111 1111", "+34 612 345 678", "ana@example.com"
+
+    def setUp(self):
+        import json
+        import tempfile
+        from types import SimpleNamespace
+
+        from waiter_brain import Waiter, open_brain
+        from waiter_brain.llm import LLMUnderstander
+
+        self.dir = tempfile.mkdtemp(prefix="privacy-")
+        self.sent = []
+
+        def create(**req):
+            self.sent.append(json.dumps(req))
+            out = {"intent": "unknown", "items": [], "allergens": [], "kind": "none", "category": "none",
+                   "no_allergies": False, "sentiment": "none"}
+            return SimpleNamespace(stop_reason="end_turn",
+                                   content=[SimpleNamespace(type="text", text=json.dumps(out))])
+
+        self.waiter = Waiter(open_brain(self.dir, durable=False))
+        client = SimpleNamespace(beta=SimpleNamespace(messages=SimpleNamespace(create=create)))
+        self.waiter.nlu = LLMUnderstander(self.waiter.g, client=client)
+        self.vid = self.waiter.open_visit(1).visit_id
+
+    def tearDown(self):
+        import shutil
+        if self.waiter.g.log:
+            self.waiter.g.log.close()
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def disk(self):
+        import os
+        return "".join(open(os.path.join(root, f), encoding="utf-8").read()
+                       for root, _, files in os.walk(self.dir) for f in files)
+
+    def say_secrets(self):
+        self.waiter.handle(self.vid, f"My card is {self.CARD}, call me on {self.PHONE} or {self.EMAIL}")
+
+    def test_the_llm_never_sees_personal_data(self):
+        self.say_secrets()
+        self.waiter.handle(self.vid, "and what did I just say?")  # the history sent to the LLM is masked too
+        self.assertEqual(len(self.sent), 2)
+        for secret in (self.CARD, self.PHONE, self.EMAIL):
+            self.assertFalse(any(secret in r for r in self.sent), secret)
+        self.assertIn("[card]", self.sent[-1])
+
+    def test_the_log_and_snapshot_never_hold_personal_data(self):
+        from waiter_brain.store import compact
+        self.say_secrets()
+        compact(self.waiter.g, self.dir)
+        self.say_secrets()
+        disk = self.disk()
+        for secret in (self.CARD, self.PHONE, self.EMAIL):
+            self.assertNotIn(secret, disk)
+        self.assertIn("[card]", disk)
+        self.assertIn("[email]", disk)
+
+    def test_transcript_shows_the_masked_text(self):
+        self.say_secrets()
+        said = self.waiter.transcript(self.vid)[1][1]
+        self.assertEqual(said, "My card is [card], call me on [phone] or [email]")
+
+    def test_ordinary_ordering_still_works(self):
+        from waiter_brain import Graph, Waiter
+        w = Waiter(Graph())
+        vid = w.open_visit(2).visit_id
+        w.handle(vid, "No allergies")
+        w.handle(vid, "3 Estrellas please")
+        self.assertEqual(w.bill(vid)["lines"][0]["qty"], 3)
+
+
 if __name__ == "__main__":
     unittest.main()

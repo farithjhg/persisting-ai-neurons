@@ -1,5 +1,5 @@
 State: IN_PROGRESS
-Step: 2/6 — Base: claude/amazing-pasteur-96iu4t@47c8856fc58e511fd9f89787a5ece8b4eeb550a1
+Step: 3/6 — Base: claude/amazing-pasteur-96iu4t@47c8856fc58e511fd9f89787a5ece8b4eeb550a1
 Previous task (design audit) COMPLETE; its harness files are in git history at 47c8856.
 Last verify (step 0): dod.sh run before any work — FAILS as expected:
   "DOD FAIL: waiter_brain.privacy.mask is not importable: No module named 'waiter_brain.privacy'"
@@ -34,5 +34,16 @@ Reviewer (step 1, round 3): APPROVE — rejections 2/3 — 0 leaks in 140,000 fu
   (b) the phone pattern over-masks some ordinary text ("2026-10-13 20:30", "Order 12 13 14 15"): errs to privacy;
   (c) the random-context test covers 4-4-4-4 only.
 Step 1 committed.
-Next action: step 2 (mask before understanding and storing) — on hold until the human answers whether to finish,
-  pause or drop this task in favour of the brain-independence review
+Human decision: "Finish the current task" — the brain-independence review starts after this task is COMPLETE.
+Last verify (step 2): 3 new WaiterMasksTest tests FAILED first (LLM request, log+snapshot, transcript), then
+  test_privacy "Ran 22 tests ... OK"; full suite "Ran 135 tests ... OK" twice. Waiter.handle is the only path for
+  guest text into the brain (server POST /visits/<id>/messages calls it; grep shows no other caller of
+  nlu.understand or of _say for the customer).
+Reviewer (step 2): APPROVE — rejections 0/3 — real server driven over HTTP: no card/phone/email in brain/, logs,
+  archive or admin reads; understanding unchanged across 470 literals. Minor issues carried into step 3 (same
+  files): (a) POST /visits stores the "table" value unmasked (a card number there reached events.jsonl);
+  (b) "my card is [card]" is understood as payment and closes the visit at €0.00 (pre-existing, but masking now
+  puts "card" in every card mention). Simulator stdout prints raw simulated text (not the brain's files; no fix).
+Step 2 committed.
+Plan update (step 3): also fix (a) and (b), with tests seen failing first.
+Next action: step 3 (call_staff, plus the two carried-over fixes)

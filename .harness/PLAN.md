@@ -22,6 +22,8 @@ makes it pass. Every step ends with the full suite green.
 - Files: `waiter_brain/nlu.py`, `waiter_brain/llm.py`, `waiter_brain/waiter.py`, `tests/test_kitchen.py` (new),
   `tests/test_nlu.py` (add cases)
 - Verify: new tests fail first, then pass.
+- Added after the step 2 review: mask the `table` value of `POST /visits` / `open_visit`, and don't read a
+  masked `[card]` mention as payment (a visit must not close at €0.00 because a guest mentioned their card).
 
 ## Step 4: kitchen tickets and real serving time
 - What: a ticket node per placed order line (`new`); allergy cancellations set it `cancelled`; transitions

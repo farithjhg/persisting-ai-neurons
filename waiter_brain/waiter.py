@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from . import consolidation
 from .graph import EPISODIC, FACT, LEARNED, edge_key
 from .nlu import RuleBasedUnderstander
+from .privacy import mask
 from .recommender import rank
 from .restaurant import (RESTAURANT_ID, menu_items, seed, stage_for_category, stage_order, stage_prompt, table_by_number,
                          table_by_token)
@@ -104,6 +105,9 @@ class Waiter:
         return sorted(n.id for n in self.g.find(type="visit", status="open"))
 
     def handle(self, vid, text):
+        # Personal data is masked first, so the understanding layer (an LLM), the visit graph and every file
+        # on disk only ever see the masked text.
+        text = mask(text)
         with self.g.lock:
             self._visit(vid)
             intent = self.nlu.understand(text, context=self._context(vid))
