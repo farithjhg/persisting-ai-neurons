@@ -1,0 +1,11 @@
+# Harness runtime files (GOAL.md, PLAN.md, STATUS.md, dod.sh stay tracked as the spec trail)
+.harness/active
+.harness/attempts
+.harness/.approved
+.harness/dod.log
+
+# Python
+__pycache__/
+
+# Local brains created by the server or demo
+brain/
