@@ -6,6 +6,10 @@ from .graph import LEARNED
 ACCEPTED = 0.5    # customer took the waiter's suggestion
 REJECTED = -0.3   # customer declined it
 CO_ORDERED = 0.2  # customer chose the combination on their own
+ORDERED = 0.1     # popularity: someone ordered the item
+LIKED = 0.3       # popularity: positive feedback on the dish
+DISLIKED = -0.5   # popularity: negative feedback on the dish
+RESTAURANT = "restaurant:main"
 
 
 def visit_recommendations(graph, visit_id):
@@ -45,6 +49,14 @@ def consolidate(graph, visit_id):
         for f, d in sorted(pairs - covered):
             new = graph.reinforce(f, "pairs_with", d, CO_ORDERED)
             changes.append((f, d, "co-ordered", new))
+        for item in sorted({i for i, _ in lines}):
+            changes.append((RESTAURANT, item, "ordered", graph.reinforce(RESTAURANT, "popular", item, ORDERED)))
+        for e in graph.out(visit_id, "gave_feedback"):
+            fb = graph.node(e.dst).props
+            if fb.get("item"):
+                delta = LIKED if fb["sentiment"] == "positive" else DISLIKED
+                changes.append((RESTAURANT, fb["item"], fb["sentiment"],
+                                graph.reinforce(RESTAURANT, "popular", fb["item"], delta)))
         graph.set_props(visit_id, consolidated=True)
         return changes
 

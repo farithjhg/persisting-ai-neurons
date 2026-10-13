@@ -2,13 +2,17 @@
 sommelier pairings and the service flow. This is entered by the restaurant,
 never learned from conversations."""
 
+import secrets
+
 from .graph import FACT
 
 RESTAURANT_ID = "restaurant:main"
 
 # Bump when the curated knowledge changes shape, and add an upgrade step below:
 # brains already on disk were seeded with an older version.
-KNOWLEDGE_VERSION = 2
+KNOWLEDGE_VERSION = 3
+
+TABLES = range(1, 13)  # each table has a QR code holding an unguessable token
 
 ALLERGENS = {
     "gluten": ["gluten", "wheat", "celiac", "coeliac"],
@@ -129,7 +133,32 @@ def seed(graph):
                            prompt=prompt, order=i)
             if i:
                 graph.add_edge(f"stage:{STAGES[i - 1][0]}", "next", f"stage:{stage}", FACT)
+        _seed_tables(graph)
     return True
+
+
+def _seed_tables(graph):
+    for n in TABLES:
+        tid = f"table:{n}"
+        if not graph.node(tid):
+            graph.add_node(tid, "table", FACT, number=str(n), token=secrets.token_urlsafe(9))
+            graph.add_edge(RESTAURANT_ID, "has_table", tid, FACT)
+
+
+def table_by_token(graph, token):
+    for t in graph.find(type="table"):
+        if secrets.compare_digest(t.props["token"], token):
+            return t
+    return None
+
+
+def table_by_number(graph, number):
+    return graph.node(f"table:{number}")
+
+
+def qr_payload(graph, number, base_url="http://127.0.0.1:8000"):
+    """What the QR code printed on the table encodes: a link that seats you at that table."""
+    return f"{base_url.rstrip('/')}/t/{table_by_number(graph, number).props['token']}"
 
 
 def stage_order(graph):
@@ -171,5 +200,7 @@ def _upgrade(graph, version):
             graph.add_edge("stage:GREETING", "next", "stage:DRINKS", FACT, active=False)
             graph.add_edge("stage:GREETING", "next", "stage:ALLERGIES", FACT)
             graph.add_edge("stage:ALLERGIES", "next", "stage:DRINKS", FACT)
+        if version < 3:  # v3: tables with QR codes
+            _seed_tables(graph)
         graph.set_props(RESTAURANT_ID, version=KNOWLEDGE_VERSION)
     return True

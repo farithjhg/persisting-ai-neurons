@@ -1,10 +1,14 @@
 """Minimal JSON HTTP API (standard library; only the optional LLM layer needs the Anthropic SDK).
 
+GET  /t/<token>                                  -> QR code scanned: seat the guest (or join the table)
 POST /visits                 {"table": "4"}      -> open a visit, waiter greets
 POST /visits/<id>/messages   {"text": "..."}     -> customer speaks, waiter replies
+GET  /visits/<id>/messages?after=<turn>          -> new messages, including the waiter's proactive ones
 GET  /visits                                     -> open visits
 GET  /visits/<id>                                -> state, transcript, bill
 GET  /brain                                      -> graph stats + learned synapses
+
+A background service loop lets the waiter act on its own (see proactive.py).
 
 Run:  python -m waiter_brain.server --brain ./brain --port 8000            # Claude understands customers
       python -m waiter_brain.server --brain ./brain --port 8000 --nlu rules  # offline keyword matcher
@@ -14,11 +18,16 @@ import argparse
 import json
 import logging
 import re
+import threading
+import time
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from .consolidation import learned_synapses
+from .proactive import tick_all
+from .restaurant import TABLES, qr_payload
 from .store import open_brain
-from .waiter import VisitClosed, Waiter
+from .waiter import UnknownTable, VisitClosed, Waiter
 
 
 def make_handler(waiter):
@@ -42,6 +51,22 @@ def make_handler(waiter):
             return data
 
         def do_GET(self):
+            url = urllib.parse.urlparse(self.path)
+            m = re.fullmatch(r"/t/([\w-]+)", url.path)
+            if m:
+                try:
+                    r = waiter.scan(m.group(1))
+                except UnknownTable:
+                    return self._send(404, {"error": "unknown table"})
+                return self._send(200, r.__dict__)
+            m = re.fullmatch(r"/visits/([\w:]+)/messages", url.path)
+            if m:
+                if waiter.g.node(m.group(1)) is None:
+                    return self._send(404, {"error": "unknown visit"})
+                after = urllib.parse.parse_qs(url.query).get("after", ["0"])[0]
+                if not after.isdigit():
+                    return self._send(400, {"error": "'after' must be a turn number"})
+                return self._send(200, {"messages": waiter.messages_after(m.group(1), int(after))})
             if self.path == "/visits":
                 return self._send(200, {"open": waiter.open_visits()})
             if self.path == "/brain":
@@ -85,16 +110,45 @@ def serve(waiter, host="127.0.0.1", port=8000):
     return ThreadingHTTPServer((host, port), make_handler(waiter))
 
 
+def start_service_loop(waiter, every=1.0):
+    """The waiter walks the floor: every ``every`` seconds it looks at each open table."""
+    stop = threading.Event()
+
+    def loop():
+        while not stop.wait(every):
+            try:
+                tick_all(waiter)
+            except Exception:  # one bad table must not stop service for the others
+                logging.exception("proactive tick failed")
+
+    threading.Thread(target=loop, daemon=True, name="service-loop").start()
+    return stop
+
+
+class ScaledClock:
+    """Simulations only: ``speed`` minutes of restaurant time pass per real minute."""
+
+    def __init__(self, speed):
+        self.speed, self.t0 = speed, time.time()
+
+    def __call__(self):
+        return self.t0 + (time.time() - self.t0) * self.speed
+
+
 def main():
     ap = argparse.ArgumentParser(description="Virtual waiter API")
     ap.add_argument("--brain", default="brain", help="directory holding the brain's event log")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8000)
+    ap.add_argument("--speed", type=float, default=1.0,
+                    help="simulations only: compress time (60 = one restaurant minute per real second)")
+    ap.add_argument("--print-qr", action="store_true", help="print each table's QR payload (staff console)")
     ap.add_argument("--nlu", choices=["llm", "rules"], default="llm",
                     help="llm: Claude understands customers (falls back to rules on errors); rules: offline only")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO)
-    waiter = Waiter(open_brain(args.brain))
+    clock = ScaledClock(args.speed) if args.speed != 1.0 else time.time
+    waiter = Waiter(open_brain(args.brain, clock=clock))
     if args.nlu == "llm":
         try:
             from .llm import LLMUnderstander
@@ -103,6 +157,11 @@ def main():
             raise SystemExit("The LLM layer needs the Anthropic SDK: pip install -r requirements.txt "
                              "(or run with --nlu rules)")
     server = serve(waiter, args.host, args.port)
+    start_service_loop(waiter)
+    if args.print_qr:
+        base = f"http://{args.host}:{server.server_address[1]}"
+        for n in TABLES:
+            print(f"table {n:>2}: {qr_payload(waiter.g, n, base)}")
     print(f"Virtual waiter listening on http://{args.host}:{server.server_address[1]} "
           f"(brain: {args.brain}, understanding: {args.nlu})")
     server.serve_forever()

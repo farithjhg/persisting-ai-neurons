@@ -13,9 +13,10 @@ except ImportError:  # the SDK is only needed for the LLM layer
     anthropic = None
 
 
-def result(intent, items=(), allergens=(), kind="none", category="none", no_allergies=False):
+def result(intent, items=(), allergens=(), kind="none", category="none", no_allergies=False, sentiment="none"):
     return {"intent": intent, "items": [{"item": i, "qty": q} for i, q in items],
-            "allergens": list(allergens), "kind": kind, "category": category, "no_allergies": no_allergies}
+            "allergens": list(allergens), "kind": kind, "category": category, "no_allergies": no_allergies,
+            "sentiment": sentiment}
 
 
 def message(payload, stop_reason="end_turn"):

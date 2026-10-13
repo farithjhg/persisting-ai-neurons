@@ -15,4 +15,15 @@ Customers are understood by Claude through the Anthropic API (`pip install -r re
 credentials such as `ANTHROPIC_API_KEY`). Without it, use `--nlu rules` for the offline keyword matcher.
 The rest of the brain uses only the standard library.
 
+### Simulated customers
+
+`simulate.py` seats customer agents at tables. Each one scans the table's QR code and dines from arrival to payment, while the waiter acts proactively, as a real one would: it comes back to undecided tables, checks on the food, offers another drink, offers dessert once plates are finished and brings up the bill.
+
+```
+python3 simulate.py                          # four personas, offline, simulated time
+python3 simulate.py --llm-customer           # Claude role-plays the guests
+python3 -m waiter_brain.server --speed 60 --print-qr --nlu rules &
+python3 simulate.py --http <a table's QR payload> --speed 60   # a guest over real HTTP
+```
+
 See [docs/DESIGN_VALIDATION.md](docs/DESIGN_VALIDATION.md) for what it proves and the open design questions.

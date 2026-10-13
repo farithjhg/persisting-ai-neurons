@@ -38,6 +38,7 @@ INTENTS = {
     "accept": "agrees to the waiter's pending suggestion without naming an item",
     "reject": "declines the waiter's pending suggestion",
     "skip": "does not want the current course, or wants nothing more",
+    "feedback": "says how the food or drink is (good or bad), e.g. when the waiter checks back",
     "ask_bill": "asks for the bill",
     "pay": "pays or hands over payment",
     "unknown": "anything else",
@@ -58,6 +59,7 @@ Rules:
 - qty is how many of that item; default to 1.
 - kind is "wine" or "beer" when the customer asks about wine or beer specifically, otherwise "none".
 - category is the course or drink type the customer refers to, otherwise "none".
+- sentiment is "positive" or "negative" when the customer gives feedback on the food or service, otherwise "none".
 
 Intents:
 {intents}
@@ -98,8 +100,9 @@ def build_schema(graph):
             "kind": {"type": "string", "enum": ["wine", "beer", "none"]},
             "category": {"type": "string", "enum": ["drink", "starter", "main", "dessert", "none"]},
             "no_allergies": {"type": "boolean"},
+            "sentiment": {"type": "string", "enum": ["positive", "negative", "none"]},
         },
-        "required": ["intent", "items", "allergens", "kind", "category", "no_allergies"],
+        "required": ["intent", "items", "allergens", "kind", "category", "no_allergies", "sentiment"],
         "additionalProperties": False,
     }
 
@@ -109,6 +112,8 @@ def _context_text(context, text):
     lines = [f"Service stage: {ctx.get('stage', 'unknown')}"]
     if ctx.get("allergy_question_open"):
         lines.append("The waiter's open question: does anyone at the table have food allergies or intolerances?")
+    if ctx.get("checking_back"):
+        lines.append("The waiter just asked how the food is.")
     if ctx.get("pending_suggestion"):
         lines.append(f"Waiter's pending suggestion: {ctx['pending_suggestion']}")
     if ctx.get("declared_allergies"):
@@ -186,8 +191,9 @@ class LLMUnderstander(Understander):
                 allergens.append(a)
         kind = data.get("kind") if data.get("kind") in ("wine", "beer") else None
         category = data.get("category") if data.get("category") in ("drink", "starter", "main", "dessert") else None
+        sentiment = data.get("sentiment") if data.get("sentiment") in ("positive", "negative") else None
         return Intent(data["intent"], items, allergens, kind, category, text,
-                      no_allergies=bool(data.get("no_allergies")), source="llm")
+                      no_allergies=bool(data.get("no_allergies")), source="llm", sentiment=sentiment)
 
     @staticmethod
     def _merge_safety(intent, heard):

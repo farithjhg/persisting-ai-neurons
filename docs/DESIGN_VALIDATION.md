@@ -7,7 +7,8 @@ the design is accepted.
 
 ```
 python3 demo.py                                   # 5 nights, 2 restarts, an allergy guest
-python3 -m unittest discover -s tests -t tests    # 59 tests
+python3 -m unittest discover -s tests -t tests    # 81 tests
+python3 simulate.py                               # customer agents dine with the waiter
 python3 demo.py --llm                             # same, with Claude understanding the customers
 python3 -m waiter_brain.server --brain ./brain    # JSON API on :8000 (Claude; --nlu rules for offline)
 ```
@@ -114,6 +115,61 @@ the exact request that goes over the wire. Before relying on it: run
 `python3 demo.py --llm` with credentials, and build a small set of real customer
 phrasings to measure how often the LLM is right.
 
+### 3. Customer agents and a proactive waiter
+
+**Seating by QR code.** Each table has a QR code holding an unguessable token
+(`GET /t/<token>`). Scanning seats the guest at that table. A second phone
+scanning the same table joins the open visit, and the table is free again once
+the bill is paid. Tables were added to brains on disk as knowledge version 3.
+
+**Customer agents** (`waiter_brain/customer.py`, `simulate.py`). An agent has a
+persona and a mind. On each turn it decides to *say* something, *wait* (browse,
+chat, eat) or *leave*.
+
+| Personas | Minds | Channels |
+|---|---|---|
+| `regular`: beer, steak, takes the wine pairing<br>`nut_allergy`: checks every dish<br>`indecisive`: goes quiet and follows advice<br>`unhappy`: the steak arrives cold | `ScriptedMind`: deterministic and offline<br>`LLMMind`: Claude role-plays the persona | `InProcessChannel`: simulated clock, an hour-long dinner in a second<br>`HttpChannel`: a real HTTP client, like the phone that scanned the QR code |
+
+A guest who is ignored for 45 minutes calls the waiter over ("Excuse me, could I
+get the bill?"). The simulator reports each call as a proactivity failure.
+
+**The proactive waiter** (`waiter_brain/proactive.py`). In the server, a service
+loop "walks the floor" every second. Each rule fires only after the table has
+been quiet for a while (it never interrupts) and at most once per visit:
+
+| Rule | What a real waiter does |
+|---|---|
+| `settle_in` | Table hasn't answered the greeting: "No rush. Let me know about allergies and drinks when you're ready." |
+| `help_choose_drink` / `_starter` / `_main` | Table is stuck on a course: suggests something safe and popular. They can just say "yes" |
+| `check_back` | 4 minutes after the main lands: "How is the Ribeye?" Skipped if the guest already said |
+| `refill` | A glass has been empty for 25 minutes during the meal: "Another Malbec?" |
+| `offer_dessert` | Only once the main course is finished. While it's cooking, the waiter says "I'll have that out to you shortly" instead |
+| `offer_bill` | Dessert finished, or dessert offered and left unanswered: "Anything else, or shall I bring the bill?" |
+
+Food has a simulated kitchen (prep and eating times per course); a real
+deployment takes "served" from the kitchen system. Proactive suggestions are
+ordinary recommendations, so a "yes please" is learned from like any other.
+
+**New learned knowledge.** Every order and every comment on a dish adjusts the
+restaurant's `popular` link to it. That's how the waiter can say "a real
+favourite tonight". Comments come from a new `feedback` intent; a complaint
+alerts staff and lowers the dish.
+
+**Bugs the customer agents found (fixed):**
+
+| Found | Fix |
+|---|---|
+| The nut-allergy guest heard "Yes, the brownie contains nuts" and was then left waiting forever | An unsafe answer comes with a safe alternative ("The Lemon Sorbet is safe for you, if you'd like that instead?") |
+| A guest who never answered "another cola?" blocked dessert and the bill for the rest of the evening | Unanswered suggestions lapse after 10 quiet minutes |
+| "The steak is a bit cold" was read as a question about the dish ("is"), so the complaint was lost | A question needs a question mark or a leading question word; feedback is checked first |
+| The waiter asked about dessert right after taking the main course | Dessert is offered after the main is finished |
+| Repeated "no thanks" to wine produced suggestion after suggestion | One alternative at most for a pairing; none for unprompted suggestions ("Of course, take your time.") |
+
+Result: all four personas complete their meal, nobody has to call the waiter,
+the nut-allergy guest is never served nuts, and the complaint reaches staff.
+This holds over real HTTP too, with the server's service loop driving the
+proactive moves.
+
 ## Open questions the design must answer before acceptance
 
 1. ~~**Understanding real customers is the weakest link.**~~ *Decided: an LLM (above).* The keyword matcher
@@ -150,7 +206,7 @@ phrasings to measure how often the LLM is right.
 6. **Kitchen and staff are missing.** Orders should become kitchen tickets, and
    the guest needs a "call a human waiter" handoff. Tax, tips, discounts and
    real payment processing are also absent.
-7. **The service flow is a straight line.** Ordering dessert first jumps
+7. **The service flow is a straight line.** *Partly addressed: proactive rules now add loops (a refill, check-backs).* Ordering dessert first jumps
    straight to BILL. Real service loops: second rounds, coffee, a late
    starter. The flow should be a graph with more transitions.
 8. **Storage growth and deletion.**

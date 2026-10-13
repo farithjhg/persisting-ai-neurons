@@ -15,12 +15,22 @@ from . import consolidation
 from .graph import EPISODIC
 from .nlu import RuleBasedUnderstander
 from .recommender import rank
-from .restaurant import menu_items, seed, stage_for_category, stage_order, stage_prompt
+from .restaurant import (menu_items, seed, stage_for_category, stage_order, stage_prompt, table_by_number,
+                         table_by_token)
 from .safety import allergen_name, allergens_of, allergy_label, conflicts
 
 
 class VisitClosed(Exception):
     pass
+
+
+class UnknownTable(Exception):
+    pass
+
+
+# Simulated kitchen and dining times (minutes). A real deployment gets "served" from the kitchen system.
+PREP_MINUTES = {"drink": 3, "starter": 12, "main": 20, "dessert": 8}
+EAT_MINUTES = {"drink": 0, "starter": 12, "main": 25, "dessert": 10}
 
 
 @dataclass
@@ -49,11 +59,42 @@ class Waiter:
             vid = f"visit:{len(self.g.find(type='visit')) + 1:04d}"
             self.g.add_node(vid, "visit", EPISODIC, table=str(table), stage="GREETING",
                             status="open", turns=0, opened_at=self.g.clock(), allergy_check="pending",
-                            allergy_question_open=True)
+                            allergy_question_open=True, nudges=[])
+            table_node = table_by_number(self.g, table)
+            if table_node:
+                self.g.add_edge(vid, "at_table", table_node.id, EPISODIC)
             text = stage_prompt(self.g, "GREETING") + " " + stage_prompt(self.g, "ALLERGIES")
             self.g.set_props(vid, stage="ALLERGIES")
             self._say(vid, "waiter", text, "open")
             return Reply(text, "ALLERGIES", "open", vid)
+
+    def scan(self, token):
+        """A guest scanned the QR code on a table: seat them, or join the party already there."""
+        with self.g.lock:
+            table = table_by_token(self.g, token)
+            if table is None:
+                raise UnknownTable(token)
+            for e in self.g.inn(table.id, "at_table"):
+                visit = self.g.node(e.src)
+                if visit.props["status"] == "open":
+                    text = "Welcome, you've joined your table. Just tell me whenever you're ready."
+                    self._say(visit.id, "waiter", text, "join")
+                    return Reply(text, visit.props["stage"], "join", visit.id)
+            return self.open_visit(table.props["number"])
+
+    def say_proactively(self, vid, text, rule):
+        """The waiter speaks first, as a real waiter does when coming back to the table."""
+        with self.g.lock:
+            self._visit(vid)
+            self.g.set_props(vid, nudges=self.g.node(vid).props.get("nudges", []) + [rule])
+            self._say(vid, "waiter", text, f"proactive:{rule}")
+            return Reply(text, self._stage(vid), f"proactive:{rule}", vid)
+
+    def messages_after(self, vid, turn):
+        utts = [self.g.node(e.dst) for e in self.g.out(vid, "said")]
+        return [{"turn": u.props["turn"], "speaker": u.props["speaker"], "text": u.props["text"],
+                 "intent": u.props["intent"]}
+                for u in sorted(utts, key=lambda u: u.props["turn"]) if u.props["turn"] > turn]
 
     def open_visits(self):
         return sorted(n.id for n in self.g.find(type="visit", status="open"))
@@ -115,7 +156,10 @@ class Waiter:
         turn = self.g.node(vid).props["turns"] + 1
         self.g.set_props(vid, turns=turn)
         uid = f"{vid}:u{turn:03d}"
-        self.g.add_node(uid, "utterance", EPISODIC, speaker=speaker, text=text, intent=intent, turn=turn, **extra)
+        now = self.g.clock()
+        self.g.set_props(vid, last_activity_at=now)
+        self.g.add_node(uid, "utterance", EPISODIC, speaker=speaker, text=text, intent=intent, turn=turn,
+                        at=now, **extra)
         self.g.add_edge(vid, "said", uid, EPISODIC)
         return uid
 
@@ -129,6 +173,7 @@ class Waiter:
                 suggestion += f" (with the {self._name(pending.props['for_item'])})"
         return {"stage": self._stage(vid), "pending_suggestion": suggestion,
                 "allergy_question_open": bool(self.g.node(vid).props.get("allergy_question_open")),
+                "checking_back": self._last_waiter_intent(vid) == "proactive:check_back",
                 "declared_allergies": [allergen_name(self.g, a) for a in self._allergies(vid)],
                 "recent": self.transcript(vid)[-6:]}
 
@@ -146,6 +191,25 @@ class Waiter:
         if answer.endswith(prompt):
             answer = answer[: -len(prompt)].rstrip()
         return answer + " Before I go on, does anyone at the table have any food allergies or intolerances?"
+
+    def _last_waiter_intent(self, vid):
+        said = [m for m in self.messages_after(vid, 0) if m["speaker"] == "waiter"]
+        return said[-1]["intent"] if said else None
+
+    def course_lines(self, vid, category):
+        return [l for l in self._ordered_lines(vid)
+                if self.g.node(l.props["item"]).props["category"] == category]
+
+    def course_finished_at(self, vid, category):
+        """When the table will have finished eating this course (None if not ordered)."""
+        lines = self.course_lines(vid, category)
+        if not lines:
+            return None
+        return max(l.props["served_at"] for l in lines) + EAT_MINUTES[category] * 60
+
+    def _main_in_progress(self, vid):
+        done = self.course_finished_at(vid, "main")
+        return done is not None and self.g.clock() < done
 
     def _confirm_allergies(self, vid, status):
         self.g.set_props(vid, allergy_check=status, allergy_question_open=False)
@@ -219,15 +283,21 @@ class Waiter:
         if not options:
             return None
         best = options[0]
+        self._suggest_item(vid, best.item, target, score=best.score, prior=best.prior, learned=best.learned)
+        return best
+
+    def _suggest_item(self, vid, item, target=None, **why):
+        """Record a suggestion the customer can answer with "yes" or "no thanks"."""
+        if conflicts(self.g, item, self._allergies(vid)):
+            raise ValueError(f"refusing to suggest {item}: unsafe for this table")
         self._expire_pending(vid)
         rid = f"{vid}:r{len(self._recs(vid)) + 1:03d}"
-        self.g.add_node(rid, "recommendation", EPISODIC, item=best.item, for_item=target,
-                        outcome="pending", score=best.score, prior=best.prior, learned=best.learned)
+        self.g.add_node(rid, "recommendation", EPISODIC, item=item, for_item=target, outcome="pending", **why)
         self.g.add_edge(vid, "recommended", rid, EPISODIC)
-        self.g.add_edge(rid, "suggests", best.item, EPISODIC)
+        self.g.add_edge(rid, "suggests", item, EPISODIC)
         if target:
             self.g.add_edge(rid, "for", target, EPISODIC)
-        return best
+        return rid
 
     def _pitch(self, s, target):
         node = self.g.node(s.item).props
@@ -294,11 +364,18 @@ class Waiter:
     def _on_ask_allergens(self, vid, intent):
         if not intent.items:
             return "Which dish would you like me to check for allergens?"
-        out = []
+        out, tail = [], []
+        alternative_offered = False
         declared = self._allergies(vid)
         for item, _ in intent.items:
             name = self._name(item)
             found = allergens_of(self.g, item)
+            unsafe_for_table = conflicts(self.g, item, declared)
+            if unsafe_for_table and not alternative_offered:
+                alt = self._recommend(vid, None, self.g.node(item).props["category"])
+                alternative_offered = True
+                if alt:
+                    tail.append(f"The {self._name(alt.item)} is safe for you, if you'd like that instead?")
             if not intent.allergens and declared:  # "is this safe for me?"
                 bad = conflicts(self.g, item, declared)
                 labels = ", ".join(allergy_label(self.g, a) for a in declared)
@@ -314,7 +391,7 @@ class Waiter:
                     f"{allergen_name(self.g, a)} (from {', '.join(s)})" for a, s in sorted(found.items())) + ".")
             else:
                 out.append(f"The {name} is free from the major allergens.")
-        return " ".join(out)
+        return " ".join(out + tail)
 
     def _on_declare_allergy(self, vid, intent):
         if not intent.allergens:
@@ -355,8 +432,10 @@ class Waiter:
                 continue
             p = self.g.node(item).props
             lid = f"{vid}:o{len(self.g.out(vid, 'ordered')) + 1:03d}"
+            now = self.g.clock()
             self.g.add_node(lid, "order_line", EPISODIC, item=item, qty=qty, unit_price=p["price"],
-                            stage=self._stage(vid), turn=self.g.node(vid).props["turns"])
+                            stage=self._stage(vid), turn=self.g.node(vid).props["turns"], ordered_at=now,
+                            served_at=now + PREP_MINUTES[p["category"]] * 60)
             self.g.add_edge(vid, "ordered", lid, EPISODIC)
             self.g.add_edge(lid, "of", item, EPISODIC)
             placed.append((item, qty))
@@ -393,7 +472,10 @@ class Waiter:
         stage_cat = self.g.node(f"stage:{self._stage(vid)}").props["category"]
         served = {self.g.node(l.props["item"]).props["category"] for l in self._ordered_lines(vid)}
         prompt_next = changed or (stage_cat and stage_cat not in served)
-        parts.append(stage_prompt(self.g, self._stage(vid)) if prompt_next else "Anything else?")
+        if self._stage(vid) == "DESSERT" and self._main_in_progress(vid):
+            parts.append("I'll have that out to you shortly.")  # dessert is offered after the main course
+        else:
+            parts.append(stage_prompt(self.g, self._stage(vid)) if prompt_next else "Anything else?")
         return " ".join(parts)
 
     def _on_order(self, vid, intent):
@@ -420,10 +502,15 @@ class Waiter:
             return self._on_skip(vid, intent)
         self.g.set_props(pending.id, outcome="rejected")
         target = pending.props["for_item"]
+        if target is None:  # an unprompted suggestion: don't push, let them choose
+            return "Of course, take your time."
+        declined = [r for r in self._recs(vid) if r.props["for_item"] == target and r.props["outcome"] == "rejected"]
         p = self.g.node(pending.props["item"]).props
-        alt = self._recommend(vid, target, p["category"], p["kind"])
-        if alt:
+        alt = self._recommend(vid, target, p["category"], p["kind"]) if len(declined) < 2 else None
+        if alt:  # one alternative at most, like a real waiter
             return "No problem. " + self._pitch(alt, target)
+        if self._stage(vid) == "DESSERT" and self._main_in_progress(vid):
+            return "No problem at all. Your food will be with you shortly."
         return "No problem. " + stage_prompt(self.g, self._stage(vid))
 
     def _on_skip(self, vid, intent):
@@ -436,6 +523,25 @@ class Waiter:
             return self._on_ask_bill(vid, intent)
         self.g.set_props(vid, stage=order[order.index(stage) + 1])
         return "Of course. " + stage_prompt(self.g, self._stage(vid))
+
+    def _on_feedback(self, vid, intent):
+        food = [i for i, _ in intent.items if self.g.node(i).props["category"] in ("starter", "main", "dessert")]
+        eaten = [l.props["item"] for l in self._ordered_lines(vid)
+                 if self.g.node(l.props["item"]).props["category"] != "drink"]
+        dish = food[0] if food else (eaten[-1] if eaten else None)  # most recent dish
+        sentiment = intent.sentiment or "positive"
+        n = len(self.g.out(vid, "gave_feedback")) + 1
+        fid = f"{vid}:f{n:03d}"
+        self.g.add_node(fid, "feedback", EPISODIC, sentiment=sentiment, item=dish, text=intent.text)
+        self.g.add_edge(vid, "gave_feedback", fid, EPISODIC)
+        if dish:
+            self.g.add_edge(fid, "about", dish, EPISODIC)
+        name = f"the {self._name(dish)}" if dish else "everything"
+        if sentiment == "negative":
+            self.g.set_props(vid, needs_staff=True, staff_reason=f"unhappy with {name}: {intent.text}")
+            return (f"I'm so sorry {name} isn't right. I'll let the kitchen know straight away, "
+                    "and our manager will come over to make it right.")
+        return f"Wonderful, I'm so glad you're enjoying {name}! I'll pass that on to the chef."
 
     def _on_ask_bill(self, vid, intent):
         self._expire_pending(vid)
