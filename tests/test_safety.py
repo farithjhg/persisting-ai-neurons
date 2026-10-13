@@ -68,6 +68,12 @@ class AllergyConversationTest(unittest.TestCase):
         self.assertIn("cancelled", r.text)
         self.assertEqual(self.w.bill(self.vid)["total"], 0)
 
+    def test_allergy_mentioned_inside_a_question_is_declared(self):
+        r = self.say("Is the chocolate brownie ok for my nut allergy?")
+        self.assertIn("flagged a nut allergy", r.text)
+        self.assertIn("contains nuts", r.text)
+        self.assertEqual([e.dst for e in self.w.g.out(self.vid, "declares_allergy")], ["allergen:nuts"])
+
     def test_menu_marks_unsafe_items(self):
         self.say("I'm allergic to nuts")
         r = self.say("Can I see the desserts?")

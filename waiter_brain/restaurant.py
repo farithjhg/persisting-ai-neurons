@@ -6,6 +6,10 @@ from .graph import FACT
 
 RESTAURANT_ID = "restaurant:main"
 
+# Bump when the curated knowledge changes shape, and add an upgrade step below:
+# brains already on disk were seeded with an older version.
+KNOWLEDGE_VERSION = 2
+
 ALLERGENS = {
     "gluten": ["gluten", "wheat", "celiac", "coeliac"],
     "shellfish": ["shellfish", "crustacean", "crustaceans"],
@@ -78,7 +82,8 @@ PAIRINGS = {
 
 # Service flow (procedural knowledge): stage -> (category served, prompt)
 STAGES = [
-    ("GREETING", None, "Good evening and welcome! Can I start you off with something to drink?"),
+    ("GREETING", None, "Good evening and welcome!"),
+    ("ALLERGIES", None, "Before we start, does anyone at the table have any food allergies or intolerances?"),
     ("DRINKS", "drink", "What can I get you to drink?"),
     ("STARTERS", "starter", "Would you like a starter to begin with?"),
     ("MAINS", "main", "What would you like for your main course?"),
@@ -93,11 +98,12 @@ def item_id(key):
 
 
 def seed(graph):
-    """Load the curated knowledge once. Idempotent: does nothing if already seeded."""
-    if graph.node(RESTAURANT_ID):
-        return False
+    """Load the curated knowledge once, or upgrade an older brain. Idempotent."""
+    restaurant = graph.node(RESTAURANT_ID)
+    if restaurant:
+        return _upgrade(graph, restaurant.props.get("version", 1))
     with graph.lock:
-        graph.add_node(RESTAURANT_ID, "restaurant", FACT, name="La Neurona")
+        graph.add_node(RESTAURANT_ID, "restaurant", FACT, name="La Neurona", version=KNOWLEDGE_VERSION)
         for key, aliases in ALLERGENS.items():
             graph.add_node(f"allergen:{key}", "allergen", FACT, name=key, aliases=aliases,
                            label=ALLERGY_LABELS.get(key, key))
@@ -149,3 +155,21 @@ def menu_items(graph, category=None, kind=None):
     return [n for n in nodes
             if (category is None or n.props["category"] == category)
             and (kind is None or n.props["kind"] == kind)]
+
+
+def _upgrade(graph, version):
+    if version >= KNOWLEDGE_VERSION:
+        return False
+    with graph.lock:
+        if version < 2:  # v2: the waiter asks about allergies right after greeting
+            for i, (stage, cat, prompt) in enumerate(STAGES):
+                sid = f"stage:{stage}"
+                if graph.node(sid):
+                    graph.set_props(sid, order=i, prompt=prompt)
+                else:
+                    graph.add_node(sid, "stage", FACT, name=stage, category=cat, prompt=prompt, order=i)
+            graph.add_edge("stage:GREETING", "next", "stage:DRINKS", FACT, active=False)
+            graph.add_edge("stage:GREETING", "next", "stage:ALLERGIES", FACT)
+            graph.add_edge("stage:ALLERGIES", "next", "stage:DRINKS", FACT)
+        graph.set_props(RESTAURANT_ID, version=KNOWLEDGE_VERSION)
+    return True

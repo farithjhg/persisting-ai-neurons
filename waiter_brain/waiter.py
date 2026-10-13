@@ -48,11 +48,12 @@ class Waiter:
         with self.g.lock:
             vid = f"visit:{len(self.g.find(type='visit')) + 1:04d}"
             self.g.add_node(vid, "visit", EPISODIC, table=str(table), stage="GREETING",
-                            status="open", turns=0, opened_at=self.g.clock())
-            text = stage_prompt(self.g, "GREETING")
-            self.g.set_props(vid, stage="DRINKS")
+                            status="open", turns=0, opened_at=self.g.clock(), allergy_check="pending",
+                            allergy_question_open=True)
+            text = stage_prompt(self.g, "GREETING") + " " + stage_prompt(self.g, "ALLERGIES")
+            self.g.set_props(vid, stage="ALLERGIES")
             self._say(vid, "waiter", text, "open")
-            return Reply(text, "DRINKS", "open", vid)
+            return Reply(text, "ALLERGIES", "open", vid)
 
     def open_visits(self):
         return sorted(n.id for n in self.g.find(type="visit", status="open"))
@@ -60,11 +61,17 @@ class Waiter:
     def handle(self, vid, text):
         with self.g.lock:
             self._visit(vid)
-            intent = self.nlu.understand(text, context={"stage": self._stage(vid)})
-            utt = self._say(vid, "customer", text, intent.name)
-            for ref in [i for i, _ in intent.items] + intent.allergens:
+            intent = self.nlu.understand(text, context=self._context(vid))
+            utt = self._say(vid, "customer", text, intent.name, source=intent.source)
+            for ref in [i for i, _ in intent.items] + intent.allergens + intent.declare:
                 self.g.add_edge(utt, "mentions", ref, EPISODIC)
-            answer = getattr(self, "_on_" + intent.name)(vid, intent)
+            parts = []
+            if intent.declare and intent.name != "declare_allergy":  # heard alongside another request
+                parts.append(self._declare(vid, intent.declare))
+            elif intent.no_allergies and intent.name != "no_allergies" and not self._allergies(vid):
+                self._confirm_allergies(vid, "none")
+            parts.append(getattr(self, "_on_" + intent.name)(vid, intent))
+            answer = self._remind_allergies(vid, " ".join(parts))
             self._say(vid, "waiter", answer, intent.name)
             v = self.g.node(vid).props
             return Reply(answer, v["stage"], intent.name, vid, v["status"] == "closed")
@@ -104,13 +111,68 @@ class Waiter:
     def _name(self, item):
         return self.g.node(item).props["name"]
 
-    def _say(self, vid, speaker, text, intent):
+    def _say(self, vid, speaker, text, intent, **extra):
         turn = self.g.node(vid).props["turns"] + 1
         self.g.set_props(vid, turns=turn)
         uid = f"{vid}:u{turn:03d}"
-        self.g.add_node(uid, "utterance", EPISODIC, speaker=speaker, text=text, intent=intent, turn=turn)
+        self.g.add_node(uid, "utterance", EPISODIC, speaker=speaker, text=text, intent=intent, turn=turn, **extra)
         self.g.add_edge(vid, "said", uid, EPISODIC)
         return uid
+
+    def _context(self, vid):
+        """What the understanding layer may know about this visit."""
+        pending = self._pending(vid)
+        suggestion = None
+        if pending:
+            suggestion = self._name(pending.props["item"])
+            if pending.props["for_item"]:
+                suggestion += f" (with the {self._name(pending.props['for_item'])})"
+        return {"stage": self._stage(vid), "pending_suggestion": suggestion,
+                "allergy_question_open": bool(self.g.node(vid).props.get("allergy_question_open")),
+                "declared_allergies": [allergen_name(self.g, a) for a in self._allergies(vid)],
+                "recent": self.transcript(vid)[-6:]}
+
+    def _remind_allergies(self, vid, answer):
+        """The table moved on without answering the allergy question: ask once more,
+        instead of the next-course question, so there is only one question on the table."""
+        v = self.g.node(vid).props
+        if v["allergy_check"] != "pending" or v["stage"] == "ALLERGIES":
+            return answer
+        if v.get("allergy_reminded"):
+            self.g.set_props(vid, allergy_question_open=False)  # asked twice; staff see it as unanswered
+            return answer
+        self.g.set_props(vid, allergy_reminded=True, allergy_question_open=True)
+        prompt = stage_prompt(self.g, v["stage"])
+        if answer.endswith(prompt):
+            answer = answer[: -len(prompt)].rstrip()
+        return answer + " Before I go on, does anyone at the table have any food allergies or intolerances?"
+
+    def _confirm_allergies(self, vid, status):
+        self.g.set_props(vid, allergy_check=status, allergy_question_open=False)
+        if self._stage(vid) == "ALLERGIES":
+            self.g.set_props(vid, stage="DRINKS")
+
+    def _declare(self, vid, allergens):
+        new = [a for a in allergens if a not in self._allergies(vid)]
+        for a in new:
+            self.g.add_edge(vid, "declares_allergy", a, EPISODIC)
+        self._confirm_allergies(vid, "declared")
+        names = ", ".join(allergy_label(self.g, a) for a in allergens)
+        text = f"Noted: I've flagged a {names} allergy for your table and informed the kitchen."
+        for line in self._ordered_lines(vid):
+            bad = conflicts(self.g, line.props["item"], allergens)
+            if bad:
+                self.g.set_props(line.id, cancelled=True, cancel_reason="allergy")
+                text += f" Heads-up: {self._conflict_text(line.props['item'], bad)}, so I've cancelled it."
+        return text
+
+    def understanding_stats(self):
+        """How each customer utterance was understood: rules, llm, or fallback after an LLM failure."""
+        counts = {}
+        for n in self.g.find(type="utterance", speaker="customer"):
+            src = n.props.get("source", "rules")
+            counts[src] = counts.get(src, 0) + 1
+        return counts
 
     def _allergies(self, vid):
         return [e.dst for e in self.g.out(vid, "declares_allergy")]
@@ -257,16 +319,16 @@ class Waiter:
     def _on_declare_allergy(self, vid, intent):
         if not intent.allergens:
             return "I'm sorry to hear that. Which allergy should I note for your table?"
-        for a in intent.allergens:
-            self.g.add_edge(vid, "declares_allergy", a, EPISODIC)
-        names = ", ".join(allergy_label(self.g, a) for a in intent.allergens)
-        text = f"Noted: I've flagged a {names} allergy for your table and informed the kitchen."
-        for line in self._ordered_lines(vid):
-            bad = conflicts(self.g, line.props["item"], intent.allergens)
-            if bad:
-                self.g.set_props(line.id, cancelled=True, cancel_reason="allergy")
-                text += f" Heads-up: {self._conflict_text(line.props['item'], bad)}, so I've cancelled it."
-        return text + " " + stage_prompt(self.g, self._stage(vid))
+        return self._declare(vid, intent.allergens) + " " + stage_prompt(self.g, self._stage(vid))
+
+    def _on_no_allergies(self, vid, intent):
+        declared = self._allergies(vid)
+        if declared:  # never let "no allergies" erase an allergy someone already declared
+            labels = ", ".join(allergy_label(self.g, a) for a in declared)
+            return f"Thank you. I'll keep the {labels} allergy on file for your table. " + \
+                stage_prompt(self.g, self._stage(vid))
+        self._confirm_allergies(vid, "none")
+        return "Wonderful, thank you. " + stage_prompt(self.g, self._stage(vid))
 
     def _on_recommend(self, vid, intent):
         stage_cat = self.g.node(f"stage:{self._stage(vid)}").props["category"]
@@ -339,6 +401,8 @@ class Waiter:
 
     def _on_accept(self, vid, intent):
         pending = self._pending(vid)
+        if not pending and self.g.node(vid).props.get("allergy_question_open"):
+            return "Of course. Which allergy or intolerance should I note for your table?"
         if pending:
             return self._after_order(vid, *self._place(vid, [(pending.props["item"], 1)]))
         stage = self._stage(vid)
@@ -350,6 +414,8 @@ class Waiter:
 
     def _on_reject(self, vid, intent):
         pending = self._pending(vid)
+        if not pending and self.g.node(vid).props.get("allergy_question_open"):
+            return self._on_no_allergies(vid, intent)
         if not pending:
             return self._on_skip(vid, intent)
         self.g.set_props(pending.id, outcome="rejected")
@@ -361,6 +427,8 @@ class Waiter:
         return "No problem. " + stage_prompt(self.g, self._stage(vid))
 
     def _on_skip(self, vid, intent):
+        if self.g.node(vid).props.get("allergy_question_open"):
+            return self._on_no_allergies(vid, intent)
         self._expire_pending(vid)
         order = stage_order(self.g)
         stage = self._stage(vid)

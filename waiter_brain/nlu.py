@@ -31,6 +31,9 @@ class Intent:
     kind: str = None                                # wine | beer
     category: str = None                            # drink | starter | main | dessert
     text: str = ""
+    no_allergies: bool = False                      # "nobody has allergies", alongside any intent
+    declare: list = field(default_factory=list)     # allergies to declare in addition to the intent
+    source: str = "rules"                           # rules | llm | fallback
 
 
 class Understander:
@@ -96,19 +99,33 @@ class RuleBasedUnderstander(Understander):
         category = next((CATEGORIES[w] for w in t if w in CATEGORIES), None)
         question = text.strip().endswith("?") or _any(t, ["does", "do", "is", "are", "can", "what", "which"])
 
+        no_allergies = _any(t, ["no allergies", "no allergy", "no food allergies", "nobody is allergic",
+                                "no one is allergic", "none of us", "no intolerances"])
+        if (context or {}).get("allergy_question_open") and not items and not allergens and (
+                t[:1] in (["no"], ["none"], ["nope"], ["nothing"]) or _any(t, ["we re fine", "all good", "we re good"])):
+            no_allergies = True
+
+        allergy_words = not no_allergies and _any(
+            t, ["allergic", "allergy", "allergies", "intolerant", "intolerance", "can t eat", "cannot eat"])
+        # Safety-critical and conservative: any mention of an allergy with a named allergen declares it,
+        # whatever else the sentence asks ("is the brownie ok for my nut allergy?").
+        declare = list(allergens) if allergy_words else []
+
         def intent(name):
-            return Intent(name, items, allergens, kind, category, text)
+            return Intent(name, items, allergens, kind, category, text, no_allergies=no_allergies, declare=declare)
 
         if _any(t, ["card", "cash", "here you go", "paid", "pay now"]):
             return intent("pay")
         if _any(t, ["bill", "check", "pay"]):
             return intent("ask_bill")
-        allergy_words = _any(t, ["allergic", "allergy", "allergies", "intolerant", "can t eat", "cannot eat"])
+        if no_allergies and not items:
+            return intent("no_allergies")
         safety_words = _any(t, ["safe", "suitable", "ok for me", "okay for me", "fine for me"])
         if (_any(t, ["allergen", "allergens", "contain", "contains"])
                 or (items and question and (allergens or allergy_words or safety_words))):
             return intent("ask_allergens")
-        if allergy_words or (allergens and not items and _any(t, ["no", "without", "free"])):
+        if allergy_words or (allergens and not items and (
+                _any(t, ["no", "without", "free"]) or (context or {}).get("allergy_question_open"))):
             return intent("declare_allergy")
         if _any(t, ["recommend", "suggest", "pair", "pairs", "goes well", "go well", "what would you"]):
             return intent("recommend")

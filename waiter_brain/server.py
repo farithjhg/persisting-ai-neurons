@@ -1,4 +1,4 @@
-"""Minimal JSON HTTP API (standard library only).
+"""Minimal JSON HTTP API (standard library; only the optional LLM layer needs the Anthropic SDK).
 
 POST /visits                 {"table": "4"}      -> open a visit, waiter greets
 POST /visits/<id>/messages   {"text": "..."}     -> customer speaks, waiter replies
@@ -6,11 +6,13 @@ GET  /visits                                     -> open visits
 GET  /visits/<id>                                -> state, transcript, bill
 GET  /brain                                      -> graph stats + learned synapses
 
-Run:  python -m waiter_brain.server --brain ./brain --port 8000
+Run:  python -m waiter_brain.server --brain ./brain --port 8000            # Claude understands customers
+      python -m waiter_brain.server --brain ./brain --port 8000 --nlu rules  # offline keyword matcher
 """
 
 import argparse
 import json
+import logging
 import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -44,6 +46,7 @@ def make_handler(waiter):
                 return self._send(200, {"open": waiter.open_visits()})
             if self.path == "/brain":
                 return self._send(200, {"stats": waiter.g.stats(),
+                                        "understanding": waiter.understanding_stats(),
                                         "learned": [list(s) for s in learned_synapses(waiter.g)]})
             m = re.fullmatch(r"/visits/([\w:]+)", self.path)
             if m:
@@ -87,9 +90,21 @@ def main():
     ap.add_argument("--brain", default="brain", help="directory holding the brain's event log")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8000)
+    ap.add_argument("--nlu", choices=["llm", "rules"], default="llm",
+                    help="llm: Claude understands customers (falls back to rules on errors); rules: offline only")
     args = ap.parse_args()
-    server = serve(Waiter(open_brain(args.brain)), args.host, args.port)
-    print(f"Virtual waiter listening on http://{args.host}:{server.server_address[1]} (brain: {args.brain})")
+    logging.basicConfig(level=logging.INFO)
+    waiter = Waiter(open_brain(args.brain))
+    if args.nlu == "llm":
+        try:
+            from .llm import LLMUnderstander
+            waiter.nlu = LLMUnderstander(waiter.g)
+        except ImportError:
+            raise SystemExit("The LLM layer needs the Anthropic SDK: pip install -r requirements.txt "
+                             "(or run with --nlu rules)")
+    server = serve(waiter, args.host, args.port)
+    print(f"Virtual waiter listening on http://{args.host}:{server.server_address[1]} "
+          f"(brain: {args.brain}, understanding: {args.nlu})")
     server.serve_forever()
 
 

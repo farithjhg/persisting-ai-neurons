@@ -1,0 +1,1 @@
+anthropic>=1.13,<2  # only for the LLM understanding layer (waiter_brain/llm.py)

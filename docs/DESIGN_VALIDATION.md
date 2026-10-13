@@ -1,13 +1,15 @@
 # Virtual waiter: design validation prototype
 
-A throwaway-quality prototype, Python standard library only, built to test whether
+A throwaway-quality prototype, Python standard library only (the optional LLM layer
+uses the Anthropic SDK), built to test whether
 the "persisting neurons" design covers everything a virtual waiter needs before
 the design is accepted.
 
 ```
 python3 demo.py                                   # 5 nights, 2 restarts, an allergy guest
-python3 -m unittest discover -s tests -t tests    # 38 tests
-python3 -m waiter_brain.server --brain ./brain    # JSON API on :8000
+python3 -m unittest discover -s tests -t tests    # 59 tests
+python3 demo.py --llm                             # same, with Claude understanding the customers
+python3 -m waiter_brain.server --brain ./brain    # JSON API on :8000 (Claude; --nlu rules for offline)
 ```
 
 ## What was built
@@ -57,9 +59,64 @@ the suite fail.
 | Order and recommendation ids sorted as text (`o10` < `o2`) | Order history would scramble after 9 lines | Zero-padded ids, plus a test with 12 lines |
 | A scripted customer saying "no" to every first suggestion made the ranking flip back and forth | Accept/reject is a noisy signal | Not a code bug; see open question 2 |
 
+## Decisions taken
+
+### 1. An LLM understands the customers (`waiter_brain/llm.py`)
+
+Claude (`claude-opus-5-5`) turns each customer message into an intent. It is the
+waiter's ears only: it never speaks to the customer and never decides what is safe.
+
+| Guarantee | How |
+|---|---|
+| It cannot invent dishes or allergens | Structured output: the JSON schema lists the exact item and allergen ids currently in the graph. A new dish on the menu appears in the schema with no code change |
+| Its output is checked again | Every id, intent and quantity is validated against the graph |
+| The waiter keeps working when the API doesn't | On an error, refusal, truncation or invalid JSON, the rule-based matcher answers that message. Each utterance records who understood it (`llm`, `rules` or `fallback`), and `GET /brain` reports the counts |
+| An allergy is never missed by one layer alone | The rule-based detector always runs too. If either layer hears an allergy, it is declared |
+| It understands in context | It receives the service stage, the waiter's pending suggestion, the open question, declared allergies and the last 6 turns |
+| Refusals are rescued | Server-side fallback (`fallbacks: "default"`) retries a declined request on another model |
+| The cost stays low | `effort: "low"`; the stable part of the prompt (rules plus menu) is cached |
+
+It runs on Anthropic's cloud API. A local model can replace it later behind the
+same `Understander` interface, with the same validation, fallback and safety net.
+
+### 2. The waiter asks about allergies at greeting
+
+A new `ALLERGIES` stage follows `GREETING`. Each visit records `allergy_check`:
+`pending`, `none` or `declared`.
+
+- "No", "none", "no allergies" (also inside an order: "No allergies, two beers") → `none`.
+- "Yes" → "Which allergy should I note?" → "Nuts" → `declared`.
+- If the table skips the question, the waiter asks once more, **instead of** the
+  next-course question, so there's only ever one question on the table. A plain
+  "no" then answers the allergy question, not the course. After two tries the
+  visit stays `pending`, ready to surface to staff.
+- "No allergies" never erases an allergy that was already declared.
+- Brains on disk from before this change are upgraded on wake-up (knowledge
+  version 2), exactly once.
+
+### Bugs implementing them exposed (fixed)
+
+| Found | Fix |
+|---|---|
+| A reminder plus the next-course question in one reply: the customer's "no" skipped the starter and the allergy question was lost | One question at a time; "no" answers the open allergy question |
+| "No allergies, two Estrellas" was read as an allergy declaration ("allergies" matched) | A negation wins over the allergy word |
+| "We'll have the salad, my son is allergic to nuts" slipped past the safety net (the rules saw a question) | Any mention of an allergy with a named allergen declares it, whatever else the sentence asks |
+| A bare "Nuts" in answer to "which allergy?" was not understood | Allergens named while the allergy question is open are declared |
+
+Every one of these safety rules is guarded by a test, and each was checked by
+deliberately breaking it: the suite fails.
+
+### Not yet verified against the live API
+
+This container has no Anthropic credentials, so the LLM path was tested with a
+fake client and with the real SDK against a local stand-in server, which checks
+the exact request that goes over the wire. Before relying on it: run
+`python3 demo.py --llm` with credentials, and build a small set of real customer
+phrasings to measure how often the LLM is right.
+
 ## Open questions the design must answer before acceptance
 
-1. **Understanding real customers is the weakest link.** The keyword matcher
+1. ~~**Understanding real customers is the weakest link.**~~ *Decided: an LLM (above).* The keyword matcher
    needed fixes for phrasings as simple as "Can I see the desserts?". Real
    guests will be far more varied, and multilingual. Options:
    - **(a)** an LLM as "ears and mouth", constrained to return only ids that
@@ -83,7 +140,7 @@ the suite fail.
    over-restrictive), orders aren't per seat, and there are no split bills. The
    graph handles this naturally (`visit -has_guest-> guest -declares_allergy->`),
    but the conversation needs to know who is speaking.
-5. **Allergy policy needs the restaurant's rules.**
+5. **Allergy policy needs the restaurant's rules.** *Partly decided: the waiter now asks at greeting.*
    - The waiter should **ask about allergies at greeting**. Missing a
      declaration is the most dangerous failure, and today it only knows about
      an allergy if the guest volunteers it.
@@ -117,5 +174,7 @@ The core holds up:
 - The safety check runs before ranking.
 
 The prototype ran a whole meal end to end, learned a real preference, and
-survived two restarts. Questions 1, 2 and 5 should be decided before the
-design is accepted. The rest can be phased in.
+survived two restarts. Questions 1 and 5 are now decided (an LLM for
+understanding, allergies asked at greeting). Still to decide before acceptance:
+question 2 (learning signal and exploration), and the rest of question 5 (kitchen
+confirmation, cross-contamination). The rest can be phased in.
