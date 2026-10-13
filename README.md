@@ -1,41 +1,459 @@
 # persisting-ai-neurons
+
 When you work on a project with an AI agent, you generate a tremendous amount of thinking — ideas, decisions, debates, and architectural choices. You save your code with Git, but you have never saved the context and thinking behind the code — the reasoning that created it in the first place.
 
-## Prototype: the virtual waiter
+This repository explores *persisting neurons*: a brain made of a knowledge graph that grows with every interaction, is kept on disk, and wakes up after a restart knowing everything it learned. The use case is a **virtual waiter** that looks after a restaurant table from the moment guests scan the QR code until they pay, and gets better with every guest.
 
-A design-validation prototype of a virtual restaurant waiter whose brain is a persistent knowledge graph. It learns from every visit and wakes up with that knowledge after a restart. The brain itself uses Python's standard library only.
+It's a design-validation prototype: the aim is to prove the design covers everything a real waiter needs before building the product. The brain uses Python's standard library only. Only the optional LLM layer needs the Anthropic SDK.
 
-```
-python3 demo.py                                   # several nights of service, with restarts
-python3 -m unittest discover -s tests -t tests    # test suite
-python3 -m waiter_brain.server --brain ./brain    # JSON API on :8000
-```
+## Contents
 
-Customers are understood by Claude through the Anthropic API (`pip install -r requirements.txt`, plus
-credentials such as `ANTHROPIC_API_KEY`). Without it, use `--nlu rules` for the offline keyword matcher.
-The rest of the brain uses only the standard library.
+- [Quick start](#quick-start)
+- [How the brain is organised](#how-the-brain-is-organised)
+- [Main flow](#main-flow)
+- [Exceptions and how they are handled](#exceptions-and-how-they-are-handled)
+- [Validated scenarios](#validated-scenarios)
+- [Known limits and what is not yet validated](#known-limits-and-what-is-not-yet-validated)
+- [Project layout](#project-layout)
 
-### Simulated customers
-
-`simulate.py` seats customer agents at tables. Each one scans the table's QR code and dines from arrival to payment, while the waiter acts proactively, as a real one would: it comes back to undecided tables, checks on the food, offers another drink, offers dessert once plates are finished and brings up the bill.
+## Quick start
 
 ```
-python3 simulate.py                          # four personas, offline, simulated time
-python3 simulate.py --llm-customer           # Claude role-plays the guests
-python3 -m waiter_brain.server --speed 60 --print-qr --nlu rules &
-python3 simulate.py --http <a table's QR payload> --speed 60   # a guest over real HTTP
+python3 -m unittest discover -s tests -t tests    # 113 tests
+python3 simulate.py                               # four customer agents dine, then the brain sleeps on it
+python3 demo.py                                   # five nights of service with restarts and learning
 ```
 
-### Memory: CRUD and the orchestrator
-
-The brain lives in a brain directory: `events.jsonl` (append-only log), `snapshot.json` and `archive/` (cold storage). Neurons and synapses have full create, read, update and delete, with protections: a dish in a visit's history can only be retired, not deleted, and an allergen still linked to food can't be deleted. The memory orchestrator periodically stores away visits nobody has used, prunes faded synapses, forgets personal data after its retention period, and compacts the log so that deleted data really leaves the disk. It also reports on its own knowledge.
+Run the waiter as a server:
 
 ```
-python3 -m waiter_brain.orchestrator --brain ./brain --cycle     # one cycle, then the awareness report
-python3 -m waiter_brain.server --brain ./brain --admin-token "$TOKEN"
-curl -H "Authorization: Bearer $TOKEN" localhost:8000/admin/awareness
+pip install -r requirements.txt                   # only for the LLM layer
+export ANTHROPIC_API_KEY=...                      # Claude understands the guests
+python3 -m waiter_brain.server --brain ./brain --print-qr --admin-token "$TOKEN"
+python3 -m waiter_brain.server --brain ./brain --nlu rules   # offline: keyword matcher instead of Claude
 ```
 
-The admin API (`/admin/nodes`, `/admin/edges`, `/admin/visits/<id>/recall|forget`, `/admin/cycle`) is described in `waiter_brain/admin.py`.
+| Command | What it does |
+|---|---|
+| `simulate.py [--persona NAME] [--llm-customer] [--llm-waiter] [--brain DIR]` | Seats customer agents; prints each conversation and a service report |
+| `simulate.py --http <QR link> --speed 60` | A customer dines over real HTTP against a running server |
+| `python3 -m waiter_brain.server --speed 60` | Compresses time for simulations (one restaurant minute per real second) |
+| `python3 -m waiter_brain.orchestrator --brain DIR [--cycle]` | Runs one memory cycle and prints the brain's awareness report |
 
-See [docs/DESIGN_VALIDATION.md](docs/DESIGN_VALIDATION.md) for what it proves and the open design questions.
+## How the brain is organised
+
+**Neurons and synapses.** Everything the waiter knows is a node (a neuron) or a typed, weighted link (a synapse) in one graph, in one of three layers:
+
+| Layer | What it holds | Who changes it |
+|---|---|---|
+| **Fact** | Menu, ingredients, allergens, sommelier pairings, the service flow, tables and their QR codes | The restaurant (seeded, or through the admin API). Never changed by learning |
+| **Episodic** | One visit: who said what, orders, declared allergies, suggestions and their outcome, feedback | The waiter, during the visit |
+| **Learned** | Experience across visits: which drink goes with which dish, how popular each dish is | Consolidation after each paid visit. Fades when unused |
+
+**On disk** (one brain directory):
+
+| File | Purpose |
+|---|---|
+| `events.jsonl` | Append-only log. Every change is written here before it is applied, so a crash can't lose a change the waiter acted on |
+| `snapshot.json` | The whole active brain at a sequence number. Waking up loads it and replays only later events |
+| `archive/` | Cold storage: visits the orchestrator stored away, one file each |
+
+## Main flow
+
+```
+ Guest scans the table's QR code
+        │
+        ▼
+ 1. SEAT ─────────── new visit at that table (a second phone joins the same visit)
+        │
+        ▼
+ 2. GREET + ASK ALLERGIES ── "Good evening and welcome! ... any food allergies or intolerances?"
+        │
+        ▼
+ 3. EACH MESSAGE ─── understand → remember → answer behind the allergen guard → advance the stage
+        │            DRINKS → STARTERS → MAINS → DESSERT → BILL
+        │
+        │   meanwhile, every second, the waiter "walks the floor" (proactive service)
+        ▼
+ 4. PAY ──────────── visit closes → consolidation: the brain learns from it
+        │
+        ▼
+ 5. SLEEP ────────── every 10 minutes the orchestrator stores away, prunes, forgets and compacts
+        │
+        ▼
+ Next guest: served by a slightly wiser waiter, even after a restart
+```
+
+### 1. Seating by QR code
+
+Each of the 12 tables has a QR code holding a link with an unguessable token (`GET /t/<token>`). Scanning it opens a visit at that table. A second guest scanning the same table joins the open visit instead of opening another. Once the bill is paid, the table is free for the next guests.
+
+### 2. Greeting and the allergy question
+
+The waiter's first words always ask about allergies. The visit records `allergy_check`: `pending`, `none` or `declared`.
+
+- "No", "none", "no allergies" (even inside an order: "No allergies, two beers please") → `none`, on to drinks.
+- "Yes" → "Which allergy should I note?" → "Nuts" → `declared`, the kitchen is informed, on to drinks.
+- If the table skips the question, the waiter asks once more, in place of the next-course question, so there is only one question at a time. After two tries it stops and the visit is flagged for staff.
+
+### 3. Each customer message
+
+1. **Understand.** Claude (`claude-opus-5-5`) classifies the message into an intent: order, describe, ask about allergens, ask for a recommendation, accept or decline a suggestion, give feedback, ask for the bill, pay, and so on. Claude may only answer with dishes and allergens that exist in the graph. If Claude is unavailable or answers badly, the keyword matcher takes over for that message. The keyword allergy detector always runs as well.
+2. **Remember.** The message, the dishes and allergens it mentions, orders, suggestions and feedback become episodic neurons of the visit. The neurons involved record that they were used.
+3. **Answer.** Answers come from facts. Allergen answers come only from facts: dish → ingredient → allergen. Recommendations start from safe dishes only, ranked by the sommelier's pairing plus what was learned. Prices are frozen when the dish is ordered.
+4. **Advance.** The service stage moves forward as courses are ordered. After a main course, the waiter suggests a drink to pair with it. Dessert is offered only after the main course has been eaten.
+
+### Proactive service
+
+A real waiter doesn't wait to be called. A service loop checks every open table every second. Each move fires only when the table has been quiet for a while (so the waiter never interrupts), and at most once per visit.
+
+| Move | When | What the waiter says |
+|---|---|---|
+| `settle_in` | No answer to the greeting for 3 minutes | "No rush at all. Whenever you're ready, just let me know about any allergies and what you'd like to drink." |
+| `help_choose_drink` / `_starter` / `_main` | Stuck on a course for 3–4 minutes | A safe, popular suggestion: "Shall I bring you one?" |
+| `check_back` | 4 minutes after the main course is served | "How is the Ribeye Steak? Is everything to your liking?" |
+| `refill` | A drink served 25+ minutes ago, during the meal | "Can I get you another Malbec?" |
+| `offer_dessert` | Main course finished | "I hope you enjoyed the … Can I tempt you with a dessert?" |
+| `offer_bill` | Dessert finished, or dessert offered and not taken | "Can I get you anything else, or shall I bring the bill?" |
+
+Times come from a simulated kitchen: drinks 3 min, starters 12, mains 20, desserts 8, plus eating time. A real deployment would take "served" from the kitchen system.
+
+### 4. Payment and learning (consolidation)
+
+Paying closes the visit and the brain learns from it, exactly once:
+
+| What happened | Learned synapse | Change |
+|---|---|---|
+| Guest accepted a pairing suggestion | dish → drink | +0.5 |
+| Guest declined it | dish → drink | −0.3 |
+| Guest chose a drink or dessert with a dish themselves | dish → drink/dessert | +0.2 |
+| Dish ordered | restaurant → dish (popularity) | +0.1 |
+| Guest praised it / complained about it | restaurant → dish (popularity) | +0.3 / −0.5 |
+
+Only what was ordered *at or after* a dish counts as going with it: an aperitif says nothing about the steak. Learned weights stay between −2 and +5 and halve every 30 days unless they are used again.
+
+### 5. Memory orchestration (the brain's sleep)
+
+Every 10 minutes (and on demand) the orchestrator manages the brain's memory and reports on it:
+
+| Step | Rule |
+|---|---|
+| Consolidate | Any paid visit not yet learned from (for example after a crash right after payment) |
+| Store away | Closed visits unused for 1 day move to cold storage; `recall` brings one back intact |
+| Prune | Learned synapses below 0.05 and unused for 60 days are deleted |
+| Forget | Stored-away visits older than 90 days are deleted (personal data); `forget` erases one on request |
+| Compact | Whenever something was removed, or the log passes 5,000 events, so deleted data leaves the disk |
+
+The menu and allergens are never stored away or pruned automatically, because they're the source of truth for safety. Dishes nobody has ordered in 30 days are only reported. All of these limits are configurable (`Policy`).
+
+**Awareness report** (`GET /admin/awareness`): active memory per layer, what's stored away, the most active neurons, the strongest and fading synapses, dormant menu items, tables needing a human, and what the last cycle did.
+
+### Managing the brain: CRUD
+
+Staff manage neurons and synapses through the admin API, which needs `Authorization: Bearer <admin token>`. It's disabled unless the server starts with `--admin-token`.
+
+| | Endpoint |
+|---|---|
+| Create | `POST /admin/nodes`, `POST /admin/edges` |
+| Read | `GET /admin/nodes?type=&layer=`, `GET /admin/nodes/<id>` (active or cold, with synapses and activity), `GET /admin/edges?src=&rel=&dst=&layer=` |
+| Update | `PATCH /admin/nodes/<id>` (`null` removes a property), `PATCH /admin/edges` |
+| Delete | `DELETE /admin/nodes/<id>?cascade=true`, `DELETE /admin/edges?src=&rel=&dst=&layer=` |
+| Memory | `POST /admin/visits/<id>/recall`, `POST /admin/visits/<id>/forget`, `POST /admin/cycle`, `GET /admin/awareness` |
+
+A dish added this way is understood by the waiter straight away, by both Claude and the keyword matcher.
+
+### Customer API
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /t/<token>` | QR code scanned: seat the guest or join the table |
+| `POST /visits/<id>/messages` `{"text": ...}` | The guest speaks; the waiter replies |
+| `GET /visits/<id>/messages?after=<turn>` | New messages, including the waiter's proactive ones |
+| `GET /visits/<id>` | Visit state, transcript and bill |
+| `POST /visits`, `GET /visits`, `GET /brain` | Open a visit without a QR code, list open visits, brain statistics |
+
+## Exceptions and how they are handled
+
+### During the conversation
+
+| Exception | Handling |
+|---|---|
+| Guest orders a dish containing a declared allergen | Order refused, the allergen and the ingredient it comes from are named, and a safe alternative is suggested |
+| Guest asks "does it contain X?" about a dish unsafe for their table | Answered from facts, and a safe alternative is offered in the same reply |
+| Allergy declared *after* ordering | Conflicting dishes already ordered are cancelled and the guest is told why |
+| Allergy mentioned inside a question ("is the brownie OK for my nut allergy?") | The allergy is declared as well as answered |
+| "No allergies" after an allergy was declared | The allergy is kept: "I'll keep the nut allergy on file" |
+| Allergy question skipped | Asked once more as the only question; after two tries the visit is flagged for staff |
+| Guest declines a pairing suggestion | One alternative at most; then the waiter moves on |
+| Guest declines an unprompted suggestion | "Of course, take your time." No pushing |
+| Guest never answers a suggestion | Lapses after 10 quiet minutes, so it can't block dessert or the bill |
+| Guest complains about the food | Apology, staff alert ("our manager will come over"), and the dish loses popularity |
+| Message not understood | "Sorry, I didn't quite catch that" plus the current question; the message is recorded as not understood |
+| Guest names something not on the menu | Never invented; the guest is asked again |
+| Message sent to a visit that is already paid | Refused (`409` over HTTP) |
+| Menu price changes mid-meal | The bill keeps the price at order time |
+
+### Understanding failures (LLM layer)
+
+| Exception | Handling |
+|---|---|
+| Network or API error, timeout | The keyword matcher handles that message; it is recorded as `fallback` |
+| Response is not valid JSON, has an unknown intent, dish or allergen, or was cut off (`max_tokens`) | Rejected; keyword matcher fallback |
+| Claude declines the request (`refusal`) | Server-side fallback first retries on another model; if that also fails, the keyword matcher handles it |
+| Claude misses an allergy the keyword detector hears | Declared anyway: if either layer hears an allergy, it counts |
+| Claude says "no allergies" while the message names one | The allergy wins |
+| Absurd quantity (e.g. 500 colas) | Treated as 1 |
+| SDK not installed | The server explains how to install it, or to use `--nlu rules` |
+
+### Persistence and crashes
+
+| Exception | Handling |
+|---|---|
+| Crash or restart mid-visit | The conversation continues where it stopped, including a suggestion made just before the crash |
+| Torn last line in the log (crash mid-write) | Ignored: that event never happened |
+| Corrupted line in the middle of the log | Startup stops with an error rather than load a wrong brain |
+| Crash between writing a snapshot and emptying the log | Safe: events already in the snapshot are skipped by sequence number |
+| Crash right after payment, before learning | The next orchestrator cycle learns from that visit |
+| Brain saved by an older version of the code | Upgraded on wake-up, exactly once (allergy stage, tables) |
+| Crash between orchestrator cycles | Up to one cycle of neuron activity is lost, never orders, bills or learning |
+
+### Data integrity (CRUD)
+
+| Exception | Handling |
+|---|---|
+| Delete a neuron that still has synapses | Refused unless `cascade=true` |
+| Delete a dish that appears in a visit's history | Refused even with cascade: retire it instead (remove its `serves` link) |
+| Delete an allergen still linked to food | Refused even with cascade: it would make every dish containing it look safe |
+| Synapse to a neuron that doesn't exist | Refused |
+| Unknown layer | Refused |
+| Learned weight outside the allowed range | Clamped to −2…+5 |
+| Suggestion of an unsafe dish recorded by any code path | Refused (last line of defence) |
+| Store away or forget a visit still in service | Refused |
+| Visit numbers after old visits are stored away or deleted | Always unique (persistent counter) |
+
+### HTTP status codes
+
+| Code | Customer API | Admin API |
+|---|---|---|
+| `400` | Invalid JSON, missing `text`, bad `after` | Invalid id, layer, weight or properties |
+| `401` | | Missing or wrong admin token |
+| `403` | | Admin API disabled (no token configured) |
+| `404` | Unknown visit, table token or route | Unknown neuron, synapse or visit |
+| `409` | Visit already paid | Already exists, still referenced, protected, or visit still in service |
+
+## Validated scenarios
+
+Every scenario below is checked by an automated test (`python3 -m unittest discover -s tests -t tests`, 113 tests). Important rules were also checked by deliberately breaking them: the suite fails each time.
+
+### End-to-end: customer agents dining (`tests/test_customer.py`, `simulate.py`)
+
+Four customer agents scan the QR code and dine from arrival to payment. Latest `simulate.py` service report:
+
+| Persona | Behaviour | Outcome |
+|---|---|---|
+| `regular` | Knows what they want, takes the wine pairing | 49 min, €46.50, nobody had to call the waiter |
+| `nut_allergy` | Declares a nut allergy, checks the brownie | 49 min, never served nuts, offered the sorbet instead |
+| `indecisive` | Goes quiet at every course | 63 min, guided through every course by suggestions |
+| `unhappy` | The steak arrives cold | 48.5 min, complaint reached staff, the dish lost popularity |
+
+| Scenario | Test |
+|---|---|
+| Every persona dines and pays, allergies confirmed, check-back done, nobody waves the waiter over | `test_every_persona_dines_and_pays_without_calling_the_waiter` |
+| The nut-allergy guest is never served nuts and gets the safe dessert | `test_nut_allergy_guest_is_never_served_nuts` |
+| A complaint alerts staff and lowers the dish's popularity | `test_unhappy_guest_alerts_staff_and_lowers_the_dish` |
+| An undecided guest is helped with the drink, starter and main | `test_indecisive_guest_is_guided_through_every_course` |
+| A neglected guest calls the waiter over, and it is reported as a failure | `test_a_neglected_guest_calls_the_waiter_and_it_is_reported` |
+| A full dinner over real HTTP, proactive moves driven by the server's service loop | `test_customer_dines_over_http` |
+| The Claude-played customer sends a well-formed request and its answer is parsed | `test_request_and_action_parsing` |
+| A refusal from the customer model is reported, not ignored | `test_refusal_is_not_silently_ignored` |
+
+### Seating by QR code (`tests/test_proactive.py`)
+
+| Scenario | Test |
+|---|---|
+| Scanning seats the guest at the table in the QR code | `test_scanning_seats_the_guest_at_that_table` |
+| A second guest scanning the same table joins the open visit | `test_second_guest_joins_the_same_visit` |
+| The table is free again after paying | `test_table_is_free_again_after_paying` |
+| Tokens are unique and unguessable; a made-up token is rejected | `test_tokens_are_unique_and_unguessable` |
+
+### Greeting and allergies (`tests/test_allergy_greeting.py`, `tests/test_safety.py`)
+
+| Scenario | Test |
+|---|---|
+| The greeting asks about allergies first | `test_greeting_asks_about_allergies_first` |
+| "No allergies" moves on to drinks | `test_no_allergies_moves_on_to_drinks` |
+| A bare "No" answers the allergy question | `test_a_bare_no_answers_the_question` |
+| "Yes" → "Which allergy?" → "Nuts" declares it | `test_yes_then_naming_the_allergen` |
+| "No allergies, two Estrellas please" places the order and confirms no allergies | `test_no_allergies_alongside_an_order` |
+| A skipped allergy question is asked once more, as the only question | `test_skipped_question_is_asked_once_more_as_the_only_question` |
+| Asked at most twice, then left for staff | `test_asked_at_most_twice_then_left_for_staff` |
+| "No allergies" never erases a declared allergy | `test_no_allergies_never_erases_a_declared_allergy` |
+| An unsafe order is refused with a safe alternative | `test_unsafe_order_is_refused_with_safe_alternative` |
+| "Is this safe for me?" is answered against the declared allergy | `test_safety_question_uses_declared_allergy` |
+| An allergy declared after ordering cancels the conflicting dish | `test_allergy_declared_after_ordering_cancels_the_dish` |
+| An allergy mentioned inside a question is declared | `test_allergy_mentioned_inside_a_question_is_declared` |
+| The menu marks dishes unsafe for the table | `test_menu_marks_unsafe_items` |
+| Allergens are traced to the ingredient they come from | `test_allergens_are_traced_to_their_ingredient` |
+| Drinks carry their own allergens (beer: gluten, wine: sulphites) | `test_direct_allergens_on_drinks` |
+| No recommendation is ever unsafe: every pair of allergies × every dish × every course | `test_no_recommendation_is_ever_unsafe` |
+| Learning can never override an allergy, even when the unsafe dish is everyone's favourite | `test_learning_can_never_override_an_allergy` |
+
+### Conversation and the service flow (`tests/test_waiter.py`, `tests/test_nlu.py`)
+
+| Scenario | Test |
+|---|---|
+| A full visit: drinks, starter question, starter, main with wine pairing, allergen question, no dessert, bill, payment | `test_full_visit_from_arrival_to_payment` |
+| The transcript keeps every turn in order | `test_transcript_keeps_every_turn_in_order` |
+| A paid visit can't continue | `test_closed_visit_cannot_continue` |
+| The price is frozen at order time | `test_price_is_frozen_at_order_time` |
+| Many order lines keep their order | `test_many_lines_keep_their_order` |
+| Two tables served concurrently don't mix | `test_concurrent_tables_do_not_mix` |
+| 27 everyday phrasings are understood correctly by the keyword matcher | `test_utterances` |
+| Wine or beer requests and accented spellings are understood | `test_kind_and_accents` |
+| A new dish is understood with no code change | `test_new_menu_item_is_understood_without_code_change` |
+
+### Proactive service (`tests/test_proactive.py`)
+
+| Scenario | Test |
+|---|---|
+| Never interrupts an active table | `test_never_interrupts_an_active_table` |
+| Comes back to a quiet table | `test_comes_back_to_a_quiet_table` |
+| Each move happens at most once | `test_each_move_only_once` |
+| Helps an undecided table with a suggestion they can accept by saying "yes" | `test_helps_an_undecided_table_with_a_suggestion_they_can_accept` |
+| Dessert waits until the main course is finished; the check-back and a refill come first | `test_dessert_waits_until_the_main_course_is_finished` |
+| No check-back after the guest already praised the dish | `test_no_check_back_after_the_guest_already_praised_the_dish` |
+| Offers the bill when dessert is declined by silence | `test_offers_the_bill_when_dessert_is_declined_by_silence` |
+| Proactive suggestions respect allergies | `test_proactive_suggestions_respect_allergies` |
+| An unsafe suggestion can never be recorded | `test_an_unsafe_suggestion_can_never_be_recorded` |
+| A paid visit gets no more proactive moves | `test_closed_visit_gets_no_visits` |
+
+### Understanding with Claude (`tests/test_llm.py`)
+
+| Scenario | Test |
+|---|---|
+| Requests follow the API contract: model, structured output, server-side fallback, cached instructions, no forced tool use | `test_request_follows_the_api_contract` |
+| The output schema allows only dishes and allergens that exist in the graph | `test_schema_only_allows_ids_that_exist_in_the_graph` |
+| Claude sees the pending suggestion and recent conversation | `test_context_carries_pending_suggestion_and_history` |
+| Claude understands phrasings the keyword matcher can't ("a couple of those Spanish lagers") | `test_llm_understands_what_the_rules_cannot` |
+| An API failure falls back to the keyword matcher | `test_api_failure_falls_back_to_rules` |
+| Invalid JSON, invented dishes, allergens or intents, refusals and truncation all fall back | `test_unusable_responses_fall_back_to_rules` |
+| An absurd quantity is treated as 1 | `test_absurd_quantity_is_clamped` |
+| An allergy Claude missed is still declared | `test_allergy_the_llm_missed_is_still_declared` |
+| An allergy beats a contradictory "no allergies" | `test_allergy_beats_a_contradictory_no_allergies` |
+| The real SDK sends the expected request over the wire (against a local stand-in server) | `test_wire_format` |
+
+### Learning (`tests/test_waiter.py`)
+
+| Scenario | Test |
+|---|---|
+| Guests' choices change the recommendation: Rioja overtakes the sommelier's Malbec | `test_guest_choices_change_the_recommendation` |
+| An aperitif isn't learned as a pairing | `test_aperitif_is_not_learned_as_pairing` |
+| A visit is learned from only once | `test_consolidation_happens_once` |
+| An open visit teaches nothing yet | `test_open_visit_teaches_nothing_yet` |
+| Unused experience fades (halves every 30 days) | `test_unused_experience_fades` |
+
+### Persistence, restarts and crashes (`tests/test_graph.py`, `tests/test_waiter.py`, `tests/test_crud.py`, `tests/test_allergy_greeting.py`)
+
+| Scenario | Test |
+|---|---|
+| Replaying the log rebuilds an identical brain | `test_replay_rebuilds_identical_brain` |
+| Restarting doesn't reseed or duplicate knowledge | `test_restart_does_not_reseed_or_duplicate` |
+| A torn final line after a crash is ignored | `test_torn_final_line_is_ignored` |
+| Corruption in the middle of the log is an error | `test_corruption_in_the_middle_is_an_error` |
+| Every change is written to disk before it is applied | `test_every_event_is_persisted_before_being_applied` |
+| The brain remembers what it learned after a restart | `test_brain_remembers_after_restart` |
+| A conversation survives a restart mid-visit | `test_conversation_survives_restart_mid_visit` |
+| The brain also works purely in memory | `test_brain_works_without_disk` |
+| Events after a snapshot are replayed | `test_events_after_a_snapshot_are_replayed` |
+| A crash between snapshot and log truncation doesn't apply events twice | `test_crash_between_snapshot_and_truncate_does_not_double_apply` |
+| An older brain is upgraded on wake-up, exactly once | `test_old_brain_is_upgraded_on_wake_up`, `test_upgrade_happens_once` |
+
+### Graph rules and CRUD (`tests/test_graph.py`, `tests/test_crud.py`)
+
+| Scenario | Test |
+|---|---|
+| Fact and learned synapses between the same neurons stay separate | `test_layers_keep_fact_and_learned_synapses_apart` |
+| A synapse to a missing neuron is rejected | `test_edge_to_missing_node_is_rejected` |
+| An unknown layer is rejected | `test_unknown_layer_is_rejected` |
+| Learned weights halve every half-life and are clamped | `test_learned_weight_halves_every_half_life`, `test_reinforce_is_clamped` |
+| Following a chain of synapses (dish → ingredient → allergen) | `test_paths_follow_relation_sequence` |
+| Update and remove properties | `test_update_and_unset_props` |
+| Update a synapse, keeping its weight unless given | `test_update_edge_keeps_weight_unless_given` |
+| Delete a synapse | `test_delete_edge` |
+| Deleting a neuron with synapses needs cascade; deleting an unreferenced one works | `test_delete_node_refuses_while_referenced`, `test_delete_unreferenced_node` |
+| A dish in a visit's history can only be retired; history stays intact | `test_menu_item_with_history_can_only_be_retired` |
+| An allergen linked to food can't be deleted | `test_allergen_linked_to_food_cannot_be_deleted` |
+| Deletes survive a restart | `test_deletes_survive_restart` |
+| Compaction removes deleted data from disk | `test_compaction_removes_deleted_data_from_disk` |
+| Neuron activity is saved in batches | `test_activity_is_persisted_in_batches` |
+| Visit numbers stay unique after deletions | `test_visit_numbers_stay_unique_after_deletions` |
+
+### Memory orchestrator (`tests/test_orchestrator.py`)
+
+| Scenario | Test |
+|---|---|
+| Recent visits stay in active memory | `test_recent_visits_stay_in_active_memory` |
+| Unused visits are stored away, survive a restart and are recalled intact | `test_unused_visits_are_stored_away_and_recalled_intact` |
+| What was learned survives storing visits away | `test_learning_survives_storing_away` |
+| Open visits are never stored away | `test_open_visits_are_never_stored_away` |
+| Faded, unused synapses are pruned; strong ones are kept | `test_faded_unused_synapses_are_pruned`, `test_strong_or_recently_used_synapses_are_kept` |
+| Stored-away visits are forgotten after the retention period, and the text is gone from disk | `test_archived_visits_are_forgotten_after_retention` |
+| Forgetting a visit on request erases it from disk but keeps what was learned | `test_forget_visit_erases_it_from_disk_but_keeps_learning` |
+| Forgetting a visit still in service is refused | `test_forgetting_an_open_visit_is_refused` |
+| A paid visit never learned from is learned from | `test_unconsolidated_visits_are_learned_from` |
+| The awareness report: stored-away visits, most active neurons, dormant dishes, last cycle | `test_awareness_report` |
+| The awareness report flags tables whose allergies were never confirmed | `test_awareness_flags_unconfirmed_allergies` |
+| The policy is configurable | `test_policy_is_configurable` |
+
+### HTTP APIs (`tests/test_server.py`, `tests/test_orchestrator.py`)
+
+| Scenario | Test |
+|---|---|
+| A visit over HTTP: open, order, bill, pay, then `409` for a paid visit | `test_visit_over_http` |
+| Customer API errors: unknown visit, bad JSON, empty message, unknown route | `test_errors` |
+| The admin API requires the token | `test_requires_the_admin_token` |
+| The admin API is disabled without a token | `test_disabled_without_a_token` |
+| Full CRUD on a new dish: created, understood by the waiter at once, updated, retired once in history; an unmentioned dish is deleted with cascade | `test_full_crud_on_a_new_dish` |
+| Learned weights can be corrected and are clamped | `test_learned_weights_can_be_corrected_and_are_clamped` |
+| Protections hold over HTTP: allergens, dishes in history, invalid layers and ids, missing neurons, visits in service | `test_protections_hold_over_http` |
+| Run a cycle, read awareness, recall, forget | `test_cycle_awareness_recall_and_forget` |
+
+## Known limits and what is not yet validated
+
+- **Claude hasn't been tested live.** This environment has no Anthropic credentials. The LLM path is tested with a fake client and through the real SDK against a local stand-in server. Next step: run `simulate.py --llm-customer --llm-waiter` with a key, and measure accuracy on real customer phrasings.
+- **No printable QR images yet.** The QR code is the link only (`--print-qr`).
+- **The kitchen is simulated.** Preparation and eating times are fixed per course.
+- **One brain, one process.** One restaurant, one server process, one lock.
+- **Activity can be lost.** A crash between orchestrator cycles loses up to one cycle of neuron activity.
+- **Cold storage isn't indexed.** Finding a neuron there scans the archive files.
+- **Still open for the restaurant to decide:**
+  - Learning signal quality: why a guest declined a suggestion, and occasionally exploring beyond the favourite.
+  - Kitchen confirmation when an allergy is declared late, and cross-contamination ("may contain traces").
+  - Tables with several diners: seats, per-person allergies, split bills.
+  - Returning-customer memory, which needs consent.
+
+See [docs/DESIGN_VALIDATION.md](docs/DESIGN_VALIDATION.md) for the design rationale, the decisions taken and every bug the prototype caught.
+
+## Project layout
+
+```
+waiter_brain/
+  graph.py          neurons, synapses, layers, CRUD, activity, snapshots
+  store.py          event log, snapshot, compaction, cold storage, wake-up
+  restaurant.py     curated knowledge: menu, allergens, pairings, service flow, tables and QR codes
+  safety.py         allergen guard (facts only)
+  nlu.py            keyword understanding (offline fallback and allergy safety net)
+  llm.py            Claude understanding: constrained, validated, with fallback
+  recommender.py    safe candidates ranked by pairing + learned weights
+  waiter.py         one visit from QR scan to payment
+  proactive.py      proactive service rules
+  consolidation.py  learning from a paid visit
+  orchestrator.py   memory management and awareness
+  customer.py       customer agents: personas, scripted and Claude minds, channels
+  server.py         customer API, service loop, orchestrator loop
+  admin.py          admin CRUD API
+simulate.py         seat customer agents and print a service report
+demo.py             five nights of service with restarts
+tests/              113 tests
+docs/DESIGN_VALIDATION.md
+```
