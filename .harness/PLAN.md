@@ -1,42 +1,48 @@
 # Plan
 
-Task type: **document / research** (see the protocol's table). Every verdict must be backed by code that the
-reviewer can open; a claim without a `path:line` is not evidence.
+Task type: **feature** (see the protocol's table). Verify-first: each step writes its test, sees it fail, then
+makes it pass. Every step ends with the full suite green.
 
-## Step 1: Skeleton and method
-- What: create `docs/DESIGN_AUDIT.md` with the five required sections, the verdict definitions, the method
-  (how each requirement was checked: read the code path, run the relevant test or a probe), and an empty
-  requirement table with rows R01–R33.
-- Files: `docs/DESIGN_AUDIT.md`
-- Verify: `bash .harness/dod.sh` gets past the "file exists" and "headings" checks (still red on verdicts).
+## Step 1: `privacy.mask`
+- What: `mask(text)` for Luhn-valid card numbers, phone numbers and email addresses, with tests for what must be
+  masked and what must not (quantities, prices, table numbers, short numbers, a Luhn-invalid 16-digit number).
+- Files: `waiter_brain/privacy.py` (new), `tests/test_privacy.py` (new)
+- Verify: `python3 -m unittest discover -s tests -t tests -p test_privacy.py` fails first (module missing), then passes.
 
-## Step 2: Audit R01–R16 (memory, flow, facts vs experience, graph engine)
-- What: for each requirement, read the code that implements it, give a verdict, and cite `path:line`
-  evidence. Where behaviour is in doubt, run a short probe (e.g. ordering dessert first for R11, checking for
-  a COFFEE stage for R10) and record the observed result.
-- Files: `docs/DESIGN_AUDIT.md`
-- Verify: `grep -cE '^\| R(0[1-9]|1[0-6]) \|' docs/DESIGN_AUDIT.md` = 16; reviewer opens the cited lines.
+## Step 2: mask before understanding and storing
+- What: `Waiter.handle` masks the text first; the LLM request, the utterance node, the log and the snapshot only
+  ever see the masked text.
+- Files: `waiter_brain/waiter.py`, `tests/test_privacy.py`
+- Verify: a test with a fake LLM client and a brain on disk: card, phone and email absent from the request,
+  `events.jsonl` and `snapshot.json`; `[card]` stored. Seen failing before the change.
 
-## Step 3: Audit R17–R33 (persistence, backend parts, AI-NEURON lessons, vision, open questions)
-- What: same as step 2. Includes probes for R18 (can the brain be replayed to an earlier time?), R26 (what
-  customer text is sent to the LLM and written to disk, e.g. a card number), R27 (anything that stops
-  runaway LLM calls or proactive loops) and R30 (which modules import anything outside the standard library).
-- Files: `docs/DESIGN_AUDIT.md`
-- Verify: `grep -cE '^\| R(1[7-9]|2[0-9]|3[0-3]) \|' docs/DESIGN_AUDIT.md` = 17; reviewer opens the cited lines.
+## Step 3: `call_staff`
+- What: the intent in the keyword matcher and the LLM schema; the handler sets `needs_staff` with a reason and
+  answers that a person is on the way; resolving an alert clears it.
+- Files: `waiter_brain/nlu.py`, `waiter_brain/llm.py`, `waiter_brain/waiter.py`, `tests/test_kitchen.py` (new),
+  `tests/test_nlu.py` (add cases)
+- Verify: new tests fail first, then pass.
 
-## Step 4: Changes needed, intentional divergences, summary
-- What: for every PARTIAL, DIVERGES or MISSING requirement, a proposed code change with files, effort
-  (S/M/L) and risk, ordered by priority (safety and privacy first). Record intentional divergences (decisions
-  taken in the session, such as the virtual-waiter use case and the optional Anthropic SDK) separately from
-  gaps. Write the summary: counts per verdict and the top changes.
-- Files: `docs/DESIGN_AUDIT.md`
-- Verify: `bash .harness/dod.sh` green except the link check.
+## Step 4: kitchen tickets and real serving time
+- What: a ticket node per placed order line (`new`); allergy cancellations set it `cancelled`; transitions
+  `new → preparing → served` with impossible moves refused; marking served sets the order line's `served_at`, so
+  proactive timing follows the kitchen. Without a report, the simulated time stays.
+- Files: `waiter_brain/waiter.py` (or `waiter_brain/staff.py`), `tests/test_kitchen.py`
+- Verify: tests for creation, allergies on the ticket, cancellation, transitions, and a check-back 4 minutes after
+  a real serving time (well before the simulated 20 minutes). Seen failing first.
 
-## Step 5: Link the audit
-- What: link `docs/DESIGN_AUDIT.md` from `README.md` and `docs/DESIGN_VALIDATION.md`.
-- Files: `README.md`, `docs/DESIGN_VALIDATION.md`
+## Step 5: staff API
+- What: `/staff/tickets`, `/staff/tickets/<id>/preparing|served`, `/staff/alerts`, `/staff/alerts/<visit>/resolve`;
+  `serve(..., staff_token=)` and `--staff-token` / `WAITER_STAFF_TOKEN`; 401/403/404/409 as specified.
+- Files: `waiter_brain/server.py`, `tests/test_kitchen.py`
+- Verify: HTTP tests, seen failing first.
+
+## Step 6: documentation
+- What: README (main flow, staff API, exceptions, validated scenarios); a status note in `docs/DESIGN_AUDIT.md`
+  saying changes 1 and 2 are now implemented.
+- Files: `README.md`, `docs/DESIGN_AUDIT.md`
 - Verify: `bash .harness/dod.sh` fully green.
 
 ## Final
-Reviewer on the full diff against Base: re-checks at least five cited code locations and that each verdict
-matches the code; `bash .harness/dod.sh` green.
+Reviewer on the full diff against Base: each acceptance criterion has a test seen failing first, no existing test
+weakened, allergen guarantees untouched; `bash .harness/dod.sh` green.
