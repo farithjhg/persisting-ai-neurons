@@ -1,0 +1,97 @@
+"""Minimal JSON HTTP API (standard library only).
+
+POST /visits                 {"table": "4"}      -> open a visit, waiter greets
+POST /visits/<id>/messages   {"text": "..."}     -> customer speaks, waiter replies
+GET  /visits                                     -> open visits
+GET  /visits/<id>                                -> state, transcript, bill
+GET  /brain                                      -> graph stats + learned synapses
+
+Run:  python -m waiter_brain.server --brain ./brain --port 8000
+"""
+
+import argparse
+import json
+import re
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from .consolidation import learned_synapses
+from .store import open_brain
+from .waiter import VisitClosed, Waiter
+
+
+def make_handler(waiter):
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def _send(self, code, payload):
+            body = json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _body(self):
+            length = int(self.headers.get("Content-Length") or 0)
+            data = json.loads(self.rfile.read(length) or b"{}")
+            if not isinstance(data, dict):
+                raise ValueError("body must be a JSON object")
+            return data
+
+        def do_GET(self):
+            if self.path == "/visits":
+                return self._send(200, {"open": waiter.open_visits()})
+            if self.path == "/brain":
+                return self._send(200, {"stats": waiter.g.stats(),
+                                        "learned": [list(s) for s in learned_synapses(waiter.g)]})
+            m = re.fullmatch(r"/visits/([\w:]+)", self.path)
+            if m:
+                v = waiter.g.node(m.group(1))
+                if v is None or v.type != "visit":
+                    return self._send(404, {"error": "unknown visit"})
+                return self._send(200, {"visit": v.id, **v.props,
+                                        "transcript": waiter.transcript(v.id), "bill": waiter.bill(v.id)})
+            self._send(404, {"error": "not found"})
+
+        def do_POST(self):
+            try:
+                body = self._body()
+            except ValueError as exc:  # JSONDecodeError is a ValueError
+                return self._send(400, {"error": str(exc)})
+            if self.path == "/visits":
+                r = waiter.open_visit(body.get("table", "?"))
+                return self._send(201, r.__dict__)
+            m = re.fullmatch(r"/visits/([\w:]+)/messages", self.path)
+            if m:
+                text = body.get("text")
+                if not isinstance(text, str) or not text.strip():
+                    return self._send(400, {"error": "'text' is required"})
+                try:
+                    return self._send(200, waiter.handle(m.group(1), text).__dict__)
+                except KeyError:
+                    return self._send(404, {"error": "unknown visit"})
+                except VisitClosed:
+                    return self._send(409, {"error": "visit already closed"})
+            self._send(404, {"error": "not found"})
+
+    return Handler
+
+
+def serve(waiter, host="127.0.0.1", port=8000):
+    return ThreadingHTTPServer((host, port), make_handler(waiter))
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Virtual waiter API")
+    ap.add_argument("--brain", default="brain", help="directory holding the brain's event log")
+    ap.add_argument("--host", default="127.0.0.1")
+    ap.add_argument("--port", type=int, default=8000)
+    args = ap.parse_args()
+    server = serve(Waiter(open_brain(args.brain)), args.host, args.port)
+    print(f"Virtual waiter listening on http://{args.host}:{server.server_address[1]} (brain: {args.brain})")
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

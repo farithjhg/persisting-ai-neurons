@@ -1,0 +1,383 @@
+"""The virtual waiter: runs one visit per table from arrival to payment.
+
+Each customer message is (1) understood, (2) written into the visit's episodic
+graph, (3) answered from FACT + LEARNED knowledge behind the allergen guard,
+and (4) moves the service stage forward. Paying closes the visit and triggers
+consolidation, so the next table is served by a slightly wiser waiter.
+
+The "mouth" here is plain templates; it could be replaced by an LLM that only
+verbalizes what this module decided.
+"""
+
+from dataclasses import dataclass
+
+from . import consolidation
+from .graph import EPISODIC
+from .nlu import RuleBasedUnderstander
+from .recommender import rank
+from .restaurant import menu_items, seed, stage_for_category, stage_order, stage_prompt
+from .safety import allergen_name, allergens_of, allergy_label, conflicts
+
+
+class VisitClosed(Exception):
+    pass
+
+
+@dataclass
+class Reply:
+    text: str
+    stage: str
+    intent: str
+    visit_id: str
+    closed: bool = False
+
+
+def euros(x):
+    return f"€{x:.2f}"
+
+
+class Waiter:
+    def __init__(self, graph, understander=None):
+        self.g = graph
+        seed(graph)
+        self.nlu = understander or RuleBasedUnderstander(graph)
+
+    # ---------------------------------------------------------------- public
+
+    def open_visit(self, table):
+        with self.g.lock:
+            vid = f"visit:{len(self.g.find(type='visit')) + 1:04d}"
+            self.g.add_node(vid, "visit", EPISODIC, table=str(table), stage="GREETING",
+                            status="open", turns=0, opened_at=self.g.clock())
+            text = stage_prompt(self.g, "GREETING")
+            self.g.set_props(vid, stage="DRINKS")
+            self._say(vid, "waiter", text, "open")
+            return Reply(text, "DRINKS", "open", vid)
+
+    def open_visits(self):
+        return sorted(n.id for n in self.g.find(type="visit", status="open"))
+
+    def handle(self, vid, text):
+        with self.g.lock:
+            self._visit(vid)
+            intent = self.nlu.understand(text, context={"stage": self._stage(vid)})
+            utt = self._say(vid, "customer", text, intent.name)
+            for ref in [i for i, _ in intent.items] + intent.allergens:
+                self.g.add_edge(utt, "mentions", ref, EPISODIC)
+            answer = getattr(self, "_on_" + intent.name)(vid, intent)
+            self._say(vid, "waiter", answer, intent.name)
+            v = self.g.node(vid).props
+            return Reply(answer, v["stage"], intent.name, vid, v["status"] == "closed")
+
+    def bill(self, vid):
+        lines = {}
+        for e in self.g.out(vid, "ordered"):
+            line = self.g.node(e.dst)
+            if line.props.get("cancelled"):
+                continue
+            item = line.props["item"]
+            entry = lines.setdefault(item, {"item": item, "name": self._name(item), "qty": 0,
+                                            "unit_price": line.props["unit_price"]})
+            entry["qty"] += line.props["qty"]
+        rows = sorted(lines.values(), key=lambda r: r["name"])
+        for r in rows:
+            r["subtotal"] = round(r["qty"] * r["unit_price"], 2)
+        return {"lines": rows, "total": round(sum(r["subtotal"] for r in rows), 2)}
+
+    def transcript(self, vid):
+        utts = [self.g.node(e.dst) for e in self.g.out(vid, "said")]
+        return [(u.props["speaker"], u.props["text"]) for u in sorted(utts, key=lambda u: u.props["turn"])]
+
+    # --------------------------------------------------------------- helpers
+
+    def _visit(self, vid):
+        v = self.g.node(vid)
+        if v is None or v.type != "visit":
+            raise KeyError(vid)
+        if v.props["status"] == "closed":
+            raise VisitClosed(vid)
+        return v
+
+    def _stage(self, vid):
+        return self.g.node(vid).props["stage"]
+
+    def _name(self, item):
+        return self.g.node(item).props["name"]
+
+    def _say(self, vid, speaker, text, intent):
+        turn = self.g.node(vid).props["turns"] + 1
+        self.g.set_props(vid, turns=turn)
+        uid = f"{vid}:u{turn:03d}"
+        self.g.add_node(uid, "utterance", EPISODIC, speaker=speaker, text=text, intent=intent, turn=turn)
+        self.g.add_edge(vid, "said", uid, EPISODIC)
+        return uid
+
+    def _allergies(self, vid):
+        return [e.dst for e in self.g.out(vid, "declares_allergy")]
+
+    def _recs(self, vid):
+        return [self.g.node(e.dst) for e in self.g.out(vid, "recommended")]
+
+    def _pending(self, vid):
+        pending = [r for r in self._recs(vid) if r.props["outcome"] == "pending"]
+        return pending[-1] if pending else None
+
+    def _expire_pending(self, vid):
+        for r in self._recs(vid):
+            if r.props["outcome"] == "pending":
+                self.g.set_props(r.id, outcome="ignored")
+
+    def _ordered_lines(self, vid):
+        return [self.g.node(e.dst) for e in self.g.out(vid, "ordered")
+                if not self.g.node(e.dst).props.get("cancelled")]
+
+    def _last_food(self, vid):
+        for cat in ("main", "starter"):
+            for line in reversed(self._ordered_lines(vid)):
+                if self.g.node(line.props["item"]).props["category"] == cat:
+                    return line.props["item"]
+        return None
+
+    def _advance_after(self, vid, category):
+        order = stage_order(self.g)
+        stage = stage_for_category(self.g, category)
+        if stage is None:
+            return False
+        target = order.index(stage) + 1
+        if target > order.index(self._stage(vid)):
+            self.g.set_props(vid, stage=order[target])
+            return True
+        return False
+
+    def _recommend(self, vid, target, category, kind=None, skip_kinds=()):
+        rejected = {r.props["item"] for r in self._recs(vid) if r.props["outcome"] == "rejected"}
+        ordered = {l.props["item"] for l in self._ordered_lines(vid)}
+        options = [s for s in rank(self.g, target, category, kind, self._allergies(vid), rejected | ordered)
+                   if self.g.node(s.item).props["kind"] not in skip_kinds]
+        if not options:
+            return None
+        best = options[0]
+        self._expire_pending(vid)
+        rid = f"{vid}:r{len(self._recs(vid)) + 1:03d}"
+        self.g.add_node(rid, "recommendation", EPISODIC, item=best.item, for_item=target,
+                        outcome="pending", score=best.score, prior=best.prior, learned=best.learned)
+        self.g.add_edge(vid, "recommended", rid, EPISODIC)
+        self.g.add_edge(rid, "suggests", best.item, EPISODIC)
+        if target:
+            self.g.add_edge(rid, "for", target, EPISODIC)
+        return best
+
+    def _pitch(self, s, target):
+        node = self.g.node(s.item).props
+        if target:
+            dish = self._name(target)
+            if s.learned > s.prior and s.learned > 0:
+                why = f"it has become a real favourite with guests who order the {dish}"
+            elif s.prior > 0:
+                why = f"it pairs beautifully with the {dish}"
+            else:
+                why = f"it goes nicely with the {dish}"
+        else:
+            why = "it's very popular with our guests" if s.learned > 0 else "it's one of my personal favourites"
+        return f"May I suggest the {node['name']} ({euros(node['price'])})? {why[0].upper() + why[1:]}."
+
+    def _conflict_text(self, item, found):
+        parts = [f"{allergen_name(self.g, a)} (from {', '.join(src)})" for a, src in found.items()]
+        return f"the {self._name(item)} contains {', '.join(parts)}"
+
+    def _bill_text(self, vid):
+        b = self.bill(vid)
+        rows = [f"  {r['qty']}x {r['name']:<24} {euros(r['subtotal']):>8}" for r in b["lines"]]
+        return "Here is your bill:\n" + "\n".join(rows) + f"\n  {'Total':<27} {euros(b['total']):>8}"
+
+    # -------------------------------------------------------------- handlers
+
+    def _on_greet(self, vid, intent):
+        return "Hello! " + stage_prompt(self.g, self._stage(vid))
+
+    def _on_unknown(self, vid, intent):
+        return "Sorry, I didn't quite catch that. " + stage_prompt(self.g, self._stage(vid))
+
+    def _on_ask_menu(self, vid, intent):
+        stage_cat = self.g.node(f"stage:{self._stage(vid)}").props["category"]
+        category = "drink" if intent.kind else (intent.category or stage_cat or "main")
+        allergies = self._allergies(vid)
+        rows = []
+        for n in menu_items(self.g, category, intent.kind):
+            row = f"{n.props['name']} ({euros(n.props['price'])})"
+            bad = conflicts(self.g, n.id, allergies)
+            if bad:
+                row += f" [contains {', '.join(allergen_name(self.g, a) for a in bad)}]"
+            rows.append(row)
+        label = intent.kind or category
+        return f"For {label}s we have: " + "; ".join(rows) + "."
+
+    def _on_describe(self, vid, intent):
+        out = []
+        for item, _ in intent.items:
+            p = self.g.node(item).props
+            ings = [self.g.node(e.dst).props["name"] for e in self.g.out(item, "contains")]
+            text = f"The {p['name']}: {p['description']}"
+            if ings:
+                text += f" Ingredients: {', '.join(ings)}."
+            found = allergens_of(self.g, item)
+            text += (f" Allergens: {', '.join(allergen_name(self.g, a) for a in sorted(found))}."
+                     if found else " It is free from the major allergens.")
+            bad = conflicts(self.g, item, self._allergies(vid))
+            if bad:
+                text += f" Please note it is NOT suitable for your {', '.join(allergy_label(self.g, a) for a in bad)} allergy."
+            out.append(text)
+        return " ".join(out)
+
+    def _on_ask_allergens(self, vid, intent):
+        if not intent.items:
+            return "Which dish would you like me to check for allergens?"
+        out = []
+        declared = self._allergies(vid)
+        for item, _ in intent.items:
+            name = self._name(item)
+            found = allergens_of(self.g, item)
+            if not intent.allergens and declared:  # "is this safe for me?"
+                bad = conflicts(self.g, item, declared)
+                labels = ", ".join(allergy_label(self.g, a) for a in declared)
+                out.append(f"No, {self._conflict_text(item, bad)}, so it is not safe with your {labels} allergy."
+                           if bad else f"Yes, the {name} is safe for your {labels} allergy.")
+            elif intent.allergens:
+                for a in intent.allergens:
+                    an = allergen_name(self.g, a)
+                    out.append(f"Yes, the {name} contains {an} (from {', '.join(found[a])})." if a in found
+                               else f"No, the {name} does not contain {an}.")
+            elif found:
+                out.append(f"The {name} contains: " + ", ".join(
+                    f"{allergen_name(self.g, a)} (from {', '.join(s)})" for a, s in sorted(found.items())) + ".")
+            else:
+                out.append(f"The {name} is free from the major allergens.")
+        return " ".join(out)
+
+    def _on_declare_allergy(self, vid, intent):
+        if not intent.allergens:
+            return "I'm sorry to hear that. Which allergy should I note for your table?"
+        for a in intent.allergens:
+            self.g.add_edge(vid, "declares_allergy", a, EPISODIC)
+        names = ", ".join(allergy_label(self.g, a) for a in intent.allergens)
+        text = f"Noted: I've flagged a {names} allergy for your table and informed the kitchen."
+        for line in self._ordered_lines(vid):
+            bad = conflicts(self.g, line.props["item"], intent.allergens)
+            if bad:
+                self.g.set_props(line.id, cancelled=True, cancel_reason="allergy")
+                text += f" Heads-up: {self._conflict_text(line.props['item'], bad)}, so I've cancelled it."
+        return text + " " + stage_prompt(self.g, self._stage(vid))
+
+    def _on_recommend(self, vid, intent):
+        stage_cat = self.g.node(f"stage:{self._stage(vid)}").props["category"]
+        if intent.kind:
+            category = "drink"
+        else:
+            category = intent.category or stage_cat or "drink"
+        food = [i for i, _ in intent.items if self.g.node(i).props["category"] in ("starter", "main")]
+        target = food[0] if food else self._last_food(vid)
+        s = self._recommend(vid, target, category, intent.kind,
+                            skip_kinds=("soft",) if category == "drink" and not intent.kind else ())
+        if s is None:
+            return "I'm afraid I have nothing to suggest there that is safe for your table."
+        return self._pitch(s, target)
+
+    def _place(self, vid, items):
+        placed, refused = [], []
+        allergies = self._allergies(vid)
+        pending = self._pending(vid)
+        for item, qty in items:
+            bad = conflicts(self.g, item, allergies)
+            if bad:
+                refused.append((item, bad))
+                continue
+            p = self.g.node(item).props
+            lid = f"{vid}:o{len(self.g.out(vid, 'ordered')) + 1:03d}"
+            self.g.add_node(lid, "order_line", EPISODIC, item=item, qty=qty, unit_price=p["price"],
+                            stage=self._stage(vid), turn=self.g.node(vid).props["turns"])
+            self.g.add_edge(vid, "ordered", lid, EPISODIC)
+            self.g.add_edge(lid, "of", item, EPISODIC)
+            placed.append((item, qty))
+            if pending and pending.props["outcome"] == "pending":
+                sp = self.g.node(pending.props["item"]).props
+                if item == pending.props["item"]:
+                    self.g.set_props(pending.id, outcome="accepted")
+                elif (p["category"], p["kind"]) == (sp["category"], sp["kind"]):
+                    self.g.set_props(pending.id, outcome="rejected")  # chose something else instead
+        return placed, refused
+
+    def _after_order(self, vid, placed, refused):
+        parts = []
+        if placed:
+            parts.append("Great choice: " + ", ".join(f"{q}x {self._name(i)}" for i, q in placed) + ".")
+        for item, bad in refused:
+            names = ", ".join(allergy_label(self.g, a) for a in bad)
+            parts.append(f"I'm sorry, {self._conflict_text(item, bad)}, so I can't serve it with your {names} allergy.")
+            cat = self.g.node(item).props["category"]
+            alt = self._recommend(vid, None, cat)
+            if alt:
+                parts.append(f"May I suggest the {self._name(alt.item)} instead?")
+            return " ".join(parts)
+        changed = False
+        for item, _ in placed:
+            changed |= self._advance_after(vid, self.g.node(item).props["category"])
+        mains = [i for i, _ in placed if self.g.node(i).props["category"] == "main"]
+        already = {r.props["for_item"] for r in self._recs(vid)}
+        if mains and mains[0] not in already:
+            s = self._recommend(vid, mains[0], "drink", skip_kinds=("soft",))
+            if s:
+                parts.append(self._pitch(s, mains[0]))
+                return " ".join(parts)
+        stage_cat = self.g.node(f"stage:{self._stage(vid)}").props["category"]
+        served = {self.g.node(l.props["item"]).props["category"] for l in self._ordered_lines(vid)}
+        prompt_next = changed or (stage_cat and stage_cat not in served)
+        parts.append(stage_prompt(self.g, self._stage(vid)) if prompt_next else "Anything else?")
+        return " ".join(parts)
+
+    def _on_order(self, vid, intent):
+        return self._after_order(vid, *self._place(vid, intent.items))
+
+    def _on_accept(self, vid, intent):
+        pending = self._pending(vid)
+        if pending:
+            return self._after_order(vid, *self._place(vid, [(pending.props["item"], 1)]))
+        stage = self._stage(vid)
+        if stage == "BILL":
+            return self._on_ask_bill(vid, intent)
+        if self.g.node(f"stage:{stage}").props["category"]:
+            return self._on_ask_menu(vid, intent)
+        return "Lovely! " + stage_prompt(self.g, stage)
+
+    def _on_reject(self, vid, intent):
+        pending = self._pending(vid)
+        if not pending:
+            return self._on_skip(vid, intent)
+        self.g.set_props(pending.id, outcome="rejected")
+        target = pending.props["for_item"]
+        p = self.g.node(pending.props["item"]).props
+        alt = self._recommend(vid, target, p["category"], p["kind"])
+        if alt:
+            return "No problem. " + self._pitch(alt, target)
+        return "No problem. " + stage_prompt(self.g, self._stage(vid))
+
+    def _on_skip(self, vid, intent):
+        self._expire_pending(vid)
+        order = stage_order(self.g)
+        stage = self._stage(vid)
+        if stage == "BILL":
+            return self._on_ask_bill(vid, intent)
+        self.g.set_props(vid, stage=order[order.index(stage) + 1])
+        return "Of course. " + stage_prompt(self.g, self._stage(vid))
+
+    def _on_ask_bill(self, vid, intent):
+        self._expire_pending(vid)
+        self.g.set_props(vid, stage="BILL", bill_presented=True)
+        return self._bill_text(vid) + "\nHow would you like to pay?"
+
+    def _on_pay(self, vid, intent):
+        text = "" if self.g.node(vid).props.get("bill_presented") else self._bill_text(vid) + "\n"
+        self._expire_pending(vid)
+        total = self.bill(vid)["total"]
+        self.g.set_props(vid, status="closed", stage="PAID", paid_total=total, closed_at=self.g.clock())
+        consolidation.consolidate(self.g, vid)
+        return text + f"Payment of {euros(total)} received. " + stage_prompt(self.g, "PAID")

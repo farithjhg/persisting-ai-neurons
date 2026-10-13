@@ -3,3 +3,9 @@
 .harness/attempts
 .harness/.approved
 .harness/dod.log
+
+# Python
+__pycache__/
+
+# Local brains created by the server or demo
+brain/
