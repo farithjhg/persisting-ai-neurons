@@ -8,7 +8,9 @@ GET  /visits                                     -> open visits
 GET  /visits/<id>                                -> state, transcript, bill
 GET  /brain                                      -> graph stats + learned synapses
 
-A background service loop lets the waiter act on its own (see proactive.py).
+A background service loop lets the waiter act on its own (see proactive.py), and the
+memory orchestrator runs periodically (see orchestrator.py). Staff manage the brain
+through the token-protected admin API (see admin.py).
 
 Run:  python -m waiter_brain.server --brain ./brain --port 8000            # Claude understands customers
       python -m waiter_brain.server --brain ./brain --port 8000 --nlu rules  # offline keyword matcher
@@ -17,20 +19,23 @@ Run:  python -m waiter_brain.server --brain ./brain --port 8000            # Cla
 import argparse
 import json
 import logging
+import os
 import re
 import threading
 import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from . import admin
 from .consolidation import learned_synapses
+from .orchestrator import Orchestrator
 from .proactive import tick_all
 from .restaurant import TABLES, qr_payload
 from .store import open_brain
 from .waiter import UnknownTable, VisitClosed, Waiter
 
 
-def make_handler(waiter):
+def make_handler(waiter, admin_token=None, orchestrator=None):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
@@ -50,7 +55,30 @@ def make_handler(waiter):
                 raise ValueError("body must be a JSON object")
             return data
 
+        def _admin(self, method):
+            try:
+                admin.authorized(self.headers, admin_token)
+                body = self._body() if method in ("POST", "PATCH") else {}
+                code, payload = admin.handle(method, self.path, body, waiter, orchestrator)
+            except admin.ApiError as exc:
+                code, payload = exc.code, {"error": str(exc)}
+            except ValueError as exc:  # malformed JSON body
+                code, payload = 400, {"error": str(exc)}
+            return self._send(code, payload)
+
+        def do_PATCH(self):
+            if self.path.startswith("/admin/"):
+                return self._admin("PATCH")
+            self._send(404, {"error": "not found"})
+
+        def do_DELETE(self):
+            if self.path.startswith("/admin/"):
+                return self._admin("DELETE")
+            self._send(404, {"error": "not found"})
+
         def do_GET(self):
+            if self.path.startswith("/admin/"):
+                return self._admin("GET")
             url = urllib.parse.urlparse(self.path)
             m = re.fullmatch(r"/t/([\w-]+)", url.path)
             if m:
@@ -83,6 +111,8 @@ def make_handler(waiter):
             self._send(404, {"error": "not found"})
 
         def do_POST(self):
+            if self.path.startswith("/admin/"):
+                return self._admin("POST")
             try:
                 body = self._body()
             except ValueError as exc:  # JSONDecodeError is a ValueError
@@ -106,8 +136,23 @@ def make_handler(waiter):
     return Handler
 
 
-def serve(waiter, host="127.0.0.1", port=8000):
-    return ThreadingHTTPServer((host, port), make_handler(waiter))
+def serve(waiter, host="127.0.0.1", port=8000, admin_token=None, orchestrator=None):
+    return ThreadingHTTPServer((host, port), make_handler(waiter, admin_token, orchestrator))
+
+
+def start_orchestrator_loop(orchestrator, every=600.0):
+    """The brain's sleep cycles: memory housekeeping every ``every`` seconds."""
+    stop = threading.Event()
+
+    def loop():
+        while not stop.wait(every):
+            try:
+                orchestrator.cycle()
+            except Exception:
+                logging.exception("orchestrator cycle failed")
+
+    threading.Thread(target=loop, daemon=True, name="orchestrator").start()
+    return stop
 
 
 def start_service_loop(waiter, every=1.0):
@@ -143,6 +188,9 @@ def main():
     ap.add_argument("--speed", type=float, default=1.0,
                     help="simulations only: compress time (60 = one restaurant minute per real second)")
     ap.add_argument("--print-qr", action="store_true", help="print each table's QR payload (staff console)")
+    ap.add_argument("--admin-token", default=os.environ.get("WAITER_ADMIN_TOKEN"),
+                    help="enables the admin API (or set WAITER_ADMIN_TOKEN)")
+    ap.add_argument("--cycle-every", type=float, default=600.0, help="seconds between orchestrator cycles")
     ap.add_argument("--nlu", choices=["llm", "rules"], default="llm",
                     help="llm: Claude understands customers (falls back to rules on errors); rules: offline only")
     args = ap.parse_args()
@@ -156,8 +204,10 @@ def main():
         except ImportError:
             raise SystemExit("The LLM layer needs the Anthropic SDK: pip install -r requirements.txt "
                              "(or run with --nlu rules)")
-    server = serve(waiter, args.host, args.port)
+    orchestrator = Orchestrator(waiter)
+    server = serve(waiter, args.host, args.port, admin_token=args.admin_token, orchestrator=orchestrator)
     start_service_loop(waiter)
+    start_orchestrator_loop(orchestrator, args.cycle_every)
     if args.print_qr:
         base = f"http://{args.host}:{server.server_address[1]}"
         for n in TABLES:

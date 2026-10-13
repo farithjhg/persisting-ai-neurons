@@ -20,6 +20,7 @@ import tempfile
 
 from waiter_brain import Waiter, open_brain
 from waiter_brain.customer import PERSONAS, HttpChannel, InProcessChannel, LLMMind, ScriptedMind, dine
+from waiter_brain.orchestrator import Orchestrator
 from waiter_brain.restaurant import qr_payload
 
 
@@ -85,6 +86,17 @@ def main():
             if r["staff_alert"]:
                 print(f"         STAFF ALERT: {r['staff_alert']}")
         print(f"\nHow customer messages were understood: {waiter.understanding_stats()}")
+
+        clock.now += 2 * 86400  # two quiet days later, the brain sleeps on it
+        orch = Orchestrator(waiter)
+        done = orch.cycle()
+        a = orch.awareness()
+        print("\n=== Two days later: the orchestrator's cycle")
+        print(f"stored away: {', '.join(done['archived']) or '-'}   pruned: {len(done['pruned'])}   "
+              f"compacted: {done['compacted']}")
+        print(f"active memory: {a['active_memory']}   stored away: {a['stored_away']['visits']} visits")
+        print("most active neurons: " + ", ".join(f"{m['neuron']} ({m['uses']})" for m in a["most_active"][:3]))
+        print("strongest synapses: " + ", ".join(f"{k} {w:+.2f}" for k, w in a["strongest_synapses"][:3]))
         waiter.g.log.close()
     finally:
         if not args.brain:

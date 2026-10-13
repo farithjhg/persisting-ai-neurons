@@ -12,10 +12,10 @@ verbalizes what this module decided.
 from dataclasses import dataclass
 
 from . import consolidation
-from .graph import EPISODIC
+from .graph import EPISODIC, FACT, LEARNED, edge_key
 from .nlu import RuleBasedUnderstander
 from .recommender import rank
-from .restaurant import (menu_items, seed, stage_for_category, stage_order, stage_prompt, table_by_number,
+from .restaurant import (RESTAURANT_ID, menu_items, seed, stage_for_category, stage_order, stage_prompt, table_by_number,
                          table_by_token)
 from .safety import allergen_name, allergens_of, allergy_label, conflicts
 
@@ -56,7 +56,11 @@ class Waiter:
 
     def open_visit(self, table):
         with self.g.lock:
-            vid = f"visit:{len(self.g.find(type='visit')) + 1:04d}"
+            # A persistent counter: counting visits would reuse numbers once old visits are archived.
+            r = self.g.node(RESTAURANT_ID).props
+            n = r.get("visits_opened", max([int(v.id.split(":")[1]) for v in self.g.find(type="visit")] or [0])) + 1
+            self.g.set_props(RESTAURANT_ID, visits_opened=n)
+            vid = f"visit:{n:04d}"
             self.g.add_node(vid, "visit", EPISODIC, table=str(table), stage="GREETING",
                             status="open", turns=0, opened_at=self.g.clock(), allergy_check="pending",
                             allergy_question_open=True, nudges=[])
@@ -106,6 +110,7 @@ class Waiter:
             utt = self._say(vid, "customer", text, intent.name, source=intent.source)
             for ref in [i for i, _ in intent.items] + intent.allergens + intent.declare:
                 self.g.add_edge(utt, "mentions", ref, EPISODIC)
+                self.g.activate(ref)
             parts = []
             if intent.declare and intent.name != "declare_allergy":  # heard alongside another request
                 parts.append(self._declare(vid, intent.declare))
@@ -284,6 +289,10 @@ class Waiter:
             return None
         best = options[0]
         self._suggest_item(vid, best.item, target, score=best.score, prior=best.prior, learned=best.learned)
+        source = target or RESTAURANT_ID
+        rel = "pairs_with" if target else "popular"
+        self.g.activate(best.item, edge_key(source, rel, best.item, FACT) if target else None,
+                        edge_key(source, rel, best.item, LEARNED))
         return best
 
     def _suggest_item(self, vid, item, target=None, **why):
@@ -439,6 +448,7 @@ class Waiter:
             self.g.add_edge(vid, "ordered", lid, EPISODIC)
             self.g.add_edge(lid, "of", item, EPISODIC)
             placed.append((item, qty))
+            self.g.activate(item)
             if pending and pending.props["outcome"] == "pending":
                 sp = self.g.node(pending.props["item"]).props
                 if item == pending.props["item"]:

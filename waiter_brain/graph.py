@@ -9,7 +9,18 @@ Every node and edge lives in one of three layers:
             feedback and decay over time when they are not reinforced.
 
 All mutations go through ``_emit`` so they can be written to an append-only
-event log and replayed to rebuild the exact same brain after a restart.
+event log and replayed to rebuild the exact same brain after a restart. Every
+event carries a sequence number, so a snapshot plus the events after it give
+the same brain as the full log.
+
+CRUD:
+  create  add_node, add_edge
+  read    node, find, out, inn, edge, paths, effective_weight
+  update  set_props, unset_props, add_edge (upsert), update_edge, reinforce
+  delete  delete_node (refuses while referenced unless cascade=True), delete_edge
+
+Neurons also carry *activity*: when they last took part in serving a guest, and
+how often. The orchestrator uses it to decide what to keep in active memory.
 """
 
 import threading
@@ -24,6 +35,18 @@ LAYERS = (FACT, EPISODIC, LEARNED)
 
 LEARNED_MIN = -2.0
 LEARNED_MAX = 5.0
+
+
+class ReferencedError(Exception):
+    """A node can't be deleted while edges still point at it (pass cascade=True)."""
+
+
+class ProtectedError(Exception):
+    """Curated knowledge that visit history depends on can't be deleted, only retired."""
+
+
+def edge_key(src, rel, dst, layer):
+    return f"{src} -{rel}-> {dst} [{layer}]"
 
 
 @dataclass
@@ -57,6 +80,10 @@ class Graph:
         self.clock = clock
         self.half_life = half_life_days * 86400.0
         self.lock = threading.RLock()
+        self.directory = None  # set by open_brain for a brain on disk
+        self.seq = 0          # sequence number of the last applied event
+        self.activity = {}    # neuron key -> [last_used, uses]
+        self._dirty = set()   # activity not yet persisted
 
     # ------------------------------------------------------------------ writes
 
@@ -68,6 +95,73 @@ class Graph:
         if id not in self.nodes:
             raise KeyError(id)
         self._emit({"op": "props", "id": id, "props": props})
+
+    def unset_props(self, id, *keys):
+        if id not in self.nodes:
+            raise KeyError(id)
+        self._emit({"op": "unset", "id": id, "keys": list(keys)})
+
+    def update_edge(self, src, rel, dst, layer, weight=None, **props):
+        e = self.edge(src, rel, dst, layer)
+        if e is None:
+            raise KeyError(edge_key(src, rel, dst, layer))
+        self._emit({"op": "edge", "src": src, "rel": rel, "dst": dst, "layer": layer,
+                    "weight": e.weight if weight is None else weight, "props": props})
+
+    def delete_edge(self, src, rel, dst, layer):
+        if self.edge(src, rel, dst, layer) is None:
+            raise KeyError(edge_key(src, rel, dst, layer))
+        self._emit({"op": "delete_edge", "src": src, "rel": rel, "dst": dst, "layer": layer})
+
+    def delete_node(self, id, cascade=False):
+        """Delete a node. Its edges go with it only when ``cascade`` is set."""
+        with self.lock:
+            node = self.nodes.get(id)
+            if node is None:
+                raise KeyError(id)
+            incident = self.out(id) + self.inn(id)
+            if node.layer == FACT and any(e.layer == EPISODIC for e in incident):
+                raise ProtectedError(f"{id} is referenced by visit history; retire it instead of deleting")
+            if node.type == "allergen" and any(e.rel == "has_allergen" for e in incident):
+                # cascading would silently make every dish containing it look safe
+                raise ProtectedError(f"{id} is still linked to food; remove those has_allergen links first")
+            if incident and not cascade:
+                raise ReferencedError(f"{id} has {len(incident)} edges; delete them first or cascade")
+            self._emit({"op": "delete_node", "id": id})
+
+    def archive(self, ids):
+        """Take nodes (and every edge touching them) out of active memory.
+        The caller must have stored them in cold storage first."""
+        self._emit({"op": "archive", "ids": sorted(ids)})
+
+    def restore(self, nodes, edges):
+        """Bring archived nodes and edges back into active memory."""
+        self._emit({"op": "restore", "nodes": nodes, "edges": edges})
+
+    def activate(self, *keys):
+        """Neurons firing: they took part in serving a guest. In memory only;
+        the orchestrator persists activity in batches (``flush_activity``)."""
+        now = self.clock()
+        with self.lock:
+            for k in keys:
+                if k is None:
+                    continue
+                last, uses = self.activity.get(k, (0.0, 0))
+                self.activity[k] = [now, uses + 1]
+                self._dirty.add(k)
+
+    def flush_activity(self):
+        with self.lock:
+            if not self._dirty:
+                return 0
+            batch = {k: self.activity[k] for k in sorted(self._dirty) if k in self.activity}
+            self._dirty.clear()
+            if batch:
+                self._emit({"op": "activity", "activity": batch})
+            return len(batch)
+
+    def last_used(self, key):
+        return self.activity.get(key, (None, 0))[0]
 
     def add_edge(self, src, rel, dst, layer, weight=1.0, **props):
         self._emit({"op": "edge", "src": src, "rel": rel, "dst": dst, "layer": layer,
@@ -81,11 +175,12 @@ class Graph:
             new = max(LEARNED_MIN, min(LEARNED_MAX, current + delta))
             self._emit({"op": "weight", "src": src, "rel": rel, "dst": dst,
                         "layer": LEARNED, "weight": round(new, 6)})
+            self.activate(edge_key(src, rel, dst, LEARNED))
             return new
 
     def _emit(self, event):
         with self.lock:
-            event = dict(event, ts=self.clock())
+            event = dict(event, ts=self.clock(), seq=self.seq + 1)
             self._check(event)
             if self.log is not None:
                 self.log.append(event)  # write-ahead: persist before applying
@@ -99,8 +194,23 @@ class Graph:
                 if end not in self.nodes:
                     raise KeyError(f"edge endpoint {end!r} does not exist")
 
+    def _remove_edge(self, key):
+        self.edges.pop(key, None)
+        self._out[key[0]].discard(key)
+        self._in[key[2]].discard(key)
+        self.activity.pop(edge_key(*key), None)
+
+    def _remove_node(self, id):
+        for key in list(self._out.get(id, ())) + list(self._in.get(id, ())):
+            self._remove_edge(key)
+        self.nodes.pop(id, None)
+        self._out.pop(id, None)
+        self._in.pop(id, None)
+        self.activity.pop(id, None)
+
     def _apply(self, ev):
         op, ts = ev["op"], ev["ts"]
+        self.seq = ev.get("seq", self.seq + 1)
         if op == "node":
             node = self.nodes.get(ev["id"])
             if node is None:
@@ -109,6 +219,29 @@ class Graph:
                 node.props.update(ev["props"])
         elif op == "props":
             self.nodes[ev["id"]].props.update(ev["props"])
+        elif op == "unset":
+            for k in ev["keys"]:
+                self.nodes[ev["id"]].props.pop(k, None)
+        elif op == "delete_edge":
+            self._remove_edge((ev["src"], ev["rel"], ev["dst"], ev["layer"]))
+        elif op == "delete_node":
+            self._remove_node(ev["id"])
+        elif op == "archive":
+            for id in ev["ids"]:
+                self._remove_node(id)
+        elif op == "restore":
+            for n in ev["nodes"]:
+                self.nodes[n["id"]] = Node(n["id"], n["type"], n["layer"], dict(n["props"]), n["created_at"])
+            for e in ev["edges"]:
+                if e["src"] in self.nodes and e["dst"] in self.nodes:  # an endpoint may have been deleted since
+                    key = (e["src"], e["rel"], e["dst"], e["layer"])
+                    self.edges[key] = Edge(e["src"], e["rel"], e["dst"], e["layer"], e["weight"],
+                                           dict(e["props"]), e["updated_at"], e["count"])
+                    self._out[key[0]].add(key)
+                    self._in[key[2]].add(key)
+        elif op == "activity":
+            for k, v in ev["activity"].items():
+                self.activity[k] = list(v)
         elif op in ("edge", "weight"):
             key = (ev["src"], ev["rel"], ev["dst"], ev["layer"])
             edge = self.edges.get(key)
@@ -164,6 +297,25 @@ class Graph:
         for rel in rels:
             frontier = [p + [e.dst] for p in frontier for e in self.out(p[-1], rel)]
         return frontier
+
+    def subgraph(self, ids):
+        """Plain-data copy of these nodes and every edge touching them."""
+        ids = set(ids)
+        nodes = [vars(self.nodes[i]) | {"props": dict(self.nodes[i].props)} for i in sorted(ids)]
+        keys = {k for i in ids for k in self._out.get(i, set()) | self._in.get(i, set())}
+        edges = [vars(self.edges[k]) | {"props": dict(self.edges[k].props)} for k in sorted(keys)]
+        return {"nodes": nodes, "edges": edges}
+
+    def to_snapshot(self):
+        with self.lock:
+            return {"seq": self.seq, **self.subgraph(self.nodes), "activity": dict(self.activity)}
+
+    def load_snapshot(self, snap):
+        with self.lock:
+            self._apply({"op": "restore", "nodes": snap["nodes"], "edges": snap["edges"], "ts": 0,
+                         "seq": snap["seq"]})
+            self.activity = {k: list(v) for k, v in snap.get("activity", {}).items()}
+            self.seq = snap["seq"]
 
     def stats(self):
         by_layer = defaultdict(lambda: {"nodes": 0, "edges": 0})

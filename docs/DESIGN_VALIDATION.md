@@ -7,7 +7,7 @@ the design is accepted.
 
 ```
 python3 demo.py                                   # 5 nights, 2 restarts, an allergy guest
-python3 -m unittest discover -s tests -t tests    # 81 tests
+python3 -m unittest discover -s tests -t tests    # 113 tests
 python3 simulate.py                               # customer agents dine with the waiter
 python3 demo.py --llm                             # same, with Claude understanding the customers
 python3 -m waiter_brain.server --brain ./brain    # JSON API on :8000 (Claude; --nlu rules for offline)
@@ -170,6 +170,67 @@ the nut-allergy guest is never served nuts, and the complaint reaches staff.
 This holds over real HTTP too, with the server's service loop driving the
 proactive moves.
 
+### 4. Full CRUD and a memory orchestrator
+
+**Where the neurons live.** A brain directory holds `events.jsonl`, an append-only
+log written before each change is applied; `snapshot.json`, the whole active brain
+at a sequence number; and `archive/`, cold storage. Waking up loads the snapshot,
+then replays only the events after it. A crash between writing a snapshot and
+emptying the log is safe, because those events are skipped by sequence number.
+
+**CRUD** (`graph.py`, and over HTTP in `admin.py`, behind an admin token):
+
+| | Graph | Admin API |
+|---|---|---|
+| Create | `add_node`, `add_edge` | `POST /admin/nodes`, `POST /admin/edges` |
+| Read | `node`, `find`, `out`, `inn`, `edge`, `paths` | `GET /admin/nodes[/<id>]` (active or cold, with synapses and activity), `GET /admin/edges` |
+| Update | `set_props`, `unset_props`, `update_edge`, `reinforce` | `PATCH /admin/nodes/<id>` (`null` removes a property), `PATCH /admin/edges` |
+| Delete | `delete_node` (with `cascade`), `delete_edge` | `DELETE /admin/nodes/<id>?cascade=true`, `DELETE /admin/edges` |
+
+Integrity rules:
+- A node with synapses can't be deleted without `cascade`.
+- A fact that visit history refers to (a dish someone ordered or asked about) can
+  only be **retired**, by removing its `serves` link, never deleted.
+- An allergen still linked to food can't be deleted, because a cascade would
+  silently make every dish containing it look safe.
+- Learned weights set through the API are clamped to the learned range.
+
+A delete is permanent in memory immediately, and on disk once the log is
+compacted. The orchestrator compacts whenever it removes something.
+
+**Activity.** Neurons record when they last took part in serving a guest: a dish
+mentioned or ordered, a synapse used for a recommendation, an allergen checked.
+It's kept in memory and written to the log in batches each cycle.
+
+**The orchestrator** (`orchestrator.py`) runs in the server every 10 minutes and
+on demand (`POST /admin/cycle`, or `python3 -m waiter_brain.orchestrator --cycle`):
+
+| Step | Rule (configurable `Policy`) |
+|---|---|
+| Consolidate | Any paid visit never learned from (e.g. a crash right after payment) |
+| Store away | A closed, learned-from visit unused for 1 day moves to cold storage; `recall` brings it back, and a recalled visit counts as used now |
+| Prune | A learned synapse below 0.05 and unused for 60 days is deleted |
+| Forget | A stored-away visit older than 90 days is deleted. `forget_visit` erases one on request (GDPR) and compacts at once; what was learned from it stays |
+| Compact | Whenever something was removed, or the log passes 5,000 events |
+
+The menu and allergens are never stored away or pruned automatically, because
+they're the source of truth for safety. Dormant menu items are only reported.
+
+**Awareness** (`GET /admin/awareness`) is the brain's report on itself:
+- active memory per layer and how much is stored away;
+- the most active neurons, the strongest and the fading synapses;
+- dormant menu items;
+- open visits that need a human (a complaint, or allergies never confirmed);
+- the policy and what the last cycle did.
+
+**Bugs this work found (fixed):**
+
+| Found | Fix |
+|---|---|
+| Visit numbers came from counting visits, so archiving or deleting one would have reused a number | A persistent counter on the restaurant node |
+| Batched activity was never cleared, so every cycle would have rewritten all of it | Cleared once written |
+| The crash-replay test couldn't tell whether events were applied twice, because weight updates set absolute values | The test also compares each synapse's update counter, which a double apply bumps |
+
 ## Open questions the design must answer before acceptance
 
 1. ~~**Understanding real customers is the weakest link.**~~ *Decided: an LLM (above).* The keyword matcher
@@ -209,7 +270,7 @@ proactive moves.
 7. **The service flow is a straight line.** *Partly addressed: proactive rules now add loops (a refill, check-backs).* Ordering dessert first jumps
    straight to BILL. Real service loops: second rounds, coffee, a late
    starter. The flow should be a graph with more transitions.
-8. **Storage growth and deletion.**
+8. ~~**Storage growth and deletion.**~~ *Addressed: full CRUD, snapshots and compaction, and the memory orchestrator (above).*
    - After just 5 demo visits, 77% of events are episodic, and the share keeps
      climbing because the fact layer stays fixed. The log needs snapshots, compaction, and
      archiving of closed visits once consolidated, plus a retention policy:

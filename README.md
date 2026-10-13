@@ -26,4 +26,16 @@ python3 -m waiter_brain.server --speed 60 --print-qr --nlu rules &
 python3 simulate.py --http <a table's QR payload> --speed 60   # a guest over real HTTP
 ```
 
+### Memory: CRUD and the orchestrator
+
+The brain lives in a brain directory: `events.jsonl` (append-only log), `snapshot.json` and `archive/` (cold storage). Neurons and synapses have full create, read, update and delete, with protections: a dish in a visit's history can only be retired, not deleted, and an allergen still linked to food can't be deleted. The memory orchestrator periodically stores away visits nobody has used, prunes faded synapses, forgets personal data after its retention period, and compacts the log so that deleted data really leaves the disk. It also reports on its own knowledge.
+
+```
+python3 -m waiter_brain.orchestrator --brain ./brain --cycle     # one cycle, then the awareness report
+python3 -m waiter_brain.server --brain ./brain --admin-token "$TOKEN"
+curl -H "Authorization: Bearer $TOKEN" localhost:8000/admin/awareness
+```
+
+The admin API (`/admin/nodes`, `/admin/edges`, `/admin/visits/<id>/recall|forget`, `/admin/cycle`) is described in `waiter_brain/admin.py`.
+
 See [docs/DESIGN_VALIDATION.md](docs/DESIGN_VALIDATION.md) for what it proves and the open design questions.
