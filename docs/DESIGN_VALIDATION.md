@@ -281,6 +281,12 @@ they're the source of truth for safety. Dormant menu items are only reported.
    from a counter. That's fine for one restaurant, but several processes or
    locations would need a different id scheme and coordination.
 
+## Audit against the original proposal
+
+[DESIGN_AUDIT.md](DESIGN_AUDIT.md) checks the code against each of the 33 requirements in the original design
+proposal: 19 implemented, 7 partial, 3 diverging (2 of them intentional), 1 missing (masking personal data before it
+reaches the LLM), and 3 open questions. It lists the changes needed in priority order.
+
 ## Verdict
 
 The core holds up:

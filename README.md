@@ -434,6 +434,8 @@ Four customer agents scan the QR code and dine from arrival to payment. Latest `
 
 See [docs/DESIGN_VALIDATION.md](docs/DESIGN_VALIDATION.md) for the design rationale, the decisions taken and every bug the prototype caught.
 
+See [docs/DESIGN_AUDIT.md](docs/DESIGN_AUDIT.md) for a requirement-by-requirement audit of the code against the original design proposal, and the prioritised list of changes it recommends (masking personal data before it reaches the LLM comes first).
+
 ## Project layout
 
 ```
@@ -456,4 +458,5 @@ simulate.py         seat customer agents and print a service report
 demo.py             five nights of service with restarts
 tests/              113 tests
 docs/DESIGN_VALIDATION.md
+docs/DESIGN_AUDIT.md
 ```
