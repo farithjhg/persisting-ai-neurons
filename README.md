@@ -506,6 +506,8 @@ Four customer agents scan the QR code and dine from arrival to payment. Latest `
 
 See [docs/DESIGN_VALIDATION.md](docs/DESIGN_VALIDATION.md) for the design rationale, the decisions taken and every bug the prototype caught.
 
+See [docs/BRAIN_INDEPENDENCE.md](docs/BRAIN_INDEPENDENCE.md) for a review of whether the brain is an independent module with its own goal, and the changes needed to reuse it beyond the waiter.
+
 See [docs/DESIGN_AUDIT.md](docs/DESIGN_AUDIT.md) for a requirement-by-requirement audit of the code against the original design proposal, and the prioritised list of changes it recommends. Changes 1 (masking personal data) and 2 (the staff channel with kitchen tickets) are implemented.
 
 ## Project layout

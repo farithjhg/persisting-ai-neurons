@@ -1,4 +1,4 @@
-State: IN_PROGRESS
+State: COMPLETE
 Step: 4/4 — Base: claude/amazing-pasteur-96iu4t@6437079b2643516243393cd1363303c37a70e4dc
 Previous task (masking + staff channel) COMPLETE; its harness files are in git history at 39caf52e51755ce686686046d27886780edf81b3.
 Task type: document (review of brain independence; no code change).
@@ -59,4 +59,34 @@ Reviewer (step 3, round 2): APPROVE — rejections 1/3 — six guarantees mapped
   kinds); "recording a suggestion any other way is refused" is an API convention unless a type guard is added;
   episodes.py labelled NEW and "(from waiter.py helpers)"; also cite tests/test_safety.py:25, :36, :77.
 Step 3 committed.
-Next action: step 4 (changes needed, summary, README link)
+Last verify (step 4): before: dod.sh "missing section: ## Changes needed". After: "DOD PASS" (exit 0). Changes
+  needed: 13 prioritised changes, every non-IMPLEMENTED B named with files, effort and risk; total 17-25 days
+  (sum of the per-step estimates, 17.5-24.5). Summary final (tally 1/7/8/3). README links the review. Carried
+  minors applied: B01 module list, B08 why COUPLED, B18 corrected with citations, B19 cites DESIGN_AUDIT.md:259,
+  subject summary survives store-away, constraints declare record kinds they read, reserved-type guard for
+  suggestions, episodes.py label, test_safety :25 :36 :77 cited. 5,800 words.
+Reviewer (step 4 + final, round 1): STEP 4 REJECT — rejections 1/3 — FINAL REJECT (depends on step 4). Blocking:
+  B18 claimed only the graph core has waiter-free tests (MaskTest, tests/test_privacy.py:15, has too); "steps 4-9
+  in any order" contradicted their dependencies. Minor: step 2 vs 11 on moving the waiter; missing use-case files in
+  steps 3/8/9; reserved suggestion type owner (episodes vs suggest); Summary module list lacked store; subject
+  history read from "past episodes" in two places vs the summary; summary written via outcomes (learned) clashes
+  with constraints-never-read-learned; step 1 "against today's code"; one long line.
+  Fixed: B18 cites both; explicit dependency list (4<5<6<7, 5<8, 9/10 after 2, 11 after 3-10, 12 after 11, 13
+  last); step 2 = neurons/ with re-export shims, waiter stays until step 11; files added; suggest.py owns the type
+  (architecture updated); Summary lists all eight modules; subject summary written by a new optional summarize
+  hook as plain facts; subjects moved to step 12; step 1 says what runs now vs later; paragraph rewrapped; steps
+  7/10 move orchestrator/admin into neurons/.
+Last verify (step 4, round 2): dod.sh "DOD PASS"; 6,041 words (wc -w; earlier written as 6,035).
+Reviewer (step 4, round 2): APPROVE — rejections 1/3.
+Reviewer (final, full diff vs Base 6437079): "FINAL: APPROVE" — AC1-AC5 met; ~80 citations checked; only
+  .harness/, README.md and docs/BRAIN_INDEPENDENCE.md differ from Base; suite "Ran 193 tests ... OK".
+Final verify: `bash .harness/dod.sh` -> "DOD PASS", exit 0.
+Follow-ups (minor, not changed after approval):
+  - "What the tutor writes" should list the summarize function.
+  - Change 2's risk line still says import paths change everywhere (the shims keep them working).
+  - Change 7 should say the orchestrator's CLI Waiter import and waiter argument move out of neurons/.
+  - Change 3 runs on the waiter's order lines as commitments until change 5 makes them the brain's.
+  - Changes 6 and 7 use outcomes/awareness as plain callbacks until the contract (change 11), like say in 8.
+  - Lines 224, 317 and 434 exceed the ~120-column wrap; trailing space on 392.
+  - Method's import check runs from the repository root; the subject summary should name its layer.
+Next action: none for this task.

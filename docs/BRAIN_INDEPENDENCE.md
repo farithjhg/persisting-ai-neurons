@@ -8,19 +8,28 @@ missing, and what to change.
 
 ## Summary
 
-Short answer: **not yet.** The brain's engine is close to reusable, but it isn't separable today, and it has no goal
-of its own: the waiter's code is the goal.
+Short answer: **not yet.** The brain's engine is close to reusable, but it can't be separated today, and it has no
+goal of its own: the waiter's code is the goal.
+
+Of the 19 requirements: **1 IMPLEMENTED** (persistence), **7 PARTIAL**, **8 COUPLED**, **3 MISSING** (a goal as data,
+a role as data, a second use case).
 
 - **The engine is mostly generic.** The graph, its three layers, CRUD, Hebbian weights with decay, the event log,
   snapshots, compaction and cold storage don't know about restaurants, apart from one allergen rule and some
-  wording.
+  wording. Two modules are reusable as they are (`store.py`, `privacy.py`); seven are a reusable mechanism wrapped
+  around the waiter's rules.
 - **But it can't be used on its own.** Everything lives in one package, `waiter_brain`, and importing even the graph
-  loads the waiter and its knowledge (`waiter`, `restaurant`, `nlu`, `recommender`, `safety`, `consolidation`,
-  `privacy`), because the package's `__init__.py` imports the waiter.
+  loads the waiter and these modules with it: `waiter`, `restaurant`, `nlu`, `recommender`, `safety`,
+  `consolidation`, `privacy` and `store`, because the package's `__init__.py` imports the waiter.
 - **There is no goal, role or task list as data.** The service stages are stored as neurons, but the waiter's code
-  hard-codes what each stage means, what to learn after a visit, and when to act on its own.
+  decides what each stage means, what a visit teaches and when to act on its own.
 
-The sections below show the evidence, module by module and requirement by requirement.
+**What to do.** Split the code into a `neurons` brain package and a `usecases/waiter` package; give the brain its
+purpose as data (goal, role, tasks, outcome signals), generic episodes, and a constraint hook that runs before every
+suggestion and action, so "a hard rule always beats learning" becomes the brain's guarantee, not the waiter's. A
+second use case, a study tutor, fits the design with two additions (subjects and a reply check). The thirteen
+changes below take an estimated 17–25 days; the riskiest is moving the allergen guard behind the constraint hook,
+and today's safety tests, unchanged, are its acceptance test.
 
 ## Method
 
@@ -76,14 +85,14 @@ restaurant; MISSING means nothing in the code does it.
 
 | Req | Requirement | Verdict | Evidence |
 |---|---|---|---|
-| B01 | The brain is its own package, importable without any use-case module | COUPLED | One package holds brain and waiter. Its entry point imports the waiter (`waiter_brain/__init__.py:5`), so `import waiter_brain.graph` also loads `restaurant`, `nlu`, `recommender`, `safety` and `waiter`. Creating a `Waiter` seeds the restaurant into whatever graph it is given (`waiter_brain/waiter.py:63`) |
+| B01 | The brain is its own package, importable without any use-case module | COUPLED | One package holds brain and waiter. Its entry point imports the waiter (`waiter_brain/__init__.py:5`), so `import waiter_brain.graph` also loads `waiter`, `restaurant`, `nlu`, `recommender`, `safety`, `consolidation`, `privacy` and `store`. Creating a `Waiter` seeds the restaurant into whatever graph it is given (`waiter_brain/waiter.py:63`) |
 | B02 | The graph core holds no domain rules | PARTIAL | Neurons, synapses, layers and CRUD are generic (`waiter_brain/graph.py:116`), including the rule that curated facts referenced by episodes can only be retired. One rule is the waiter's: an `allergen` with `has_allergen` links can't be deleted (`waiter_brain/graph.py:125`). Docstrings and messages talk about visits and guests (`waiter_brain/graph.py:124`) |
 | B03 | Persistence is domain-free | IMPLEMENTED | Every change goes through one write-ahead event (`waiter_brain/graph.py:181`); wake-up is snapshot plus replay (`waiter_brain/store.py:132`); cold storage takes any key and payload (`waiter_brain/store.py:88`). No restaurant name, id or rule appears in `store.py` |
 | B04 | Learning primitives are generic; what to learn is supplied by the use case | PARTIAL | `reinforce` (clamped Hebbian update, `waiter_brain/graph.py:171`) and decay (`waiter_brain/graph.py:284`) are generic. What to learn from an episode is hard-coded in `consolidate` (`waiter_brain/consolidation.py:25`), which the waiter calls directly at payment (`waiter_brain/waiter.py:658`): nothing lets a use case supply its own rules |
 | B05 | Memory orchestration works for any kind of episode | COUPLED | The cycle (consolidate, store away, prune, forget, compact) is a generic idea, but it finds episodes as `type="visit"` (`waiter_brain/orchestrator.py:68`), calls the waiter's `consolidate` (`waiter_brain/orchestrator.py:25`), reports dormant menu items (`waiter_brain/orchestrator.py:173`) and builds `needs_attention` from the waiter's allergy and staff props (`waiter_brain/orchestrator.py:192`) |
 | B06 | The management API is generic | PARTIAL | CRUD over neurons and synapses, with layer and weight validation, is generic (`waiter_brain/admin.py:91`). It reaches the graph through the waiter (`waiter_brain/admin.py:93`), and the memory routes are named after visits (`waiter_brain/admin.py:167`) |
 | B07 | The understanding seam takes its vocabulary and intents from the use case | COUPLED | There is a seam (`waiter_brain/nlu.py:59`) and the keyword matcher reads dish and allergen names from the graph (`waiter_brain/nlu.py:104`). But `Intent` has restaurant fields (`waiter_brain/nlu.py:47`), the intent catalogue and prompt are a restaurant's (`waiter_brain/llm.py:29`, `waiter_brain/llm.py:48`), and the schema's enums are fixed (`waiter_brain/llm.py:101`) |
-| B08 | Hard constraints are a brain-level hook; the allergen guard is the waiter's constraint | COUPLED | "Facts are never learned" holds at brain level: `reinforce` only ever writes the learned layer (`waiter_brain/graph.py:177`). But "a constraint always beats learning" has no hook: the allergen guard is called by name from the recommender (`waiter_brain/recommender.py:8`) and the waiter (`waiter_brain/waiter.py:382`), and part of it sits in the graph core (`waiter_brain/graph.py:125`) |
+| B08 | Hard constraints are a brain-level hook; the allergen guard is the waiter's constraint | COUPLED | Coupled rather than partly done, because the only constraint mechanism that exists is the waiter's own guard. "Facts are never learned" holds at brain level: `reinforce` only ever writes the learned layer (`waiter_brain/graph.py:177`). But "a constraint always beats learning" has no hook: the allergen guard is called by name from the recommender (`waiter_brain/recommender.py:8`) and the waiter (`waiter_brain/waiter.py:382`), and part of it sits in the graph core (`waiter_brain/graph.py:125`) |
 | B09 | No third-party dependency and no import from a use case | PARTIAL | The brain's own modules use the standard library only (`waiter_brain/graph.py:26`). But the package entry point imports the waiter (`waiter_brain/__init__.py:5`), and the `anthropic` SDK lives in the same package (`waiter_brain/llm.py:137`, `waiter_brain/customer.py:215`), so it can't be packaged on its own |
 
 ### Its own goal
@@ -103,8 +112,8 @@ restaurant; MISSING means nothing in the code does it.
 |---|---|---|---|
 | B16 | The virtual waiter is a use case on top of the brain | PARTIAL | The waiter is its own class (`waiter_brain/waiter.py:60`) with its own knowledge module (`waiter_brain/restaurant.py:88`). But part of it lives inside brain modules: its learning rules (`waiter_brain/consolidation.py:12`), its proactive moves (`waiter_brain/proactive.py:130`) and its allergen rule (`waiter_brain/graph.py:125`) |
 | B17 | A second use case can be built without changing the brain | MISSING | There is no second use case. One couldn't be built without editing the brain: episodes must be `visit` nodes (`waiter_brain/orchestrator.py:68`), learning is the waiter's (`waiter_brain/consolidation.py:25`), and importing the brain loads the waiter (`waiter_brain/__init__.py:5`) |
-| B18 | The brain has its own tests, separate from the waiter's | PARTIAL | Graph and persistence are tested directly (`tests/test_graph.py:4`), but the shared test helpers import the waiter (`tests/helpers.py:6`), and the CRUD, orchestrator and consolidation tests go through a `Waiter` |
-| B19 | The documentation presents the brain as a reusable module and the waiter as one use case | COUPLED | The package calls itself the "virtual waiter brain" (`waiter_brain/__init__.py:1`), and the README presents the brain through the waiter (`README.md:5`). Nothing documents how another project would use the brain |
+| B18 | The brain has its own tests, separate from the waiter's | PARTIAL | Only the graph core and masking have tests that don't involve the waiter (`tests/test_graph.py:16`, `tests/test_privacy.py:15`). The persistence tests run on `BrainTestCase`, whose set-up builds a `Waiter` (`tests/test_graph.py:65`, `tests/helpers.py:25`); the shared helpers import the waiter (`tests/helpers.py:6`); the CRUD tests build one too (`tests/test_crud.py:57`) |
+| B19 | The documentation presents the brain as a reusable module and the waiter as one use case | COUPLED | The package calls itself the "virtual waiter brain" (`waiter_brain/__init__.py:1`), and the README presents the brain through the waiter (`README.md:5`). The design audit already notes that the graph, storage and orchestrator "would carry over to other domains, but haven't been separated out as a library" (`docs/DESIGN_AUDIT.md:259`). Nothing documents how another project would use the brain |
 
 **Tally.** IMPLEMENTED 1 (B03), PARTIAL 7 (B02, B04, B06, B09, B12, B16, B18), COUPLED 8 (B01, B05, B07, B08, B13,
 B14, B15, B19), MISSING 3 (B10, B11, B17).
@@ -126,7 +135,7 @@ neurons/                     the brain: standard library only, no use-case impor
   privacy.py                 masking before anything is understood or stored                   (moved as is)
   purpose.py                 NEW: goal, role, tasks and signals as neurons; reads the task graph
   episodes.py                NEW: open, advance, record, close; pending suggestions that lapse;
-                             commitments; optional subject                                     (from waiter.py helpers)
+                             commitments; optional subject      (new module; some logic lifted from waiter.py)
   constraints.py             NEW: the hook every suggestion, action, reply and change passes through
   suggest.py                 candidates → constraints → use-case score → recorded suggestion   (flow from recommender.py)
   learning.py                consolidation driven by the use case's outcome signals            (from consolidation.py)
@@ -198,6 +207,7 @@ class UseCase:
     def candidates(self, brain, ep, need): ...          # what could be suggested for this need (a course, a pairing)
     def score(self, brain, ep, candidate): ...          # ranking: facts plus learned weights (brain helpers)
     def outcomes(self, brain, ep): ...                  # -> [(src, rel, dst, delta)] learned from a closed episode
+    def summarize(self, brain, ep): ...                 # optional: facts to keep about the episode's subject
     agenda: list[AgendaRule]                            # (name, idle minutes, when(brain, ep), act(brain, ep, say))
     def awareness(self, brain): ...                     # extra report sections (dormant dishes, tables needing staff)
     def handle(self, brain, ep, intent, say): ...       # the use case's answer to one understood message
@@ -211,14 +221,14 @@ consolidation rules, `agenda` today's proactive rules, `awareness` today's dorma
 ### Constraints beat learning, at brain level
 
 A constraint is a use-case function the brain calls at four moments. It reads **facts and the episode's own record**
-(including what the episode's subject has done before), **never learned weights**, so no amount of learning can turn
+(including the subject's summary, a fact record written when an episode closes), **never learned weights**, so no amount of learning can turn
 a forbidden option into an allowed one.
 
 | Moment | Hook | Brain behaviour |
 |---|---|---|
-| Suggesting | `allows(brain, ep, candidate)` | `brain.suggest` asks the use case for candidates, drops every vetoed one, scores the rest, records the winner. Recording a suggestion any other way is refused |
+| Suggesting | `allows(brain, ep, candidate)` | `brain.suggest` asks the use case for candidates, drops every vetoed one, scores the rest, records the winner. `suggest.py` owns the suggestion node type, and the graph refuses to create that type from anywhere else (a reserved-type guard), so this is enforced, not a convention |
 | Acting | `allows(brain, ep, action)` | `brain.commit` refuses a vetoed action and returns the reason, so the use case can explain and offer an alternative |
-| Something changed | `recheck(brain, ep, commitments)` | When an episode's constraint inputs change (a new declaration), the brain re-checks every open commitment and reports the conflicts; the use case decides what to do (the waiter cancels) |
+| Something changed | `recheck(brain, ep, commitments)` | Each constraint declares the record kinds it reads (the allergen guard: `declares_allergy`). When the episode records one of them, the brain re-checks every open commitment and reports the conflicts; the use case decides what to do (the waiter cancels) |
 | Replying | `allows_reply(brain, ep, text)` | Optional: a reply can be vetoed or rewritten before it is said |
 
 Plus two rules that don't need the use case at all:
@@ -240,8 +250,9 @@ Plus two rules that don't need the use case at all:
 | A late allergy cancels conflicting dishes | `waiter_brain/waiter.py:310` | The "something changed" hook: the brain reports the conflicting commitments, the waiter cancels them and their tickets |
 | An allergen can't be deleted while linked to food | `waiter_brain/graph.py:125` | A protected relation stored as data |
 
-The tests that check these today (`tests/test_safety.py:53`, `tests/test_safety.py:65`, the allergy-greeting and
-kitchen tests) move with the waiter and must pass unchanged: that's the acceptance test for the split.
+The tests that check these today (`tests/test_safety.py:25`, `tests/test_safety.py:36`, `tests/test_safety.py:53`,
+`tests/test_safety.py:65`, `tests/test_safety.py:77`, the allergy-greeting and kitchen tests) move with the waiter and
+must pass unchanged: that's the acceptance test for the split.
 
 ### Understanding, generic
 
@@ -281,7 +292,7 @@ To check that the target needs no further brain change, here is a second, unrela
 | Episode | A visit, from QR scan to payment | A study session, from opening to recap |
 | Subject | None: visits are anonymous | The student, so later sessions know what was mastered |
 | Facts | Menu, ingredients, allergens, pairings | Concepts, prerequisites (`concept -requires-> concept`), exercises, known misconceptions |
-| Constraints | Never suggest or order a dish with a declared allergen; cancel it if an allergy comes later | Acting: never start a concept whose prerequisites the student hasn't mastered (read from the subject's past episodes). Replying: never state the answer to a graded exercise |
+| Constraints | Never suggest or order a dish with a declared allergen; cancel it if an allergy comes later | Acting: never start a concept whose prerequisites the student hasn't mastered (read from the subject's summary). Replying: never state the answer to a graded exercise |
 | Candidates and score | Dishes and drinks; pairing prior plus learned pairing and popularity | Explanations and exercises for the concept; prior difficulty plus learned "resolved this misconception" |
 | Learned synapses | dish → drink pairings; dish popularity | misconception → explanation that resolved it; exercise → difficulty for this course |
 | Outcome signals | suggestion accepted +0.5, declined −0.3, praised +0.3 … | solved after an explanation +0.5, still wrong −0.3, student asked to move on +0.1 |
@@ -301,10 +312,150 @@ waiter's pairings: built from outcome signals, decayed when unused, never overri
 **What the second use case asks of the brain that the waiter doesn't.** Two things, both included in the target above
 and in the changes below:
 
-1. **Subjects.** An optional `subject` on an episode, the subject's past episodes readable by constraints, and the
-   orchestrator keeping a returning subject's history while still forgetting it on request.
+1. **Subjects.** An optional `subject` on an episode, and a per-subject summary neuron (`subject:<id>`, for the tutor
+   the concepts mastered). The use case's `summarize` hook writes it as plain facts on the subject when an episode
+   closes, never as learned weights, so constraints may read it. Constraints read the summary, not old episodes, so storing episodes away after a day (`waiter_brain/orchestrator.py:35`) doesn't blind them;
+   forgetting a subject on request deletes its summary and its episodes, active or stored away.
 2. **A reply check.** The "replying" constraint moment. The waiter doesn't need it today, since its replies are
    built from facts by its own code; the tutor does, because its constraint is about what is said.
 
 A third need sits with the use case, not the brain: if a tutor ever records student names in free text, masking
 names is new work for `privacy.py` (today it masks card numbers, phones and emails only, `waiter_brain/privacy.py:93`).
+
+## Changes needed
+
+In the order to do them. Effort is in working days for one developer who knows the code; risk is what could go
+wrong and how to catch it.
+
+### 1. Brain tests on a fake use case, first
+**Covers B18.** A `tests/brain/` suite that tests the brain with no restaurant. What runs on today's code: the graph,
+persistence and masking on a fake domain (neurons that aren't dishes), built without a `Waiter`. What is added as
+each later step lands: the fake use case (two tasks, one constraint, one signal) with step 3 onwards, and an import
+check that fails if `neurons/` imports a use case, with step 2.
+- Files: `tests/brain/` (new), `tests/helpers.py`
+- Effort: 1–1.5 days
+- Risk: low. It only adds tests.
+
+### 2. Split the package
+**Covers B01, B09.** Create `neurons/` with `graph.py`, `store.py` and `privacy.py` moved as they are, its own
+`__init__.py` exporting only brain modules, and a `pyproject.toml`. The old `waiter_brain/graph.py`, `store.py` and
+`privacy.py` become one-line re-exports, so nothing else changes yet, and `waiter_brain/__init__.py` stops importing
+the waiter. The rest of the waiter stays in `waiter_brain/` until step 11. The `anthropic` SDK stays optional,
+imported only by the LLM matcher.
+- Files: `waiter_brain/__init__.py`, `waiter_brain/graph.py`, `waiter_brain/store.py`, `waiter_brain/privacy.py`,
+  `neurons/__init__.py`, `neurons/graph.py`, `neurons/store.py`, `neurons/privacy.py` (new), `pyproject.toml` (new)
+- Effort: 0.5–1 day
+- Risk: low. Import paths change everywhere; the full suite and step 1's import check catch any miss.
+
+### 3. Constraints at brain level
+**Covers B08, B02.** `neurons/constraints.py` with the four moments (suggesting, acting, something changed, replying),
+`neurons/suggest.py` as the only way to record a suggestion (it owns the suggestion node type, guarded in the graph),
+and protected relations stored as
+fact neurons instead of the allergen rule in the graph core. The allergen guard moves to
+`usecases/waiter/allergens.py` unchanged and registers as the waiter's constraint, declaring `declares_allergy` as the
+record kind it reads; `_place`, `_declare` and `_suggest_item` in the waiter call the brain instead.
+- Files: `neurons/constraints.py` (new), `neurons/suggest.py` (new), `neurons/graph.py`,
+  `usecases/waiter/allergens.py` (new, from `waiter_brain/safety.py`), `waiter_brain/waiter.py`,
+  `waiter_brain/recommender.py`
+- Effort: 3–4 days
+- Risk: **high**: this is where allergy safety lives. Mitigation: `tests/test_safety.py` and the allergy-greeting and
+  kitchen tests must pass unchanged; break each constraint moment on purpose and see a safety test fail; a
+  knowledge upgrade seeds the protection neuron into existing brains.
+
+### 4. Purpose as data
+**Covers B10, B11, B12.** `neurons/purpose.py` with goal, role, task and signal neurons, and the next task read from
+`task -next-> task` links. The waiter's stages become its tasks (a knowledge upgrade turns today's `stage:*` neurons
+into tasks and adds the goal, role and signals), and the waiter stops naming stages in code where the task graph can
+answer.
+- Files: `neurons/purpose.py` (new), `waiter_brain/restaurant.py`, `waiter_brain/waiter.py`
+- Effort: 2–3 days
+- Risk: medium. The service flow is behaviour customers see; the customer-agent simulations and the stage tests
+  must give the same transcripts.
+
+### 5. Generic episodes
+**Covers B13.** `neurons/episodes.py`: open, advance, record, commit, close; pending suggestions that lapse; ids stay
+`<kind>:<n>`, so no data migration. The waiter's `open_visit`, `_pending`, `_expire_pending` and `_on_pay` use it.
+- Files: `neurons/episodes.py` (new), `waiter_brain/waiter.py`
+- Effort: 2 days
+- Risk: medium. Restarts mid-visit and replayed logs must behave as today; the persistence and crash tests cover it.
+
+### 6. Learning from the use case's outcome signals
+**Covers B04, B14.** `neurons/learning.py` runs once per closed episode, exactly as `consolidate` does, but asks the use
+case for its changes (`outcomes`). The waiter's rules move to `usecases/waiter/outcomes.py` with their current values.
+- Files: `waiter_brain/consolidation.py`, `neurons/learning.py` (new), `usecases/waiter/outcomes.py` (new)
+- Effort: 1 day
+- Risk: medium. Learned weights must come out identical: replay `demo.py`'s five nights before and after and compare
+  every learned synapse.
+
+### 7. The orchestrator for any episode
+**Covers B05.** Episodes found by kind, learning through step 6, and an `awareness` hook for the waiter's dormant
+dishes and tables needing staff. 
+- Files: `waiter_brain/orchestrator.py`, moved to `neurons/orchestrator.py`
+- Effort: 1 day
+- Risk: low. The orchestrator tests already cover store away, recall, prune and forget.
+
+### 8. The agenda engine
+**Covers B15.** `neurons/agenda.py` runs idle-time rules supplied by the use case, through the `say` channel and the
+brain's pending suggestions (step 5), with no call into the waiter. `say` is introduced here as a plain callback and
+becomes part of the contract in step 11. The waiter's moves move to `usecases/waiter/agenda.py`.
+- Files: `waiter_brain/proactive.py`, `neurons/agenda.py` (new), `usecases/waiter/agenda.py` (new),
+  `waiter_brain/customer.py`
+- Effort: 1–1.5 days
+- Risk: low to medium. The proactive tests and the customer-agent runs pin the timing.
+
+### 9. Generic understanding
+**Covers B07.** A generic `Intent` (name, text, source, entities, flags) and matchers driven by the use case's
+vocabulary; the waiter's intents, phrases and LLM schema move to `usecases/waiter/intents.py`. Every waiter handler
+that reads `intent.items`, `.allergens`, `.kind` or `.category` changes.
+- Files: `waiter_brain/nlu.py`, `waiter_brain/llm.py`, `waiter_brain/waiter.py`, `neurons/understanding.py` (new),
+  `usecases/waiter/intents.py` (new)
+- Effort: 2–3 days
+- Risk: medium. Understanding regressions are easy to miss; rerun the before/after intent diff over every string in
+  the tests and scripts (the method used in the staff-channel task) and require zero changes.
+
+### 10. The admin API over a brain
+**Covers B06.** `admin.handle` takes a brain, not a waiter; memory routes become `/admin/episodes/<id>/...`, with
+`/admin/visits/...` kept as an alias.
+- Files: `waiter_brain/admin.py`, moved to `neurons/admin.py`; `waiter_brain/server.py`
+- Effort: 0.5 day
+- Risk: low. The admin tests cover every route.
+
+### 11. The waiter on the contract
+**Covers B16.** `neurons/usecase.py` defines the contract; `usecases/waiter/` implements it with the pieces moved in
+steps 3–9, and `server.py`, `staff.py` and `customer.py` follow.
+- Files: `neurons/usecase.py` (new), `usecases/waiter/` (new), `waiter_brain/waiter.py`, `waiter_brain/server.py`,
+  `waiter_brain/staff.py`
+- Effort: 1–2 days
+- Risk: medium. It's where the moves meet; the full suite, `simulate.py` and `demo.py` must give the same results.
+
+### 12. A second use case, as proof
+**Covers B17.** A small study tutor in `usecases/tutor/`, built only on the contract, plus the two brain additions it
+needs: subjects with a per-subject summary written by `summarize` (kept when the subject's episodes are stored
+away, deleted when the subject is forgotten, so the orchestrator learns about subjects here), and the reply check. Its tests run in `tests/tutor/` with no brain change
+allowed in the same commit.
+- Files: `usecases/tutor/` (new), `tests/tutor/` (new), `neurons/episodes.py`, `neurons/constraints.py`,
+  `neurons/orchestrator.py`, `neurons/usecase.py`
+- Effort: 2–3 days
+- Risk: low. It doesn't touch the waiter. If it needs a brain change beyond the two additions, the contract is wrong,
+  which is exactly what it's there to find.
+
+### 13. Documentation
+**Covers B19.** `neurons/README.md`: purpose, episodes, constraints, learning, the contract, with the fake use case as
+the worked example. The top-level `README.md` presents the brain first and the waiter as one use case.
+- Files: `neurons/README.md` (new), `README.md`, `docs/DESIGN_VALIDATION.md`
+- Effort: 0.5–1 day
+- Risk: low.
+
+**In total**, about 17–25 days (the sum of the estimates above, 17.5 to 24.5).
+
+**Order and dependencies.** Step 1 comes first and grows with every step. Step 2 makes the brain importable on its
+own. Step 3, the safety-critical one, comes next, so every later move happens behind the constraint hook. After it,
+the steps depend on each other like this:
+
+- step 4 (tasks as data) before step 5, because episodes advance through tasks;
+- step 5 (episodes) before steps 6 and 8, because learning runs per closed episode and the agenda uses the brain's
+  pending suggestions;
+- step 6 (learning) before step 7, because the orchestrator consolidates through it;
+- steps 9 (understanding) and 10 (admin API) need only step 2, and can go at any point after it;
+- step 11 (the contract) after steps 3–10, since it gathers what they moved;
+- step 12 (the tutor) after step 11, and step 13 (documentation) last.
