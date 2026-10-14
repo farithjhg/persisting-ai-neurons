@@ -41,6 +41,7 @@ TICKET_MOVES = {"new": {"preparing", "served"}, "preparing": {"served"}}
 # replaces the simulated one (see move_ticket).
 PREP_MINUTES = {"drink": 3, "starter": 12, "main": 20, "dessert": 8}
 EAT_MINUTES = {"drink": 0, "starter": 12, "main": 25, "dessert": 10}
+HOLD_AT_LEAST = 45  # minutes a dish being prepared can hold back the service (3x its preparation time, at least)
 
 
 @dataclass
@@ -279,9 +280,19 @@ class Waiter:
             return None
         return max(l.props["served_at"] for l in lines) + EAT_MINUTES[category] * 60
 
+    def awaiting_kitchen(self, vid, category):
+        """The kitchen is preparing a dish of this course and hasn't reported it served: the simulated
+        serving time doesn't apply, so the service waits for the kitchen. Only for so long: a ticket nobody
+        marks served must not stall the table forever."""
+        hold = max(3 * PREP_MINUTES[category], HOLD_AT_LEAST) * 60
+        now = self.g.clock()
+        return any(t.props["status"] == "preparing" and now < t.props["ordered_at"] + hold
+                   for l in self.course_lines(vid, category)
+                   for t in (self.g.node(e.dst) for e in self.g.out(l.id, "ticket")))
+
     def _main_in_progress(self, vid):
         done = self.course_finished_at(vid, "main")
-        return done is not None and self.g.clock() < done
+        return self.awaiting_kitchen(vid, "main") or (done is not None and self.g.clock() < done)
 
     def _confirm_allergies(self, vid, status):
         self.g.set_props(vid, allergy_check=status, allergy_question_open=False)
@@ -300,7 +311,8 @@ class Waiter:
             if bad:
                 self.g.set_props(line.id, cancelled=True, cancel_reason="allergy")
                 for e in self.g.out(line.id, "ticket"):
-                    self.g.set_props(e.dst, status="cancelled")
+                    if self.g.node(e.dst).props["status"] != "served":  # a served ticket keeps its history
+                        self.g.set_props(e.dst, status="cancelled")
                 text += f" Heads-up: {self._conflict_text(line.props['item'], bad)}, so I've cancelled it."
         return text
 

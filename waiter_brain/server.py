@@ -7,6 +7,7 @@ GET  /visits/<id>/messages?after=<turn>          -> new messages, including the 
 GET  /visits                                     -> open visits
 GET  /visits/<id>                                -> state, transcript, bill
 GET  /brain                                      -> graph stats + learned synapses
+GET/POST /staff/...                              -> kitchen tickets and alerts, staff token (see staff.py)
 
 A background service loop lets the waiter act on its own (see proactive.py), and the
 memory orchestrator runs periodically (see orchestrator.py). Staff manage the brain
@@ -26,7 +27,7 @@ import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import admin
+from . import admin, staff
 from .consolidation import learned_synapses
 from .orchestrator import Orchestrator
 from .proactive import tick_all
@@ -35,7 +36,7 @@ from .store import open_brain
 from .waiter import UnknownTable, VisitClosed, Waiter
 
 
-def make_handler(waiter, admin_token=None, orchestrator=None):
+def make_handler(waiter, admin_token=None, orchestrator=None, staff_token=None):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
@@ -66,6 +67,14 @@ def make_handler(waiter, admin_token=None, orchestrator=None):
                 code, payload = 400, {"error": str(exc)}
             return self._send(code, payload)
 
+        def _staff(self, method):
+            try:
+                staff.authorized(self.headers, staff_token)
+                code, payload = staff.handle(method, self.path, waiter)
+            except admin.ApiError as exc:
+                code, payload = exc.code, {"error": str(exc)}
+            return self._send(code, payload)
+
         def do_PATCH(self):
             if self.path.startswith("/admin/"):
                 return self._admin("PATCH")
@@ -79,6 +88,8 @@ def make_handler(waiter, admin_token=None, orchestrator=None):
         def do_GET(self):
             if self.path.startswith("/admin/"):
                 return self._admin("GET")
+            if self.path.startswith("/staff/"):
+                return self._staff("GET")
             url = urllib.parse.urlparse(self.path)
             m = re.fullmatch(r"/t/([\w-]+)", url.path)
             if m:
@@ -113,6 +124,8 @@ def make_handler(waiter, admin_token=None, orchestrator=None):
         def do_POST(self):
             if self.path.startswith("/admin/"):
                 return self._admin("POST")
+            if self.path.startswith("/staff/"):
+                return self._staff("POST")
             try:
                 body = self._body()
             except ValueError as exc:  # JSONDecodeError is a ValueError
@@ -136,8 +149,8 @@ def make_handler(waiter, admin_token=None, orchestrator=None):
     return Handler
 
 
-def serve(waiter, host="127.0.0.1", port=8000, admin_token=None, orchestrator=None):
-    return ThreadingHTTPServer((host, port), make_handler(waiter, admin_token, orchestrator))
+def serve(waiter, host="127.0.0.1", port=8000, admin_token=None, orchestrator=None, staff_token=None):
+    return ThreadingHTTPServer((host, port), make_handler(waiter, admin_token, orchestrator, staff_token))
 
 
 def start_orchestrator_loop(orchestrator, every=600.0):
@@ -180,7 +193,7 @@ class ScaledClock:
         return self.t0 + (time.time() - self.t0) * self.speed
 
 
-def main():
+def parse_args(argv=None):
     ap = argparse.ArgumentParser(description="Virtual waiter API")
     ap.add_argument("--brain", default="brain", help="directory holding the brain's event log")
     ap.add_argument("--host", default="127.0.0.1")
@@ -190,10 +203,16 @@ def main():
     ap.add_argument("--print-qr", action="store_true", help="print each table's QR payload (staff console)")
     ap.add_argument("--admin-token", default=os.environ.get("WAITER_ADMIN_TOKEN"),
                     help="enables the admin API (or set WAITER_ADMIN_TOKEN)")
+    ap.add_argument("--staff-token", default=os.environ.get("WAITER_STAFF_TOKEN"),
+                    help="enables the staff API: kitchen tickets and alerts (or set WAITER_STAFF_TOKEN)")
     ap.add_argument("--cycle-every", type=float, default=600.0, help="seconds between orchestrator cycles")
     ap.add_argument("--nlu", choices=["llm", "rules"], default="llm",
                     help="llm: Claude understands customers (falls back to rules on errors); rules: offline only")
-    args = ap.parse_args()
+    return ap.parse_args(argv)
+
+
+def main():
+    args = parse_args()
     logging.basicConfig(level=logging.INFO)
     clock = ScaledClock(args.speed) if args.speed != 1.0 else time.time
     waiter = Waiter(open_brain(args.brain, clock=clock))
@@ -205,7 +224,8 @@ def main():
             raise SystemExit("The LLM layer needs the Anthropic SDK: pip install -r requirements.txt "
                              "(or run with --nlu rules)")
     orchestrator = Orchestrator(waiter)
-    server = serve(waiter, args.host, args.port, admin_token=args.admin_token, orchestrator=orchestrator)
+    server = serve(waiter, args.host, args.port, admin_token=args.admin_token, orchestrator=orchestrator,
+                   staff_token=args.staff_token)
     start_service_loop(waiter)
     start_orchestrator_loop(orchestrator, args.cycle_every)
     if args.print_qr:

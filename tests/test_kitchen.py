@@ -274,6 +274,31 @@ class TicketTest(unittest.TestCase):
         self.assertEqual(len(self.w.tickets()), 1)
 
 
+    def test_a_declaration_alongside_another_request_cancels_the_ticket(self):
+        w = memory_waiter()
+        vid = w.open_visit(4).visit_id
+        w.handle(vid, "We'll have the pear salad")
+        w.handle(vid, "No nuts for me, can I talk to a real person?")
+        self.assertEqual([t["status"] for t in w.tickets()], ["cancelled"])
+
+    def test_a_preparing_ticket_is_cancelled_too(self):
+        w = memory_waiter()
+        vid = w.open_visit(4).visit_id
+        w.handle(vid, "We'll have the pear salad")
+        w.move_ticket(w.tickets()[0]["id"], "preparing")
+        w.handle(vid, "Oh wait, I'm allergic to nuts")
+        self.assertEqual([t["status"] for t in w.tickets()], ["cancelled"])
+
+    def test_a_served_ticket_stays_served(self):
+        w = memory_waiter()
+        vid = w.open_visit(4).visit_id
+        w.handle(vid, "We'll have the pear salad")
+        w.move_ticket(w.tickets()[0]["id"], "served")
+        w.handle(vid, "Oh wait, I'm allergic to nuts")
+        self.assertEqual([t["status"] for t in w.tickets()], ["served"])  # history kept
+        self.assertEqual(w.bill(vid)["lines"], [])                          # but not charged
+
+
 class RealServingTimeTest(unittest.TestCase):
     """The kitchen's "served" drives the proactive service; the simulated time is only the fallback."""
 
@@ -305,6 +330,57 @@ class RealServingTimeTest(unittest.TestCase):
         fired = self.first_proactive(40)
         self.assertEqual(fired, ("proactive:check_back", PREP_MINUTES["main"] + 4))
 
+    def test_a_dish_still_being_prepared_holds_back_the_check_back(self):
+        self.w.move_ticket(self.ticket["id"], "preparing")
+        self.assertIsNone(self.first_proactive(30))  # well past the simulated 20 minutes: the kitchen is slow
+        self.w.move_ticket(self.ticket["id"], "served")
+        self.assertEqual(self.first_proactive(15), ("proactive:check_back", 4))
+
+    def test_no_dessert_offer_while_the_main_is_being_prepared(self):
+        self.w.move_ticket(self.ticket["id"], "preparing")
+        self.clock.now += 50 * 60  # past the simulated 20 + 25 minutes, within the hold
+        from waiter_brain.proactive import tick
+        self.assertIsNone(tick(self.w, self.vid))
+
+    def test_a_dessert_ordered_while_the_main_is_being_prepared_waits(self):
+        self.w.move_ticket(self.ticket["id"], "preparing")
+        self.clock.now += 50 * 60
+        r = self.w.handle(self.vid, "Another Estrella please")  # the dessert stage: dessert waits for the main
+        self.assertIn("I'll have that out to you shortly", r.text)
+
+    def test_no_bill_offer_while_the_dessert_is_being_prepared(self):
+        from waiter_brain.proactive import tick
+        self.clock.now += 5 * 60
+        self.w.move_ticket(self.ticket["id"], "served")
+        self.clock.now += 50 * 60  # main eaten
+        self.w.handle(self.vid, "A chocolate brownie please")
+        [dessert] = [t for t in self.w.tickets() if t["item"] == "item:chocolate-brownie"]
+        self.w.move_ticket(dessert["id"], "preparing")
+        fired = []
+        for _ in range(35):  # well past the simulated 8 + 10 minutes, within the hold
+            self.clock.now += 60
+            r = tick(self.w, self.vid)
+            if r:
+                fired.append(r.intent)
+        self.assertNotIn("proactive:offer_bill", fired)
+        self.w.move_ticket(dessert["id"], "served")
+        later = []
+        for _ in range(20):
+            self.clock.now += 60
+            r = tick(self.w, self.vid)
+            if r:
+                later.append(r.intent)
+        self.assertIn("proactive:offer_bill", later)
+
+    def test_a_stuck_ticket_holds_the_service_back_only_for_a_while(self):
+        from waiter_brain.proactive import tick
+        from waiter_brain.waiter import PREP_MINUTES
+        self.w.move_ticket(self.ticket["id"], "preparing")
+        cap = max(3 * PREP_MINUTES["main"], 45)
+        first = self.first_proactive(cap + 20)
+        self.assertIsNotNone(first)
+        self.assertGreaterEqual(first[1], cap)  # nothing while the kitchen could still be cooking
+
     def test_serving_sets_the_order_line(self):
         self.clock.now += 7 * 60
         self.w.move_ticket(self.ticket["id"], "served")
@@ -335,6 +411,150 @@ class TicketMemoryTest(BrainTestCase):
         vid = self.paid_visit()
         before = self.waiter.tickets()
         self.assertEqual(self.restart().tickets(), before)
+
+
+class StaffApiTest(unittest.TestCase):
+    TOKEN = "staff-secret"
+
+    def setUp(self):
+        import threading
+        from helpers import Clock
+        from waiter_brain.server import serve
+        self.clock = Clock()
+        self.w = memory_waiter(self.clock)
+        self.server = serve(self.w, port=0, staff_token=self.TOKEN)
+        self.base = f"http://127.0.0.1:{self.server.server_address[1]}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+    def call(self, method, path, token=TOKEN, base=None):
+        import urllib.error
+        import urllib.request
+        req = urllib.request.Request((base or self.base) + path, data=b"{}" if method == "POST" else None,
+                                     method=method, headers={"Content-Type": "application/json",
+                                                             **({"Authorization": f"Bearer {token}"} if token else {})})
+        try:
+            with urllib.request.urlopen(req) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read() or b"{}")
+
+    def order(self, table=3, *lines):
+        vid = self.w.open_visit(table).visit_id
+        for text in lines:
+            self.w.handle(vid, text)
+        return vid
+
+    def test_a_token_is_required(self):
+        for path in ("/staff/tickets", "/staff/alerts"):
+            with self.subTest(path=path):
+                self.assertEqual(self.call("GET", path, token=None)[0], 401)
+                self.assertEqual(self.call("GET", path, token="wrong")[0], 401)
+        self.assertEqual(self.call("POST", "/staff/tickets/x/served", token="wrong")[0], 401)
+
+    def test_the_token_must_match_exactly(self):
+        import urllib.error
+        import urllib.request
+        for header in (self.TOKEN, f"Bearer {self.TOKEN}X", f"Bearer x{self.TOKEN}", f"bearer {self.TOKEN}",
+                       f"Bearer  {self.TOKEN}", f"Token {self.TOKEN}"):
+            with self.subTest(header=header):
+                req = urllib.request.Request(self.base + "/staff/tickets", headers={"Authorization": header})
+                with self.assertRaises(urllib.error.HTTPError) as err:
+                    urllib.request.urlopen(req)
+                self.assertEqual(err.exception.code, 401)
+
+    def test_url_encoded_ids(self):
+        import urllib.parse
+        vid = self.order(5, "No allergies", "A cola please", "Can I speak to a human?")
+        tid = self.call("GET", "/staff/tickets")[1]["tickets"][0]["id"]
+        code, t = self.call("POST", f"/staff/tickets/{urllib.parse.quote(tid, safe='')}/preparing")
+        self.assertEqual((code, t["status"]), (200, "preparing"))
+        self.assertEqual(self.call("POST", f"/staff/alerts/{urllib.parse.quote(vid, safe='')}/resolve")[0], 200)
+        self.assertEqual(self.call("GET", "/staff/alerts")[1]["alerts"], [])
+
+    def test_disabled_without_a_configured_token(self):
+        import threading
+        from waiter_brain.server import serve
+        off = serve(memory_waiter(), port=0)
+        threading.Thread(target=off.serve_forever, daemon=True).start()
+        try:
+            base = f"http://127.0.0.1:{off.server_address[1]}"
+            self.assertEqual(self.call("GET", "/staff/tickets", base=base)[0], 403)
+            self.assertEqual(self.call("GET", "/staff/alerts", token=None, base=base)[0], 403)
+        finally:
+            off.shutdown()
+            off.server_close()
+
+    def test_the_admin_token_is_not_the_staff_token(self):
+        import threading
+        from waiter_brain.server import serve
+        both = serve(memory_waiter(), port=0, admin_token="admin-secret", staff_token=self.TOKEN)
+        threading.Thread(target=both.serve_forever, daemon=True).start()
+        try:
+            base = f"http://127.0.0.1:{both.server_address[1]}"
+            self.assertEqual(self.call("GET", "/staff/tickets", token="admin-secret", base=base)[0], 401)
+            self.assertEqual(self.call("GET", "/staff/tickets", base=base)[0], 200)
+        finally:
+            both.shutdown()
+            both.server_close()
+
+    def test_tickets_over_http(self):
+        vid = self.order(3, "I'm allergic to nuts", "The ribeye please", "No thanks", "No thanks")
+        code, body = self.call("GET", "/staff/tickets")
+        self.assertEqual(code, 200)
+        [t] = [t for t in body["tickets"] if t["item"] == "item:ribeye-steak"]
+        self.assertEqual(set(t), {"id", "visit", "table", "item", "name", "qty", "status", "allergies",
+                                  "ordered_at", "served_at"})
+        self.assertEqual((t["visit"], t["table"], t["status"], t["allergies"]), (vid, "3", "new", ["nuts"]))
+        code, moved = self.call("POST", f"/staff/tickets/{t['id']}/preparing")
+        self.assertEqual((code, moved["status"]), (200, "preparing"))
+        self.assertEqual([x["id"] for x in self.call("GET", "/staff/tickets?status=preparing")[1]["tickets"]],
+                         [t["id"]])
+        self.clock.now += 300
+        code, served = self.call("POST", f"/staff/tickets/{t['id']}/served")
+        self.assertEqual((code, served["status"], served["served_at"]), (200, "served", self.clock.now))
+        self.assertEqual(self.call("POST", f"/staff/tickets/{t['id']}/preparing")[0], 409)
+
+    def test_ticket_errors(self):
+        self.order(3, "No allergies", "A cola please")
+        tid = self.call("GET", "/staff/tickets")[1]["tickets"][0]["id"]
+        self.assertEqual(self.call("POST", "/staff/tickets/ticket:nope/served")[0], 404)
+        self.assertEqual(self.call("POST", "/staff/tickets/visit:0001/served")[0], 404)  # not a ticket
+        self.assertEqual(self.call("POST", f"/staff/tickets/{tid}/eaten")[0], 404)       # no such move
+        self.assertEqual(self.call("GET", "/staff/tickets?status=eaten")[0], 400)
+        self.assertEqual(self.call("GET", "/staff/tickets?status=")[0], 400)
+        self.assertEqual(self.call("GET", "/staff/nope")[0], 404)
+        self.assertEqual(self.call("GET", f"/staff/tickets/{tid}/served")[0], 404)       # moves are POSTs
+
+    def test_a_cancelled_ticket_over_http(self):
+        vid = self.order(4, "We'll have the pear salad", "Oh wait, I'm allergic to nuts")
+        [t] = [t for t in self.call("GET", "/staff/tickets")[1]["tickets"] if t["visit"] == vid]
+        self.assertEqual(t["status"], "cancelled")
+        self.assertEqual(self.call("POST", f"/staff/tickets/{t['id']}/served")[0], 409)
+
+    def test_alerts_over_http(self):
+        vid = self.order(5, "Can I speak to a human, please?")
+        code, body = self.call("GET", "/staff/alerts")
+        self.assertEqual(code, 200)
+        self.assertEqual(body["alerts"], [{"visit": vid, "table": "5", "reason": "asked for a person: "
+                                                                                 "Can I speak to a human, please?"}])
+        code, body = self.call("POST", f"/staff/alerts/{vid}/resolve")
+        self.assertEqual(code, 200)
+        self.assertEqual(self.call("GET", "/staff/alerts")[1]["alerts"], [])
+        self.assertEqual(self.call("POST", "/staff/alerts/visit:9999/resolve")[0], 404)
+
+
+class StaffTokenOptionTest(unittest.TestCase):
+    def test_the_command_line_and_environment(self):
+        import os
+        from unittest import mock
+        from waiter_brain import server
+        with mock.patch.dict(os.environ, {"WAITER_STAFF_TOKEN": "from-env"}):
+            self.assertEqual(server.parse_args([]).staff_token, "from-env")
+        self.assertEqual(server.parse_args(["--staff-token", "cli"]).staff_token, "cli")
 
 
 class OpenVisitMasksTableTest(BrainTestCase):

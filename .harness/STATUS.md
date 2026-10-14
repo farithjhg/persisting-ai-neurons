@@ -1,5 +1,5 @@
 State: IN_PROGRESS
-Step: 5/6 — Base: claude/amazing-pasteur-96iu4t@47c8856fc58e511fd9f89787a5ece8b4eeb550a1
+Step: 6/6 — Base: claude/amazing-pasteur-96iu4t@47c8856fc58e511fd9f89787a5ece8b4eeb550a1
 Previous task (design audit) COMPLETE; its harness files are in git history at 47c8856.
 Last verify (step 0): dod.sh run before any work — FAILS as expected:
   "DOD FAIL: waiter_brain.privacy.mask is not importable: No module named 'waiter_brain.privacy'"
@@ -117,4 +117,34 @@ Reviewer (step 4): APPROVE — rejections 0/3 — 14 new tests error against HEA
   ticket. Pre-existing, not fixed: "A cola please, and I'm allergic to nuts" doesn't order the cola (safe).
 Step 4 committed.
 Plan update (step 5): also fix minor issues (1)-(3) above, with tests seen failing first.
-Next action: step 5 (staff API, plus the carried-over fixes)
+Last verify (step 5): new tests FAILED first: test_kitchen "FAILED (failures=3, errors=8)" (StaffApiTest and the
+  --staff-token/env test error: no staff_token/parse_args; the check-back and dessert hold-back and "a served
+  ticket stays served" fail). Two cancellation-path tests (declaration alongside another intent; a preparing
+  ticket) pass as guards: those paths already worked (reviewer's probe). Now full suite "Ran 188 tests ... OK"
+  twice; simulate.py and demo.py exit 0. dod.sh: every check passes except "README.md doesn't document the staff
+  API" (step 6).
+  Design: waiter_brain/staff.py (routes + its own token check; 403 without a configured token, 401 wrong; the
+  admin token is not accepted); serve(..., staff_token=); --staff-token / WAITER_STAFF_TOKEN via parse_args().
+  Hold-back applies only while a ticket is "preparing" (kitchen engaged): holding on "new" too would break the
+  simulated fallback for a restaurant that never uses the kitchen screen. Covers check-back, dessert offer,
+  _main_in_progress, and the bill offer after dessert.
+Reviewer (step 5, round 1): REJECT — rejections 1/3 — blocking: the bill hold-back (dessert preparing) and the
+  awaiting_kitchen term in _main_in_progress had no test that fails without them. Minor: PLAN said new/preparing;
+  weak token test (endswith mutation passed); no URL-encoded id test; empty ?status= listed all; the hold can stall
+  a visit indefinitely.
+  Fixed: the bill-hold test exposed that the check was dead code (ordering a dessert moves the stage to BILL, and
+  _bill_when returned True for BILL before reaching it): the hold now comes first. _main_in_progress tested via a
+  drink ordered in the dessert stage ("I'll have that out to you shortly"). The hold is capped (3x the dish's
+  preparation time, 45 min at least). Exact-token 401 cases, percent-encoded ids, ?status= -> 400. PLAN.md
+  step-5 line corrected (preparing only, and the cap).
+Last verify (step 5, round 2): new tests FAILED first (test_kitchen "FAILED (failures=4)"); mutations, each
+  caught: bill hold, _main_in_progress hold, compare_digest->endswith (5 failures), either unquote, blank status,
+  no cap, check-back hold, dessert hold. Full suite OK twice; dod.sh only fails on README (step 6); simulate.py
+  and demo.py exit 0.
+Reviewer (step 5, round 2): APPROVE — rejections 1/3 — 15 mutations each caught; simulate.py and demo.py
+  transcripts identical to HEAD without a kitchen (only QR tokens/temp paths differ). Minor, for the step-6 docs:
+  the hold cap counts from ordered_at (3x prep, 45 min at least); after the cap the service continues but the
+  check-back is skipped and the ticket stays "preparing" in the staff list. Pre-existing (not changed): without
+  a kitchen the bill is offered ~3 min after a dessert is ordered.
+Step 5 committed.
+Next action: step 6 (README + DESIGN_AUDIT status note)
