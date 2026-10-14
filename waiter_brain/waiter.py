@@ -9,7 +9,7 @@ The "mouth" here is plain templates; it could be replaced by an LLM that only
 verbalizes what this module decided.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from . import consolidation
 from .graph import EPISODIC, FACT, LEARNED, edge_key
@@ -62,7 +62,7 @@ class Waiter:
             n = r.get("visits_opened", max([int(v.id.split(":")[1]) for v in self.g.find(type="visit")] or [0])) + 1
             self.g.set_props(RESTAURANT_ID, visits_opened=n)
             vid = f"visit:{n:04d}"
-            self.g.add_node(vid, "visit", EPISODIC, table=str(table), stage="GREETING",
+            self.g.add_node(vid, "visit", EPISODIC, table=mask(str(table)), stage="GREETING",
                             status="open", turns=0, opened_at=self.g.clock(), allergy_check="pending",
                             allergy_question_open=True, nudges=[])
             table_node = table_by_number(self.g, table)
@@ -120,11 +120,37 @@ class Waiter:
                 parts.append(self._declare(vid, intent.declare))
             elif intent.no_allergies and intent.name != "no_allergies" and not self._allergies(vid):
                 self._confirm_allergies(vid, "none")
+            if "[card]" in text:
+                parts.append("For your safety I've hidden that card number; please don't type card details here.")
+                if intent.name == "pay":  # never close a visit because card digits were typed
+                    intent = replace(intent, name="ask_bill")
+            if intent.staff and intent.name == "pay":  # the person comes to the table before the visit closes
+                intent = replace(intent, name="ask_bill")
             parts.append(getattr(self, "_on_" + intent.name)(vid, intent))
+            if intent.staff and self.g.node(vid).props["status"] == "open":
+                self._call_staff(vid, intent.text)
+                parts.append("A member of our team is on the way to your table too.")
             answer = self._remind_allergies(vid, " ".join(parts))
             self._say(vid, "waiter", answer, intent.name)
             v = self.g.node(vid).props
             return Reply(answer, v["stage"], intent.name, vid, v["status"] == "closed")
+
+    def staff_alerts(self):
+        """Open visits that need a person: the guest asked for one, or complained."""
+        return [{"visit": v.id, "table": v.props["table"], "reason": v.props.get("staff_reason", "")}
+                for v in sorted(self.g.find(type="visit", status="open"), key=lambda v: v.id)
+                if v.props.get("needs_staff")]
+
+    def resolve_alert(self, vid):
+        """A person has been to the table. Returns False when there was no alert to resolve."""
+        with self.g.lock:
+            v = self.g.node(vid)
+            if v is None or v.type != "visit":
+                raise KeyError(vid)
+            if not v.props.get("needs_staff"):
+                return False
+            self.g.set_props(vid, needs_staff=False, staff_resolved_at=self.g.clock())
+            return True
 
     def bill(self, vid):
         lines = {}
@@ -556,6 +582,13 @@ class Waiter:
             return (f"I'm so sorry {name} isn't right. I'll let the kitchen know straight away, "
                     "and our manager will come over to make it right.")
         return f"Wonderful, I'm so glad you're enjoying {name}! I'll pass that on to the chef."
+
+    def _call_staff(self, vid, text):
+        self.g.set_props(vid, needs_staff=True, staff_reason=f"asked for a person: {text}")
+
+    def _on_call_staff(self, vid, intent):
+        self._call_staff(vid, intent.text)
+        return "Of course, a member of our team is on the way to your table."
 
     def _on_ask_bill(self, vid, intent):
         self._expire_pending(vid)

@@ -1,5 +1,5 @@
 State: IN_PROGRESS
-Step: 3/6 — Base: claude/amazing-pasteur-96iu4t@47c8856fc58e511fd9f89787a5ece8b4eeb550a1
+Step: 4/6 — Base: claude/amazing-pasteur-96iu4t@47c8856fc58e511fd9f89787a5ece8b4eeb550a1
 Previous task (design audit) COMPLETE; its harness files are in git history at 47c8856.
 Last verify (step 0): dod.sh run before any work — FAILS as expected:
   "DOD FAIL: waiter_brain.privacy.mask is not importable: No module named 'waiter_brain.privacy'"
@@ -46,4 +46,59 @@ Reviewer (step 2): APPROVE — rejections 0/3 — real server driven over HTTP: 
   puts "card" in every card mention). Simulator stdout prints raw simulated text (not the brain's files; no fix).
 Step 2 committed.
 Plan update (step 3): also fix (a) and (b), with tests seen failing first.
-Next action: step 3 (call_staff, plus the two carried-over fixes)
+Last verify (step 3): new tests written first FAILED: test_kitchen "Ran 11 tests ... FAILED (failures=4, errors=4)",
+  test_nlu "FAILED (failures=8)" (subtests). After the change: test_kitchen 11 OK, test_nlu 5 OK; full suite
+  "Ran 148 tests ... OK"; simulate.py and demo.py exit 0. One test scenario corrected (not weakened): "The steak
+  is overcooked" with a pending pairing suggestion is read as re-ordering the steak (pre-existing, out of
+  scope), so the complaint test declines twice and then says "It's overcooked". Own review: dropped the phrase
+  "a member of" ("A member of our party is allergic to nuts" must stay declare_allergy; test added).
+Reviewer (step 3, round 1): REJECT — rejections 1/3 — blocking: (1) call_staff ran before declare_allergy, so
+  "Nuts. Can I speak to a human?", "No nuts for me, can I talk to a real person?" lost the allergy (rules and LLM
+  merge); (2) the Waiter.handle pay->ask_bill downgrade for "[card]" was untested (LLM path). Minor: bare-noun
+  STAFF_PHRASES false positives ("your staff are lovely", "enough for a person"...); call_staff swallowed orders
+  and questions; weak negatives; no LLM-path call_staff tests.
+  Fixed: request-shaped detection (verb + fillers + human/person/staff/manager/waiter); `Intent.staff` flag so an
+  order or question in the same message is answered and staff called too; call_staff carries the declaration
+  the declare_allergy branch would make; LLM merge keeps a request for a person the LLM missed; a trailing "?"
+  or leading can/could belonging to the staff request doesn't make it a question.
+Last verify (step 3, round 2): new tests FAILED first: test_kitchen "FAILED (failures=6)", test_nlu
+  "FAILED (failures=12, errors=5)"; now full suite "Ran 156 tests ... OK" twice; simulate/demo exit 0. Mutation:
+  removing the pay->ask_bill downgrade makes test_an_llm_pay_on_a_typed_card_does_not_close_the_visit FAIL.
+Reviewer (step 3, round 2): REJECT — rejections 2/3 — blocking: ignoring the trailing "?" when a person is asked
+  for turned "Nuts, two brownies, and can I see the manager?" (allergy question open) from ask_allergens into an
+  order of nut brownies. Minor: "Here you go, can I speak to the manager?" closed the visit and lost the alert;
+  verb+filler false positives (need/want, "waiter's", "the person next to me"); "get me the waiter" missed.
+  Fixed: the "?"/can/could leniency applies only when no allergen is named (it stays a question); pay + a request
+  for a person shows the bill and keeps the visit open with the alert; verbs need/want and fillers one/to/with
+  dropped, me/us added, a possessive or "next to" after the person doesn't count.
+Last verify (step 3, round 3): new tests FAILED first: test_kitchen "FAILED (failures=2)", test_nlu
+  "FAILED (failures=11)"; now full suite "Ran 159 tests ... OK" twice. Own before/after intent diff over 708
+  probes (every string literal in tests/, customer.py, demo.py, simulate.py, with and without the allergy question
+  open): every change is intended ([card] no longer pay, call_staff recognised, mixed messages keep their order or
+  declaration); no declaration lost.
+Reviewer (step 3, round 3): REJECT — rejections 3/3 — blocking: the "?"/can/could leniency checks only named
+  allergens, but ask_allergens also fires on allergy words and safety words ("safe", "ok for me"). So "Could you
+  call the waiter? Could I have the prawns, is it safe for me?", "Can I see the manager, can I get a salad, are
+  they ok for me?" and "Two brownies, is that safe for me? Can I speak to a human?" now ORDER the dish (HEAD:
+  ask_allergens, nothing ordered); 4,608 of 37,944 fuzzed messages. Minor: 5,760 went ask_allergens ->
+  declare_allergy (safe, but the dish question goes unanswered). Reviewer's proposed fix:
+  lenient = staff and not (allergens or allergy_words or safety_words), with the three messages as tests.
+  Named-allergen fuzz (47,448 messages): no declaration lost, no unsafe order, no visit newly closed.
+Step 3 NOT committed: the work stays staged in the working tree (no APPROVE).
+Next action (was): the human decides (see chat). Not fixed, per the protocol's 3-rejection rule.
+Human decision: "go with option 2" — drop the "?"/can/could exception entirely (the source of all three
+  rejections), so asking for a person never changes what counts as a question. Unblocked by the human; review
+  round 4 on that change.
+Last verify (step 3, round 4): question detection is again identical to HEAD (only a comment added). Tests
+  updated to the decided behaviour (unapproved step-3 tests only, no base test touched): "Two Estrellas and can I
+  see the manager?" is now describe + staff (nothing ordered); the order+staff test uses "Two Estrellas please,
+  and get me the waiter". The reviewer's three round-3 messages added as tests (ask_allergens, nothing ordered).
+  Mutation: putting the round-3 leniency back makes 8 tests FAIL; without it full suite "Ran 160 tests ... OK"
+  twice.
+Reviewer (step 3, round 4): APPROVE — after the human's option-2 decision — fuzz vs HEAD over 47,448 named-allergen,
+  37,944 safety-word and 32,544 LLM-merge messages: 0 declarations lost, 0 new order lines, 0 visits newly closed;
+  160 tests OK. Minor (accepted): "Two Estrellas and can I see the manager?" orders nothing (decided trade-off; a
+  follow-up could say the order wasn't placed); rare verb+filler edge cases (alerts only); with the LLM answering
+  call_staff, items in that message are not ordered (safe). The option-2 decision is the human's chat message.
+Step 3 committed.
+Next action: step 4 (kitchen tickets and real serving time)
