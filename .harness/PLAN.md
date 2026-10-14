@@ -38,6 +38,10 @@ makes it pass. Every step ends with the full suite green.
   `serve(..., staff_token=)` and `--staff-token` / `WAITER_STAFF_TOKEN`; 401/403/404/409 as specified.
 - Files: `waiter_brain/server.py`, `tests/test_kitchen.py`
 - Verify: HTTP tests, seen failing first.
+- Added after the step 4 review: while a dish's ticket is still `new`/`preparing` past its simulated serving
+  time, the proactive check-back waits for the kitchen; a served ticket stays `served` when an allergy cancels
+  its line; tests for cancelling via a declaration alongside another intent and of a `preparing` ticket.
+  (Files: also `waiter_brain/waiter.py` / `waiter_brain/proactive.py`.)
 
 ## Step 6: documentation
 - What: README (main flow, staff API, exceptions, validated scenarios); a status note in `docs/DESIGN_AUDIT.md`

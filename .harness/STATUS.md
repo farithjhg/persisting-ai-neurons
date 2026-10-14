@@ -1,5 +1,5 @@
 State: IN_PROGRESS
-Step: 4/6 — Base: claude/amazing-pasteur-96iu4t@47c8856fc58e511fd9f89787a5ece8b4eeb550a1
+Step: 5/6 — Base: claude/amazing-pasteur-96iu4t@47c8856fc58e511fd9f89787a5ece8b4eeb550a1
 Previous task (design audit) COMPLETE; its harness files are in git history at 47c8856.
 Last verify (step 0): dod.sh run before any work — FAILS as expected:
   "DOD FAIL: waiter_brain.privacy.mask is not importable: No module named 'waiter_brain.privacy'"
@@ -101,4 +101,20 @@ Reviewer (step 3, round 4): APPROVE — after the human's option-2 decision — 
   follow-up could say the order wasn't placed); rare verb+filler edge cases (alerts only); with the LLM answering
   call_staff, items in that message are not ordered (safe). The option-2 decision is the human's chat message.
 Step 3 committed.
-Next action: step 4 (kitchen tickets and real serving time)
+Last verify (step 4): new TicketTest/RealServingTimeTest FAILED first: test_kitchen "FAILED (errors=13)" (the one
+  pass is the control "without a kitchen report the simulated time stays"); now full suite OK twice; simulate.py
+  and demo.py exit 0. Tickets are visit-owned ids (visit:NNNN:tNNN), so store_away/recall/forget take them along
+  with no orchestrator change; TicketMemoryTest guards this (passes by design; mutation to a "ticket:" prefix
+  makes 2 tests FAIL). Moves: new -> preparing|served, preparing -> served; anything else TicketConflict;
+  cancelled only via an allergy cancellation. served sets the order line's served_at (served_reported=True).
+  Known limit (documented for step 6): a ticket left "preparing" past the simulated time doesn't hold back the
+  check-back; only a "served" report replaces the simulated time.
+Reviewer (step 4): APPROVE — rejections 0/3 — 14 new tests error against HEAD's waiter.py; 6 mutations each
+  caught; every allergy-cancellation path cancels the ticket; no ticket for a refused dish; compaction+restart
+  keep ticket state. Minor, carried into step 5: (1) a check-back can come before a slow kitchen's dish (ticket
+  new/preparing past the simulated time): hold it back; (2) an allergy cancellation turns a served ticket into
+  cancelled, losing "served"; (3) tests for cancelling via declare-alongside-another-intent and of a preparing
+  ticket. Pre-existing, not fixed: "A cola please, and I'm allergic to nuts" doesn't order the cola (safe).
+Step 4 committed.
+Plan update (step 5): also fix minor issues (1)-(3) above, with tests seen failing first.
+Next action: step 5 (staff API, plus the carried-over fixes)

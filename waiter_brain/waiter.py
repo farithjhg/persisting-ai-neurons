@@ -29,7 +29,16 @@ class UnknownTable(Exception):
     pass
 
 
-# Simulated kitchen and dining times (minutes). A real deployment gets "served" from the kitchen system.
+class TicketConflict(Exception):
+    """A kitchen ticket can't make that move (e.g. a served or cancelled ticket back to preparing)."""
+
+
+# Kitchen ticket moves staff can make. Cancelling happens only through an allergy cancellation.
+TICKET_MOVES = {"new": {"preparing", "served"}, "preparing": {"served"}}
+
+
+# Simulated kitchen and dining times (minutes). When the kitchen marks a ticket served, that real time
+# replaces the simulated one (see move_ticket).
 PREP_MINUTES = {"drink": 3, "starter": 12, "main": 20, "dessert": 8}
 EAT_MINUTES = {"drink": 0, "starter": 12, "main": 25, "dessert": 10}
 
@@ -152,6 +161,34 @@ class Waiter:
             self.g.set_props(vid, needs_staff=False, staff_resolved_at=self.g.clock())
             return True
 
+    def tickets(self, status=None):
+        """Kitchen tickets, oldest first, with the table's declared allergies as they are now."""
+        with self.g.lock:
+            found = [n for n in self.g.find(type="ticket") if status is None or n.props["status"] == status]
+            return [self._ticket_view(n) for n in sorted(found, key=lambda n: (n.props["ordered_at"], n.id))]
+
+    def move_ticket(self, tid, status):
+        """Staff move a ticket along. Marking it served sets the real serving time on the order line,
+        which the proactive service follows from then on."""
+        with self.g.lock:
+            t = self.g.node(tid)
+            if t is None or t.type != "ticket":
+                raise KeyError(tid)
+            if status not in TICKET_MOVES.get(t.props["status"], set()):
+                raise TicketConflict(f"{tid} is {t.props['status']}; it can't become {status}")
+            now = self.g.clock()
+            self.g.set_props(tid, status=status, **({"served_at": now} if status == "served" else {}))
+            if status == "served":
+                self.g.set_props(t.props["line"], served_at=now, served_reported=True)
+            return self._ticket_view(self.g.node(tid))
+
+    def _ticket_view(self, t):
+        p = t.props
+        return {"id": t.id, "visit": p["visit"], "table": self.g.node(p["visit"]).props["table"],
+                "item": p["item"], "name": self._name(p["item"]), "qty": p["qty"], "status": p["status"],
+                "allergies": [allergen_name(self.g, a) for a in self._allergies(p["visit"])],
+                "ordered_at": p["ordered_at"], "served_at": p.get("served_at")}
+
     def bill(self, vid):
         lines = {}
         for e in self.g.out(vid, "ordered"):
@@ -262,6 +299,8 @@ class Waiter:
             bad = conflicts(self.g, line.props["item"], allergens)
             if bad:
                 self.g.set_props(line.id, cancelled=True, cancel_reason="allergy")
+                for e in self.g.out(line.id, "ticket"):
+                    self.g.set_props(e.dst, status="cancelled")
                 text += f" Heads-up: {self._conflict_text(line.props['item'], bad)}, so I've cancelled it."
         return text
 
@@ -477,6 +516,10 @@ class Waiter:
                             served_at=now + PREP_MINUTES[p["category"]] * 60)
             self.g.add_edge(vid, "ordered", lid, EPISODIC)
             self.g.add_edge(lid, "of", item, EPISODIC)
+            tid = f"{vid}:t{lid.rsplit(':o', 1)[1]}"  # visit-owned, so it is stored away with the visit
+            self.g.add_node(tid, "ticket", EPISODIC, visit=vid, line=lid, item=item, qty=qty, status="new",
+                            ordered_at=now)
+            self.g.add_edge(lid, "ticket", tid, EPISODIC)
             placed.append((item, qty))
             self.g.activate(item)
             if pending and pending.props["outcome"] == "pending":
