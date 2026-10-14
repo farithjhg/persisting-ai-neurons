@@ -2,7 +2,7 @@
 # Definition of Done: review of brain independence (document task).
 set -uo pipefail
 cd "${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel)}"
-BASE=39caf52e51755ce686686046d27886780edf81b3
+BASE=6437079b2643516243393cd1363303c37a70e4dc
 DOC=docs/BRAIN_INDEPENDENCE.md
 fail() { echo "DOD FAIL: $*"; exit 1; }
 
