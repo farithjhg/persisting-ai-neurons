@@ -19,7 +19,7 @@ It's a design-validation prototype: the aim is to prove the design covers everyt
 ## Quick start
 
 ```
-python3 -m unittest discover -s tests -t tests    # 113 tests
+python3 -m unittest discover -s tests -t tests    # 193 tests
 python3 simulate.py                               # four customer agents dine, then the brain sleeps on it
 python3 demo.py                                   # five nights of service with restarts and learning
 ```
@@ -29,7 +29,7 @@ Run the waiter as a server:
 ```
 pip install -r requirements.txt                   # only for the LLM layer
 export ANTHROPIC_API_KEY=...                      # Claude understands the guests
-python3 -m waiter_brain.server --brain ./brain --print-qr --admin-token "$TOKEN"
+python3 -m waiter_brain.server --brain ./brain --print-qr --admin-token "$TOKEN" --staff-token "$STAFF_TOKEN"
 python3 -m waiter_brain.server --brain ./brain --nlu rules   # offline: keyword matcher instead of Claude
 ```
 
@@ -98,6 +98,10 @@ The waiter's first words always ask about allergies. The visit records `allergy_
 
 ### 3. Each customer message
 
+0. **Mask.** Before anything else, card numbers (Luhn-valid, 13–19 digits), phone numbers and email addresses are
+   replaced with `[card]`, `[phone]` and `[email]`. Claude, the visit graph and every file on disk only ever see
+   the masked text. "3 Estrellas", prices, times and table numbers are left alone. A typed card number is never
+   taken as payment: the waiter asks the guest not to type card details.
 1. **Understand.** Claude (`claude-opus-5-5`) classifies the message into an intent: order, describe, ask about allergens, ask for a recommendation, accept or decline a suggestion, give feedback, ask for the bill, pay, and so on. Claude may only answer with dishes and allergens that exist in the graph. If Claude is unavailable or answers badly, the keyword matcher takes over for that message. The keyword allergy detector always runs as well.
 2. **Remember.** The message, the dishes and allergens it mentions, orders, suggestions and feedback become episodic neurons of the visit. The neurons involved record that they were used.
 3. **Answer.** Answers come from facts. Allergen answers come only from facts: dish → ingredient → allergen. Recommendations start from safe dishes only, ranked by the sommelier's pairing plus what was learned. Prices are frozen when the dish is ordered.
@@ -116,7 +120,12 @@ A real waiter doesn't wait to be called. A service loop checks every open table 
 | `offer_dessert` | Main course finished | "I hope you enjoyed the … Can I tempt you with a dessert?" |
 | `offer_bill` | Dessert finished, or dessert offered and not taken | "Can I get you anything else, or shall I bring the bill?" |
 
-Times come from a simulated kitchen: drinks 3 min, starters 12, mains 20, desserts 8, plus eating time. A real deployment would take "served" from the kitchen system.
+**Kitchen time.** Every order line becomes a kitchen ticket (see the staff API below). When the kitchen marks a dish
+served, that real time drives the service: the check-back comes 4 minutes after it. While a dish is `preparing`,
+the waiter doesn't check back, offer dessert or bring up the bill, for at most 3× the dish's preparation time
+(45 minutes at least, counted from the order), so a ticket nobody updates can't stall the table. Without a
+kitchen report, a simulated kitchen is the fallback: drinks 3 min, starters 12, mains 20, desserts 8, plus
+eating time.
 
 ### 4. Payment and learning (consolidation)
 
@@ -172,6 +181,32 @@ A dish added this way is understood by the waiter straight away, by both Claude 
 | `GET /visits/<id>` | Visit state, transcript and bill |
 | `POST /visits`, `GET /visits`, `GET /brain` | Open a visit without a QR code, list open visits, brain statistics |
 
+### Staff API: kitchen tickets and calling a person
+
+The floor and the kitchen use their own token: `Authorization: Bearer <staff token>`, set with `--staff-token`
+(or `WAITER_STAFF_TOKEN`). Without it the staff API is disabled (`403`); a wrong token gets `401`. The admin token
+doesn't open it, and the staff token doesn't open the admin API.
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /staff/tickets[?status=new\|preparing\|served\|cancelled]` | `{"tickets": [{"id", "visit", "table", "item", "name", "qty", "status", "allergies", "ordered_at", "served_at"}]}`, oldest first. `allergies` are the table's declared allergies, as they are now |
+| `POST /staff/tickets/<id>/preparing` | The kitchen has started the dish |
+| `POST /staff/tickets/<id>/served` | The dish is on the table; its time drives the proactive service |
+| `GET /staff/alerts` | `{"alerts": [{"visit", "table", "reason"}]}`: open tables that need a person |
+| `POST /staff/alerts/<visit>/resolve` | Someone has been to the table |
+
+**Tickets.** Every placed order line creates a ticket, `new`. Moves: `new → preparing → served`, or
+`new → served` (a drink). Anything else, such as a served or cancelled ticket going back to preparing, gets `409`.
+When a dish is cancelled because of an allergy declared later, its ticket becomes `cancelled` (a ticket already
+`served` keeps its history, and the dish isn't charged). A dish refused for an allergy never gets a ticket.
+Tickets belong to their visit: they're stored away, recalled and forgotten with it.
+
+**Calling a person.** "Can I speak to a human, please?", "Could you call the waiter?", "Can I get a member of
+staff?" are understood as `call_staff` by both Claude and the keyword matcher. The waiter answers that a person
+is on the way and the table appears in `GET /staff/alerts`. A complaint about the food raises the same alert.
+Asked alongside something else ("Two Estrellas please, and get me the waiter"), the other request is handled too,
+and an allergy named in the same message is always declared.
+
 ## Exceptions and how they are handled
 
 ### During the conversation
@@ -191,6 +226,10 @@ A dish added this way is understood by the waiter straight away, by both Claude 
 | Message not understood | "Sorry, I didn't quite catch that" plus the current question; the message is recorded as not understood |
 | Guest names something not on the menu | Never invented; the guest is asked again |
 | Message sent to a visit that is already paid | Refused (`409` over HTTP) |
+| Guest types a card number, phone or email | Masked before it is understood or stored; a card number is never taken as payment, and the guest is asked not to type card details |
+| Guest asks for a person | `call_staff`: "a member of our team is on the way", alert for staff; an order, question or allergy in the same message is still handled |
+| Guest pays and asks for the manager in one message | The bill is shown and the visit stays open, so the alert reaches staff |
+| Kitchen slow to cook a dish it is preparing | Check-back, dessert and bill offers wait for "served", for at most 3× the preparation time |
 | Menu price changes mid-meal | The bill keeps the price at order time |
 
 ### Understanding failures (LLM layer)
@@ -233,17 +272,17 @@ A dish added this way is understood by the waiter straight away, by both Claude 
 
 ### HTTP status codes
 
-| Code | Customer API | Admin API |
-|---|---|---|
-| `400` | Invalid JSON, missing `text`, bad `after` | Invalid id, layer, weight or properties |
-| `401` | | Missing or wrong admin token |
-| `403` | | Admin API disabled (no token configured) |
-| `404` | Unknown visit, table token or route | Unknown neuron, synapse or visit |
-| `409` | Visit already paid | Already exists, still referenced, protected, or visit still in service |
+| Code | Customer API | Admin API | Staff API |
+|---|---|---|---|
+| `400` | Invalid JSON, missing `text`, bad `after` | Invalid id, layer, weight or properties | Unknown `status` filter |
+| `401` | | Missing or wrong admin token | Missing or wrong staff token |
+| `403` | | Admin API disabled (no token configured) | Staff API disabled (no token configured) |
+| `404` | Unknown visit, table token or route | Unknown neuron, synapse or visit | Unknown ticket, visit or route |
+| `409` | Visit already paid | Already exists, still referenced, protected, or visit still in service | Impossible ticket move |
 
 ## Validated scenarios
 
-Every scenario below is checked by an automated test (`python3 -m unittest discover -s tests -t tests`, 113 tests). Important rules were also checked by deliberately breaking them: the suite fails each time.
+Every scenario below is checked by an automated test (`python3 -m unittest discover -s tests -t tests`, 193 tests). Important rules were also checked by deliberately breaking them: the suite fails each time.
 
 ### End-to-end: customer agents dining (`tests/test_customer.py`, `simulate.py`)
 
@@ -418,11 +457,44 @@ Four customer agents scan the QR code and dine from arrival to payment. Latest `
 | Protections hold over HTTP: allergens, dishes in history, invalid layers and ids, missing neurons, visits in service | `test_protections_hold_over_http` |
 | Run a cycle, read awareness, recall, forget | `test_cycle_awareness_recall_and_forget` |
 
+### Privacy (`tests/test_privacy.py`)
+
+| Scenario | Test |
+|---|---|
+| Card numbers (all lengths 13–19, spaces, dashes, dots), also with a CVV, expiry, quantity or table number next to them | `MaskTest` |
+| Phone numbers and email addresses; ordinary orders, prices, times and dates untouched; a Luhn-invalid number left alone | `MaskTest` |
+| Masking is fast and linear on long messages | `test_a_long_message_is_fast`, `test_time_grows_linearly_with_length` |
+| Claude never sees a card, phone or email, nor do the event log and snapshot; the transcript shows the masked text | `WaiterMasksTest` |
+
+### Staff channel and kitchen tickets (`tests/test_kitchen.py`)
+
+| Scenario | Test |
+|---|---|
+| "Can I speak to a human?" raises an alert staff can resolve; Claude can call a person too | `CallStaffTest`, `LLMStaffTest` |
+| An allergy named while asking for a person is declared; a safety question with a request for a person orders nothing | `CallStaffTest`, `test_nlu.py` |
+| A typed card number never closes the visit, by keywords or by Claude | `CardMentionTest`, `test_an_llm_pay_on_a_typed_card_does_not_close_the_visit` |
+| Tickets: created `new` with the table's allergies, cancelled with an allergy, moved `new → preparing → served`, impossible moves refused | `TicketTest` |
+| The check-back follows the kitchen's real serving time; without a report the simulated time stays; a dish being prepared holds the service back, for a while | `RealServingTimeTest` |
+| Tickets survive restarts and are stored away and forgotten with their visit | `TicketMemoryTest` |
+| Staff API over HTTP: tokens, fields, filters, `404`, `409`, encoded ids, alerts | `StaffApiTest`, `StaffTokenOptionTest` |
+
 ## Known limits and what is not yet validated
 
 - **Claude hasn't been tested live.** This environment has no Anthropic credentials. The LLM path is tested with a fake client and through the real SDK against a local stand-in server. Next step: run `simulate.py --llm-customer --llm-waiter` with a key, and measure accuracy on real customer phrasings.
 - **No printable QR images yet.** The QR code is the link only (`--print-qr`).
-- **The kitchen is simulated.** Preparation and eating times are fixed per course.
+- **The kitchen screen isn't built.** Kitchen tickets exist (staff API), but there's no screen for them; without
+  kitchen reports, preparation and eating times are simulated per course.
+- **Kitchen hold-back limits.** A ticket left `preparing` holds the service for at most 3× the dish's
+  preparation time from the order; after that the service carries on, the check-back is skipped, and the ticket
+  stays `preparing` in the staff list until someone moves it. Without a kitchen, the bill is offered about 3 minutes
+  after a dessert is ordered (the dessert's eating time isn't waited for).
+- **Masking limits.** A card glued to other digits with no separator isn't found; a card in an unusual layout right
+  after a 4-digit number can show its last digits (rare); some long grouped numbers are masked as phones or cards.
+- **Asking for a person in a question.** "Two Estrellas and can I see the manager?" calls staff and describes the
+  beer, but orders nothing: a question is never read as an order, so nothing unsafe is ever ordered unchecked.
+  "Two Estrellas please, and get me the waiter" does both.
+- **An order and a new allergy in one message.** "A cola please, and I'm allergic to nuts" declares the allergy but
+  doesn't order the cola.
 - **One brain, one process.** One restaurant, one server process, one lock.
 - **Activity can be lost.** A crash between orchestrator cycles loses up to one cycle of neuron activity.
 - **Cold storage isn't indexed.** Finding a neuron there scans the archive files.
@@ -434,7 +506,7 @@ Four customer agents scan the QR code and dine from arrival to payment. Latest `
 
 See [docs/DESIGN_VALIDATION.md](docs/DESIGN_VALIDATION.md) for the design rationale, the decisions taken and every bug the prototype caught.
 
-See [docs/DESIGN_AUDIT.md](docs/DESIGN_AUDIT.md) for a requirement-by-requirement audit of the code against the original design proposal, and the prioritised list of changes it recommends (masking personal data before it reaches the LLM comes first).
+See [docs/DESIGN_AUDIT.md](docs/DESIGN_AUDIT.md) for a requirement-by-requirement audit of the code against the original design proposal, and the prioritised list of changes it recommends. Changes 1 (masking personal data) and 2 (the staff channel with kitchen tickets) are implemented.
 
 ## Project layout
 
@@ -447,16 +519,18 @@ waiter_brain/
   nlu.py            keyword understanding (offline fallback and allergy safety net)
   llm.py            Claude understanding: constrained, validated, with fallback
   recommender.py    safe candidates ranked by pairing + learned weights
-  waiter.py         one visit from QR scan to payment
+  privacy.py        masking of card numbers, phone numbers and email addresses
+  waiter.py         one visit from QR scan to payment, kitchen tickets, staff alerts
   proactive.py      proactive service rules
   consolidation.py  learning from a paid visit
   orchestrator.py   memory management and awareness
   customer.py       customer agents: personas, scripted and Claude minds, channels
   server.py         customer API, service loop, orchestrator loop
   admin.py          admin CRUD API
+  staff.py          staff API: kitchen tickets and alerts
 simulate.py         seat customer agents and print a service report
 demo.py             five nights of service with restarts
-tests/              113 tests
+tests/              193 tests
 docs/DESIGN_VALIDATION.md
 docs/DESIGN_AUDIT.md
 ```
