@@ -173,8 +173,12 @@ class WaiterMasksTest(unittest.TestCase):
 
     def disk(self):
         import os
-        return "".join(open(os.path.join(root, f), encoding="utf-8").read()
-                       for root, _, files in os.walk(self.dir) for f in files)
+        out = []
+        for root, _, files in os.walk(self.dir):
+            for f in files:
+                with open(os.path.join(root, f), encoding="utf-8") as fh:
+                    out.append(fh.read())
+        return "".join(out)
 
     def say_secrets(self):
         self.waiter.handle(self.vid, f"My card is {self.CARD}, call me on {self.PHONE} or {self.EMAIL}")
