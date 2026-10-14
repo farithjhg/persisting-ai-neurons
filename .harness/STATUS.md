@@ -1,5 +1,5 @@
 State: IN_PROGRESS
-Step: 3/4 — Base: claude/amazing-pasteur-96iu4t@6437079b2643516243393cd1363303c37a70e4dc
+Step: 4/4 — Base: claude/amazing-pasteur-96iu4t@6437079b2643516243393cd1363303c37a70e4dc
 Previous task (masking + staff channel) COMPLETE; its harness files are in git history at 39caf52e51755ce686686046d27886780edf81b3.
 Task type: document (review of brain independence; no code change).
 Before approval (human: "go"): test-only fix closing the files tests/test_privacy.py reads (ResourceWarning
@@ -35,4 +35,28 @@ Reviewer (step 2): APPROVE — rejections 0/3 — ~45 citations checked, tally m
   say why COUPLED not PARTIAL. Not applied (verified wrong): "citations ~1 line off" — sed -n shows graph.py:125,
   waiter.py:68, waiter.py:657 and graph.py:181 are exactly the lines described.
 Step 2 committed.
-Next action: step 3 (target architecture and a second use case)
+Last verify (step 3): Target architecture (neurons/ brain package + usecases/waiter/, purpose as data: goal,
+  role, task, signal neurons; generic episodes; UseCase contract; constraints beat learning at brain level;
+  generic understanding) and A second use case (study tutor mapped row by row; the one addition it forces: an
+  optional episode subject). No placeholders; in a scratch copy with "## Changes needed" stubbed, dod.sh reports
+  only the 18 "no entry under 'Changes needed'" rows (step 4). 3,730 words.
+Reviewer (step 3, round 1): REJECT — rejections 1/3 — blocking: (1) constraints only at suggestion time; unsafe
+  orders (waiter.py:519) and late-allergy cancellation (waiter.py:310) unmapped, "every guarantee carries over"
+  unsupported; (2) the tutor needs more than a subject: a reply check, and constraints reading the subject's past
+  episodes (contradicted rule 3); (3) recommender.py unplaced and no candidate/score hook. Minor: "five new
+  modules" (four); AgendaRule needs an output channel and generic pending suggestions; awareness hook; id
+  migration; protect() must be data; name masking is new work; B06/B18/B19 not in the architecture.
+  Fixed: constraints at four moments (suggest, act/commit, recheck on change, optional reply) reading facts and the
+  episode's/subject's record, never learned weights; a guarantee-by-guarantee table (six); suggest.py + candidates/
+  score hooks, ranking.py; say() output channel; pending suggestions and commitments in episodes.py; awareness hook;
+  ids keep <kind>:<n>; protections as fact neurons; tests/brain + neurons/README + admin over a brain; "four new
+  modules"; the tutor's two brain needs (subjects, reply check) stated, name masking as use-case work.
+Last verify (step 3, round 2): dod.sh on a scratch copy with "## Changes needed" stubbed reports only the 18 "no
+  entry under 'Changes needed'" rows; new citations verified with sed -n; 4,474 words; no placeholders.
+Reviewer (step 3, round 2): APPROVE — rejections 1/3 — six guarantees mapped and checked against the code; tutor
+  needs all mapped. Minor, carried into step 4 (same file): say how a subject's history survives storing away
+  (per-subject summary vs keep vs recall); say how the brain knows constraint inputs changed (declared record
+  kinds); "recording a suggestion any other way is refused" is an API convention unless a type guard is added;
+  episodes.py labelled NEW and "(from waiter.py helpers)"; also cite tests/test_safety.py:25, :36, :77.
+Step 3 committed.
+Next action: step 4 (changes needed, summary, README link)
