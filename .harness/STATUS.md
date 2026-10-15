@@ -42,4 +42,15 @@ Step 2 in progress (hand-off to a cloud session, 2026-10-15): the repro tests ar
   goes into `covered` so the co-order rule does not credit it again); genuine declines stay REJECTED. Then full
   suite, reviewer, commit "step 2: ...". Environment: pip install -r requirements.txt (anthropic >= 1.13) before
   running the suite; the gate is not armed, the protocol is followed manually.
-Next action: step 2 — apply the consolidation fix, make LearningFromActionsTest green, reviewer, commit.
+Last verify (step 2): before the fix: LearningFromActionsTest "FAILED (failures=2)": "-0.3987499368343633 not
+  greater than 0" and "-0.29971132765013503 != 0.5 within 3 places"; after: tests/test_learning_signals.py "Ran 14
+  tests ... OK"; full suite "Ran 254 tests ... OK". dod.sh: every AC1/AC2 line gone; remaining failures are AC3 only
+  ("the 20-guest pairing was pruned after a quiet year", "... is None after a quiet year, below 0.5", "long-term
+  weight changed across compaction + restart: None -> None") (step 3).
+Reviewer (step 2): APPROVE — rejections 0/3 — repro reproduced red at HEAD (same two messages) and green with the
+  fix; suite 254 OK; dod.sh AC3-only; protected files untouched. Minor, noted for the README known limits (step 4):
+  an action-credited accept (like a spoken accept today) doesn't check the dish was kept or that the drink came after
+  it; a pair recorded twice in a visit would be credited twice (the waiter never re-offers, waiter.py:386-388); the
+  changes list labels it "accepted", same as a spoken yes.
+Step 2 committed.
+Next action: step 3 — long-term memory (repro tests first).
