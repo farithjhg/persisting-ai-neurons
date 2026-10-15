@@ -57,7 +57,7 @@ def consolidate(graph, visit_id):
             changes.append((RESTAURANT, item, "ordered", graph.reinforce(RESTAURANT, "popular", item, ORDERED)))
         for e in graph.out(visit_id, "gave_feedback"):
             fb = graph.node(e.dst).props
-            if fb.get("item"):
+            if fb.get("item") and fb["sentiment"] in ("positive", "negative"):  # neutral feedback teaches nothing
                 delta = LIKED if fb["sentiment"] == "positive" else DISLIKED
                 changes.append((RESTAURANT, fb["item"], fb["sentiment"],
                                 graph.reinforce(RESTAURANT, "popular", fb["item"], delta)))

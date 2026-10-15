@@ -9,6 +9,7 @@ import unittest
 from types import SimpleNamespace
 
 from waiter_brain import Graph, Waiter
+from waiter_brain.graph import LEARNED
 from waiter_brain.llm import LLMUnderstander
 
 
@@ -126,6 +127,36 @@ class NoAllergiesNeedsAgreementTest(CorroborationTestCase):
         self.assertEqual(r.text.count("food allergies or intolerances"), 1)
         self.assertEqual(self.props(vid)["allergy_check"], "pending")
         self.assertTrue(self.props(vid)["allergy_question_open"])
+
+
+class FeedbackWithoutSentimentIsNeutralTest(CorroborationTestCase):
+    script = {"The steak was certainly interesting": result("feedback", [("item:ribeye-steak", 1)])}
+    ORDERED = ("No allergies", "The ribeye please", "No thanks", "No thanks")
+
+    def popularity(self, item="item:ribeye-steak"):
+        g = self.waiter.g
+        return g.effective_weight("restaurant:main", "popular", item) if g.edge("restaurant:main", "popular", item,
+                                                                               LEARNED) else 0.0
+
+    def test_feedback_without_a_sentiment_is_recorded_as_neutral(self):
+        vid, r = self.visit(*self.ORDERED, "The steak was certainly interesting")
+        self.assertEqual([self.waiter.g.node(e.dst).props["sentiment"] for e in self.waiter.g.out(vid, "gave_feedback")],
+                         ["neutral"])
+        self.assertNotIn("enjoying", r.text)
+        self.assertFalse(self.props(vid).get("needs_staff"))
+
+    def test_neutral_feedback_changes_no_popularity(self):
+        self.visit(*self.ORDERED, "The steak was certainly interesting", "Here you go")
+        self.assertAlmostEqual(self.popularity(), 0.1, places=6)  # the order alone
+
+    def test_praise_and_complaints_still_count(self):
+        for text, expected, staff in (("Delicious, thank you", 0.4, False), ("The steak is overcooked", -0.4, True)):
+            with self.subTest(text=text):
+                self.setUp()
+                vid, _ = self.visit(*self.ORDERED, text)
+                self.assertEqual(bool(self.props(vid).get("needs_staff")), staff)
+                self.waiter.handle(vid, "Here you go")
+                self.assertAlmostEqual(self.popularity(), expected, places=6)
 
 
 if __name__ == "__main__":

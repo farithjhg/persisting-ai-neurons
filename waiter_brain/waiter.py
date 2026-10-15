@@ -655,7 +655,7 @@ class Waiter:
         eaten = [l.props["item"] for l in self._ordered_lines(vid)
                  if self.g.node(l.props["item"]).props["category"] != "drink"]
         dish = food[0] if food else (eaten[-1] if eaten else None)  # most recent dish
-        sentiment = intent.sentiment or "positive"
+        sentiment = intent.sentiment or "neutral"  # unclear feedback is neither praise nor a complaint
         n = len(self.g.out(vid, "gave_feedback")) + 1
         fid = f"{vid}:f{n:03d}"
         self.g.add_node(fid, "feedback", EPISODIC, sentiment=sentiment, item=dish, text=intent.text)
@@ -667,6 +667,8 @@ class Waiter:
             self.g.set_props(vid, needs_staff=True, staff_reason=f"unhappy with {name}: {intent.text}")
             return (f"I'm so sorry {name} isn't right. I'll let the kitchen know straight away, "
                     "and our manager will come over to make it right.")
+        if sentiment == "neutral":
+            return f"Thank you for letting me know about {name}. I'll pass that on to the kitchen."
         return f"Wonderful, I'm so glad you're enjoying {name}! I'll pass that on to the chef."
 
     def _call_staff(self, vid, text):

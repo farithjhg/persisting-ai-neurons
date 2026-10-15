@@ -1,5 +1,5 @@
 State: IN_PROGRESS
-Step: 2/4 — Base: brain-server-task-1@69dc24dbdce453606915b11f9620ed77920f32b7
+Step: 3/4 — Base: brain-server-task-1@69dc24dbdce453606915b11f9620ed77920f32b7
 Previous task (abandoned visits, learning from actions, long-term memory) COMPLETE; its harness files are in git
   history at e60caae. PR #4 (brain-server-task-1 -> main) is open.
 Task type: bug fix (three places where one classification by Claude has a lasting effect with no deterministic
@@ -49,4 +49,18 @@ Reviewer (step 2): APPROVE — rejections 0/3 — repros red without the fix (fa
   is still re-asked (stricter than the keyword-only path). Not changed: a settled check's reply is tagged
   confirm_allergies (cosmetic); no [card]/staff test with confirm_allergies (probed by the reviewer).
 Step 2 committed.
-Next action: step 3 — feedback without a sentiment is neutral (repro first).
+Last verify (step 3): repro tests (tests/test_corroboration.py::FeedbackWithoutSentimentIsNeutralTest, 3 tests) before
+  the fix: "FAILED (failures=2)": "['positive'] != ['neutral']" and "0.3999999999938538 != 0.1" (sentiment-less
+  feedback learned as praise); the guard (praise +0.3, a complaint -0.5 with a staff alert) passed. After: "Ran 14
+  tests ... OK"; full suite OK; dod.sh only "README.md doesn't document the agreement rule" (step 4). Fix:
+  _on_feedback defaults to "neutral" (no staff alert, a reply that doesn't claim enjoyment); consolidation changes
+  popularity only for positive or negative feedback.
+Reviewer (step 3): APPROVE — rejections 0/3 — repro red without the fix (failures=2), green with it; suite 293 OK;
+  the keyword matcher never yields sentiment-less feedback (nlu.py:190), so the keyword-only path is unchanged; only
+  consolidation learns from sentiment. Minor, applied: blank lines. Minor, for the README known limits (step 4): when
+  Claude says feedback with no sentiment but the keyword matcher heard one (e.g. "a bit cold" -> negative), the
+  keyword matcher's sentiment isn't used, so an under-classified complaint is neutral with no staff alert (before
+  this task it was positive: not a regression). Not changed: "letting me know about everything" wording with no dish;
+  the simulated customer doesn't recognise the neutral reply (reachable only on Claude's path).
+Step 3 committed.
+Next action: step 4 — README.
