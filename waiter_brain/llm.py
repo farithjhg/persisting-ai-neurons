@@ -12,7 +12,9 @@ what is safe; the waiter's code does that from the graph. Guarantees:
   hears an allergy, it is declared ("either detector hears it, it counts").
 - Agreement for lasting effects: what can't be taken back counts only when both
   hear it. A payment Claude hears and the rules don't becomes a request for the
-  bill, so the guest confirms how they pay.
+  bill, so the guest confirms how they pay. A "no allergies" Claude hears and the
+  rules don't (the intent, the flag, or a decline while the allergy question is
+  open) becomes ``confirm_allergies``: the waiter asks again.
 
 This module needs the official ``anthropic`` SDK; the rest of the brain does not.
 """
@@ -165,7 +167,7 @@ class LLMUnderstander(Understander):
         except Exception as exc:  # any failure: the waiter keeps working on the rules
             log.warning("LLM understanding failed, using rules: %s", exc)
             return replace(heard, source="fallback")
-        return self._merge_safety(intent, heard)
+        return self._merge_safety(intent, heard, context)
 
     def _ask(self, text, context):
         response = self.client.beta.messages.create(**self.request(text, context))
@@ -200,9 +202,9 @@ class LLMUnderstander(Understander):
                       no_allergies=bool(data.get("no_allergies")), source="llm", sentiment=sentiment)
 
     @staticmethod
-    def _merge_safety(intent, heard):
+    def _merge_safety(intent, heard, context=None):
         """If the rules hear an allergy declaration or a request for a person the LLM missed, keep it anyway;
-        what can't be taken back (a payment) counts only when the rules hear it too."""
+        what can't be taken back (a payment, a table's "no allergies") counts only when the rules hear it too."""
         heard_allergies = heard.allergens if heard.name == "declare_allergy" else heard.declare
         if intent.name == "declare_allergy":
             extra = [a for a in heard_allergies if a not in intent.allergens]
@@ -217,4 +219,13 @@ class LLMUnderstander(Understander):
             intent = replace(intent, staff=True)  # a request for a person is never lost either
         if intent.name == "pay" and heard.name != "pay":
             intent = replace(intent, name="ask_bill")  # paying closes the visit for good: Claude alone isn't enough
+        if not heard.no_allergies and not intent.declare and intent.name != "declare_allergy":
+            ctx = context or {}
+            # While the allergy question is open, the waiter takes a skip, or a decline with nothing suggested, as "no".
+            declined = ctx.get("allergy_question_open") and (
+                intent.name == "skip" or (intent.name == "reject" and not ctx.get("pending_suggestion")))
+            if intent.name == "no_allergies" or declined:
+                intent = replace(intent, name="confirm_allergies", no_allergies=False)  # ask again, never assume
+            elif intent.no_allergies:
+                intent = replace(intent, no_allergies=False)  # the rest of the message is handled as usual
         return intent

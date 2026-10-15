@@ -70,5 +70,63 @@ class PaymentNeedsAgreementTest(CorroborationTestCase):
         self.assertEqual((self.props(vid)["status"], self.props(vid)["outcome"]), ("closed", "paid"))
 
 
+
+class NoAllergiesNeedsAgreementTest(CorroborationTestCase):
+    script = {"Nobody here is allergic to anything": result("no_allergies", no_allergies=True),
+              "Two Estrellas, we can eat anything": result("order", [("item:estrella", 2)], no_allergies=True),
+              "Nah, we're sorted": result("reject"),
+              "Nah, we don't need to": result("skip"),
+              "None of us, thanks": result("no_allergies", no_allergies=True),
+              "No, well actually I'm allergic to nuts": result("no_allergies", no_allergies=True)}
+
+    def test_no_allergies_only_claude_hears_is_asked_again(self):
+        vid, r = self.visit("Nobody here is allergic to anything")
+        self.assertEqual(r.intent, "confirm_allergies")
+        self.assertIn("Just to be sure", r.text)
+        self.assertEqual(self.props(vid)["allergy_check"], "pending")
+        self.assertTrue(self.props(vid)["allergy_question_open"])
+
+    def test_the_answer_to_asking_again_is_recorded(self):
+        vid, _ = self.visit("Nobody here is allergic to anything")
+        self.assertEqual(self.props(vid)["allergy_check"], "pending")
+        self.waiter.handle(vid, "No allergies")
+        self.assertEqual(self.props(vid)["allergy_check"], "none")
+
+    def test_an_order_carrying_claudes_flag_is_placed_but_doesnt_confirm(self):
+        vid, r = self.visit("Two Estrellas, we can eat anything")
+        self.assertEqual(self.waiter.bill(vid)["total"], 8.0)
+        self.assertEqual(self.props(vid)["allergy_check"], "pending")
+        self.assertIn("does anyone at the table have any food allergies", r.text)  # asked once more, as today
+
+    def test_a_decline_or_skip_only_claude_hears_while_the_question_is_open_is_asked_again(self):
+        for i, text in enumerate(("Nah, we're sorted", "Nah, we don't need to")):
+            with self.subTest(text=text):
+                vid, r = self.visit(text, table=i + 1)
+                self.assertEqual(self.props(vid)["allergy_check"], "pending")
+                self.assertIn("Just to be sure", r.text)
+
+    def test_no_allergies_both_hear_is_recorded_straight_away(self):
+        vid, _ = self.visit("None of us, thanks")
+        self.assertEqual(self.props(vid)["allergy_check"], "none")
+
+    def test_an_allergy_still_beats_a_contradictory_no(self):
+        vid, r = self.visit("No, well actually I'm allergic to nuts")
+        self.assertEqual(self.props(vid)["allergy_check"], "declared")
+        self.assertNotIn("Just to be sure", r.text)
+
+    def test_a_settled_allergy_check_isnt_asked_again(self):
+        vid, _ = self.visit("No allergies", "A cola please")
+        r = self.waiter.handle(vid, "Nobody here is allergic to anything")
+        self.assertNotIn("Just to be sure", r.text)
+        self.assertEqual(self.props(vid)["allergy_check"], "none")
+
+    def test_asking_again_later_in_the_meal_asks_once_and_keeps_the_question_open(self):
+        vid, _ = self.visit("A cola please", "The garlic prawns please")  # skipped the question; reminded once
+        r = self.waiter.handle(vid, "Nobody here is allergic to anything")
+        self.assertEqual(r.text.count("food allergies or intolerances"), 1)
+        self.assertEqual(self.props(vid)["allergy_check"], "pending")
+        self.assertTrue(self.props(vid)["allergy_question_open"])
+
+
 if __name__ == "__main__":
     unittest.main()

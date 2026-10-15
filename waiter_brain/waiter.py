@@ -161,7 +161,9 @@ class Waiter:
             if intent.staff and self.g.node(vid).props["status"] == "open":
                 self._call_staff(vid, intent.text)
                 parts.append("A member of our team is on the way to your table too.")
-            answer = self._remind_allergies(vid, " ".join(parts))
+            answer = " ".join(parts)
+            if intent.name != "confirm_allergies":  # that answer is the allergy question itself
+                answer = self._remind_allergies(vid, answer)
             self._say(vid, "waiter", answer, intent.name)
             v = self.g.node(vid).props
             return Reply(answer, v["stage"], intent.name, vid, v["status"] == "closed")
@@ -517,6 +519,14 @@ class Waiter:
                 stage_prompt(self.g, self._stage(vid))
         self._confirm_allergies(vid, "none")
         return "Wonderful, thank you. " + stage_prompt(self.g, self._stage(vid))
+
+    def _on_confirm_allergies(self, vid, intent):
+        """Claude heard "no allergies" and the keyword matcher didn't: a table's allergies are never settled on one
+        guess, so the waiter asks again."""
+        if self.g.node(vid).props["allergy_check"] != "pending":
+            return self._on_no_allergies(vid, intent)  # already settled: nothing to ask
+        self.g.set_props(vid, allergy_question_open=True)
+        return "Just to be sure I have it right: does anyone at the table have any food allergies or intolerances?"
 
     def _on_recommend(self, vid, intent):
         stage_cat = self.g.node(f"stage:{self._stage(vid)}").props["category"]

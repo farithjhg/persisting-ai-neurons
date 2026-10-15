@@ -1,5 +1,5 @@
 State: IN_PROGRESS
-Step: 1/4 — Base: brain-server-task-1@69dc24dbdce453606915b11f9620ed77920f32b7
+Step: 2/4 — Base: brain-server-task-1@69dc24dbdce453606915b11f9620ed77920f32b7
 Previous task (abandoned visits, learning from actions, long-term memory) COMPLETE; its harness files are in git
   history at e60caae. PR #4 (brain-server-task-1 -> main) is open.
 Task type: bug fix (three places where one classification by Claude has a lasting effect with no deterministic
@@ -25,4 +25,28 @@ Reviewer (step 1): APPROVE — rejections 0/3 — repro red on HEAD's llm.py (fa
   guest who keeps paying in words the keyword matcher doesn't know ("settle up", "apple pay") gets the bill again
   each time until they say cash, card or "here you go". Not added (optional): a [card]/staff case for Claude's pay.
 Step 1 committed.
-Next action: step 2 — "no allergies" needs agreement (repro first).
+Last verify (step 2): repro tests (tests/test_corroboration.py::NoAllergiesNeedsAgreementTest, 8 tests) before the
+  fix: "FAILED (failures=5)": "'no_allergies' != 'confirm_allergies'", "'none' != 'pending'" (Claude's flag on an
+  order; Claude's reject and skip while the question is open), "0 != 1" (asking again later in the meal); 4 of the
+  8 tests passed already (failures=5 counts 2 subtests): the guards "None of us, thanks" records none, an allergy
+  beats a contradictory "no", a settled check isn't asked again, and test_the_answer_to_asking_again_is_recorded
+  (strengthened after review to assert "pending" before the answer, so it now fails without the fix). One test was re-specified before the fix (logged): "asking again happens once per message" assumed a
+  re-ask after the check was settled to none; it became "a settled check isn't asked again" (guard) plus "asking
+  again later in the meal asks once and keeps the question open" (repro). After: "Ran 11 tests ... OK"; full suite
+  OK; dod.sh only the 3 AC3 lines. Fix: _merge_safety(intent, heard, context): without the keyword matcher's
+  no_allergies (and with nothing declared), Claude's no_allergies intent, or skip / reject-with-nothing-suggested
+  while the allergy question is open, becomes confirm_allergies; Claude's flag on another intent is dropped.
+  Waiter._on_confirm_allergies asks again ("Just to be sure ...") and opens the question, or behaves as
+  _on_no_allergies when the check is already settled; handle() skips _remind_allergies for that answer so the
+  question isn't asked twice or closed by the "asked twice" rule.
+Reviewer (step 2): APPROVE — rejections 0/3 — repros red without the fix (failures=5), green with it; suite 290 OK;
+  tests/test_llm.py unchanged; safety hunt: a declared allergy is never lost, "none" never recorded without the
+  keyword matcher, fallback path unchanged; the re-specified test accepted. Minor, applied: the answer-to-asking-again
+  test asserts "pending" first; STATUS guard count corrected. Minor, for the README known limits (step 4): later in
+  the meal each "no allergies" only Claude hears reopens the question and asks again (the "asked twice" rule doesn't
+  apply to this path); a guest who keeps answering in words the keyword matcher doesn't know ("we don't have any")
+  is asked again each time; on Claude's path a plain decline/skip the keyword matcher hears while the question is open
+  is still re-asked (stricter than the keyword-only path). Not changed: a settled check's reply is tagged
+  confirm_allergies (cosmetic); no [card]/staff test with confirm_allergies (probed by the reviewer).
+Step 2 committed.
+Next action: step 3 — feedback without a sentiment is neutral (repro first).
