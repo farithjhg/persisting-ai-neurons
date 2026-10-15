@@ -19,7 +19,7 @@ It's a design-validation prototype: the aim is to prove the design covers everyt
 ## Quick start
 
 ```
-python3 -m unittest discover -s tests -t tests    # 240 tests
+python3 -m unittest discover -s tests -t tests    # 293 tests
 python3 -m unittest discover -s tests/brain -t tests  # the 47 brain-only tests, no waiter involved
 python3 simulate.py                               # four customer agents dine, then the brain sleeps on it
 python3 demo.py                                   # five nights of service with restarts and learning
@@ -111,6 +111,19 @@ The waiter's first words always ask about allergies. The visit records `allergy_
    the masked text. "3 Estrellas", prices, times and table numbers are left alone. A typed card number is never
    taken as payment: the waiter asks the guest not to type card details.
 1. **Understand.** Claude (`claude-opus-5-5`) classifies the message into an intent: order, describe, ask about allergens, ask for a recommendation, accept or decline a suggestion, give feedback, ask for the bill, pay, and so on. Claude may only answer with dishes and allergens that exist in the graph. If Claude is unavailable or answers badly, the keyword matcher takes over for that message. The keyword allergy detector always runs as well.
+
+   **One guess never has a lasting effect.** What can't be taken back counts only when Claude and the keyword
+   matcher both hear it:
+   - A payment only Claude hears ("I think we're ready to settle up") shows the bill and asks "How would you like
+     to pay?"; the visit stays open until a payment both hear ("Card").
+   - A "no allergies" only Claude hears (the answer itself, Claude's "no allergies" alongside an order, or a "no"
+     while the allergy question is open) is never recorded: the waiter asks again, "Just to be sure I have it
+     right: does anyone at the table have any food allergies or intolerances?". The rest of the message (an order,
+     say) is handled as usual.
+   - Feedback with no clear sentiment is recorded as neutral: no staff alert, no change in the dish's popularity,
+     and the waiter just thanks the guest.
+
+   When Claude is off or fails, the keyword matcher alone decides, exactly as before.
 2. **Remember.** The message, the dishes and allergens it mentions, orders, suggestions and feedback become episodic neurons of the visit. The neurons involved record that they were used.
 3. **Answer.** Answers come from facts. Allergen answers come only from facts: dish → ingredient → allergen. Recommendations start from safe dishes only, ranked by the sommelier's pairing plus what was learned. Prices are frozen when the dish is ordered.
 4. **Advance.** The service stage moves forward as courses are ordered. After a main course, the waiter suggests a drink to pair with it. Dessert is offered only after the main course has been eaten.
@@ -147,6 +160,7 @@ Paying (or being abandoned) closes the visit and the brain learns from it, exact
 | Guest chose a drink or dessert with a dish themselves | dish → drink/dessert | +0.2 |
 | Dish ordered | restaurant → dish (popularity) | +0.1 |
 | Guest praised it / complained about it | restaurant → dish (popularity) | +0.3 / −0.5 |
+| Guest's feedback had no clear sentiment (neutral) | — | none |
 
 Only what was ordered *at or after* a dish counts as going with it: an aperitif says nothing about the steak. Learned weights stay between −2 and +5 and halve every 30 days unless they are used again.
 
@@ -267,6 +281,9 @@ and an allergy named in the same message is always declared.
 | Claude declines the request (`refusal`) | Server-side fallback first retries on another model; if that also fails, the keyword matcher handles it |
 | Claude misses an allergy the keyword detector hears | Declared anyway: if either layer hears an allergy, it counts |
 | Claude says "no allergies" while the message names one | The allergy wins |
+| Claude hears a payment the keyword matcher doesn't | The bill is shown and the guest asked how they'd like to pay; the visit stays open |
+| Claude hears "no allergies" the keyword matcher doesn't | Not recorded: the waiter asks again ("Just to be sure …") |
+| Claude hears feedback but no sentiment | Recorded as neutral: no staff alert, no popularity change |
 | Absurd quantity (e.g. 500 colas) | Treated as 1 |
 | SDK not installed | The server explains how to install it, or to use `--nlu rules` |
 
@@ -308,7 +325,7 @@ and an allergy named in the same message is always declared.
 
 ## Validated scenarios
 
-Every scenario below is checked by an automated test (`python3 -m unittest discover -s tests -t tests`, 240 tests). Important rules were also checked by deliberately breaking them: the suite fails each time.
+Every scenario below is checked by an automated test (`python3 -m unittest discover -s tests -t tests`, 293 tests). Important rules were also checked by deliberately breaking them: the suite fails each time.
 
 ### End-to-end: customer agents dining (`tests/test_customer.py`, `simulate.py`)
 
@@ -406,6 +423,18 @@ Four customer agents scan the QR code and dine from arrival to payment. Latest `
 | An allergy Claude missed is still declared | `test_allergy_the_llm_missed_is_still_declared` |
 | An allergy beats a contradictory "no allergies" | `test_allergy_beats_a_contradictory_no_allergies` |
 | The real SDK sends the expected request over the wire (against a local stand-in server) | `test_wire_format` |
+
+### One guess never has a lasting effect (`tests/test_corroboration.py`)
+
+| Scenario | Test |
+|---|---|
+| A payment only Claude hears shows the bill instead of closing; the payment that follows closes it | `test_a_payment_only_claude_hears_shows_the_bill_instead_of_closing`, `test_the_payment_that_follows_closes_the_visit` |
+| A payment both hear still closes without asking for the bill | `test_a_payment_both_hear_still_closes_without_asking_for_the_bill` |
+| A "no allergies" only Claude hears is asked again, and the answer is recorded | `test_no_allergies_only_claude_hears_is_asked_again`, `test_the_answer_to_asking_again_is_recorded` |
+| An order carrying Claude's "no allergies" is placed but doesn't settle the allergy question | `test_an_order_carrying_claudes_flag_is_placed_but_doesnt_confirm` |
+| A decline or skip only Claude hears while the question is open is asked again; later in the meal, once | `test_a_decline_or_skip_only_claude_hears_while_the_question_is_open_is_asked_again`, `test_asking_again_later_in_the_meal_asks_once_and_keeps_the_question_open` |
+| "No allergies" both hear is recorded at once; a settled check isn't asked again; an allergy beats a "no" | `test_no_allergies_both_hear_is_recorded_straight_away`, `test_a_settled_allergy_check_isnt_asked_again`, `test_an_allergy_still_beats_a_contradictory_no` |
+| Feedback with no sentiment is neutral and teaches nothing; praise and complaints still count | `test_feedback_without_a_sentiment_is_recorded_as_neutral`, `test_neutral_feedback_changes_no_popularity`, `test_praise_and_complaints_still_count` |
 
 ### Learning (`tests/test_waiter.py`)
 
@@ -544,6 +573,15 @@ Four customer agents scan the QR code and dine from arrival to payment. Latest `
 - **What learning from actions doesn't check.** A suggestion accepted in words, or declined and ordered anyway, is
   credited even if the dish it was suggested for was cancelled or the drink was ordered before it (the co-ordering
   rule checks both). The change list reports such a pair as `accepted`, like a spoken yes.
+- **When Claude and the keyword matcher disagree.** A guest who keeps paying in words the keyword matcher doesn't
+  know ("settle up", "Apple Pay") is shown the bill again each time until they say cash, card or "here you go"; the
+  same goes for answering the allergy question in words it doesn't know ("we don't have any"), which is asked again
+  each time. Later in the meal, each such "no allergies" reopens the question. While the allergy question is
+  open, a skip or decline the keyword matcher hears only as such ("skip", "that's all", "rather not") is asked again
+  on Claude's path, where the keyword-only path takes it as "no allergies"; a plain "no" counts on both. A complaint
+  Claude labels as feedback with no sentiment is recorded as neutral with no staff alert, even if
+  the keyword matcher heard it as negative. The keyword matcher's own mistakes are not covered: it hears "can I pay by
+  card?" as a payment, so if Claude also hears one, the visit closes.
 - **Long-term memory limits.** The peak keeps the strongest weight ever reached, so feedback that flips a long-term
   synapse past 1.0 the other way gets no floor in the new direction. Feedback that leaves a long-term synapse at a
   small weight of the same sign (0.05 or more) keeps it there for good; it is never pruned. The admin view of an
@@ -589,7 +627,7 @@ waiter_brain/       the virtual waiter: one use case of the brain
   staff.py          staff API: kitchen tickets and alerts
 simulate.py         seat customer agents and print a service report
 demo.py             five nights of service with restarts
-tests/              240 tests; tests/brain/ are the 47 brain-only ones on a fake domain
+tests/              293 tests; tests/brain/ are the 68 brain-only ones on a fake domain
 docs/DESIGN_VALIDATION.md
 docs/DESIGN_AUDIT.md
 docs/BRAIN_INDEPENDENCE.md

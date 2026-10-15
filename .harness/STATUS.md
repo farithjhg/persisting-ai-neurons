@@ -1,5 +1,5 @@
-State: IN_PROGRESS
-Step: 3/4 — Base: brain-server-task-1@69dc24dbdce453606915b11f9620ed77920f32b7
+State: COMPLETE
+Step: 4/4 — Base: brain-server-task-1@69dc24dbdce453606915b11f9620ed77920f32b7
 Previous task (abandoned visits, learning from actions, long-term memory) COMPLETE; its harness files are in git
   history at e60caae. PR #4 (brain-server-task-1 -> main) is open.
 Task type: bug fix (three places where one classification by Claude has a lasting effect with no deterministic
@@ -30,7 +30,8 @@ Last verify (step 2): repro tests (tests/test_corroboration.py::NoAllergiesNeeds
   order; Claude's reject and skip while the question is open), "0 != 1" (asking again later in the meal); 4 of the
   8 tests passed already (failures=5 counts 2 subtests): the guards "None of us, thanks" records none, an allergy
   beats a contradictory "no", a settled check isn't asked again, and test_the_answer_to_asking_again_is_recorded
-  (strengthened after review to assert "pending" before the answer, so it now fails without the fix). One test was re-specified before the fix (logged): "asking again happens once per message" assumed a
+  (strengthened after review to assert "pending" before the answer, so it now fails without the fix). One test was
+  re-specified before the fix (logged): "asking again happens once per message" assumed a
   re-ask after the check was settled to none; it became "a settled check isn't asked again" (guard) plus "asking
   again later in the meal asks once and keeps the question open" (repro). After: "Ran 11 tests ... OK"; full suite
   OK; dod.sh only the 3 AC3 lines. Fix: _merge_safety(intent, heard, context): without the keyword matcher's
@@ -63,4 +64,26 @@ Reviewer (step 3): APPROVE — rejections 0/3 — repro red without the fix (fai
   this task it was positive: not a regression). Not changed: "letting me know about everything" wording with no dish;
   the simulated customer doesn't recognise the neutral reply (reachable only on Claude's path).
 Step 3 committed.
-Next action: step 4 — README.
+Last verify (step 4): before: dod.sh "DOD FAIL: README.md doesn't document the agreement rule". After: README main
+  flow ("One guess never has a lasting effect" under "Each customer message": payment, no allergies, neutral feedback;
+  keyword-only path unchanged), learning table (neutral row), understanding failures (three rows), validated
+  scenarios (new section for tests/test_corroboration.py, every test named), known limits (the bill shown again
+  for payment words the keyword matcher doesn't know; asked again for allergy answers it doesn't know and later in
+  the meal; a skip or decline the keyword matcher hears only as such ("skip", "that's all") re-asked on Claude's
+  path; an under-classified complaint is neutral; the keyword matcher's
+  own "can I pay by card?"). `bash .harness/dod.sh` -> "DOD PASS", exit 0.
+Reviewer (step 4 + final, round 1): STEP 4 REJECT — rejections 1/3 — FINAL REJECT (rests only on step 4). Blocking:
+  the known-limits sentence said a plain "no" is re-asked on Claude's path; it isn't (the keyword matcher hears
+  no/none/nope as "no allergies" while the question is open: nlu.py:147-149); what is re-asked is "skip", "that's
+  all", "rather not". Minor: the "240 tests" count was stale (293 now). Final otherwise verified: repros red at
+  69dc24d (failures=9, errors=1), 497ecdc (8), 8b1eb10 (2), green at 265b372; keyword-only path unchanged; nothing
+  protected touched. Fixed: the sentence (and its STATUS echo); the test counts updated.
+Reviewer (step 4 + final, round 2): APPROVE — rejections 1/3 — the new sentence verified by probe ("No"/"No
+  thanks"/"Nope" count on both paths; "Skip"/"Rather not"/"That's all" re-asked on Claude's path); counts 293 / 68
+  correct; nothing else changed since round 1. Minor, applied: long lines re-wrapped.
+Reviewer (final, full diff vs Base 69dc24d): "FINAL: APPROVE" — repros red at 69dc24d (failures=9, errors=1), 497ecdc
+  (8), 8b1eb10 (2), green at 265b372; root causes fixed in _merge_safety and _on_feedback; keyword-only path
+  unchanged; safety.py, recommender.py, nlu.py, neurons/, requirements.txt, .claude untouched; no base test
+  weakened; no new deps; AC1-AC4 met; suite 279 -> 293 "OK".
+Final verify: `bash .harness/dod.sh` -> "DOD PASS", exit 0.
+Next action: none for this task.
