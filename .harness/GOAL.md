@@ -7,10 +7,11 @@ follows a guest's words instead of what they did, and long-term memory that a qu
 ## Scope
 
 May change:
-- `waiter_brain/waiter.py`, `waiter_brain/orchestrator.py`, `waiter_brain/consolidation.py`, `waiter_brain/graph.py`,
-  `waiter_brain/store.py` (only if persistence of the new edge data needs it), `waiter_brain/server.py` (only to pass
-  the policy through)
-- New tests in `tests/` (e.g. `tests/test_learning_signals.py`); existing tests only to add cases
+- `waiter_brain/waiter.py`, `waiter_brain/orchestrator.py`, `waiter_brain/consolidation.py`, `neurons/graph.py`,
+  `neurons/store.py` (only if persistence of the new edge data needs it; `waiter_brain/graph.py` and `store.py` are
+  shims and stay as they are), `waiter_brain/server.py` (only to pass the policy through)
+- New tests in `tests/` (e.g. `tests/test_learning_signals.py`) and, for the graph's long-term floor, in
+  `tests/brain/` on the fake domain; existing tests only to add cases
 - `README.md` (main flow, exceptions, scenarios, known limits)
 
 Must not change:
@@ -38,7 +39,7 @@ Must not change:
 - Consolidation: a suggestion recorded as declined whose item was nevertheless ordered (not cancelled) in the same
   visit counts as accepted.
 - Long-term memory: once a learned synapse's weight reaches `LONG_TERM_AT = 1.0` in absolute value
-  (`waiter_brain/graph.py`), it never decays below `LONG_TERM_SHARE = 0.25` of its peak absolute value, in the same
+  (`neurons/graph.py`), it never decays below `LONG_TERM_SHARE = 0.25` of its peak absolute value, in the same
   direction, and the orchestrator doesn't prune it. The floor survives restarts and compaction. Synapses that never
   reached `LONG_TERM_AT` fade and are pruned as today.
 

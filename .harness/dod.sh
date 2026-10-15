@@ -2,11 +2,11 @@
 # Definition of Done: abandoned visits, learning from actions, long-term memory (bug fix).
 set -uo pipefail
 cd "${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel)}"
-BASE=15c2a2b169a33ed76ee604d9cd92b682945a7a7c
+BASE=411b0d23ec5634e211bc50d9632fb4682282931b
 fail() { echo "DOD FAIL: $*"; exit 1; }
 
 # 1. Every base test still exists; protected files unchanged.
-for f in $(git ls-tree --name-only "$BASE" tests/ | grep '\.py$'); do
+for f in $(git ls-tree -r --name-only "$BASE" tests/ | grep '\.py$'); do
   [ -f "$f" ] || fail "base test file removed: $f"
   for t in $(git show "$BASE:$f" | grep -oE '^\s+def (test_[A-Za-z0-9_]+)' | awk '{print $2}'); do
     grep -q "def $t\b" "$f" || fail "base test removed or renamed: $f::$t"
@@ -21,13 +21,13 @@ import ast, glob, sys
 std = set(sys.stdlib_module_names)
 allowed = {("anthropic", f) for f in ("waiter_brain/llm.py", "waiter_brain/customer.py", "tests/test_llm.py")}
 bad = []
-for f in glob.glob("waiter_brain/*.py") + glob.glob("tests/*.py") + ["simulate.py", "demo.py"]:
+for f in glob.glob("waiter_brain/*.py") + glob.glob("neurons/*.py") + glob.glob("tests/*.py") + glob.glob("tests/brain/*.py") + ["simulate.py", "demo.py"]:
     for n in ast.walk(ast.parse(open(f, encoding="utf-8").read())):
         mods = [a.name for a in n.names] if isinstance(n, ast.Import) else \
                [n.module] if isinstance(n, ast.ImportFrom) and n.level == 0 and n.module else []
         for m in mods:
             top = m.split(".")[0]
-            if top not in std and top not in ("waiter_brain", "helpers") and (top, f) not in allowed:
+            if top not in std and top not in ("waiter_brain", "neurons", "helpers", "brain") and (top, f) not in allowed:
                 bad.append(f"{f}: {m}")
 if bad:
     print("DOD FAIL: third-party imports:", bad); sys.exit(1)
@@ -169,7 +169,7 @@ PY
 out=$(python3 -m unittest discover -s tests -t tests 2>&1 | tail -3)
 echo "$out" | grep -q "^OK" || fail "tests are not green: $out"
 n=$(echo "$out" | grep -oE "Ran [0-9]+" | grep -oE "[0-9]+")
-[ "${n:-0}" -gt 193 ] || fail "the suite didn't grow: ${n:-0} tests (base 193)"
+[ "${n:-0}" -gt 240 ] || fail "the suite didn't grow: ${n:-0} tests (base 240)"
 python3 simulate.py >/dev/null 2>&1 || fail "simulate.py fails"
 python3 demo.py >/dev/null 2>&1 || fail "demo.py fails"
 grep -qi "abandoned" README.md || fail "README.md doesn't document abandoned visits"

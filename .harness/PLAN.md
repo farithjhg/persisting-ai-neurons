@@ -22,7 +22,8 @@ code, then the root-cause fix, then the full suite.
 - What: a per-synapse floor (`LONG_TERM_AT`, `LONG_TERM_SHARE`) in the graph: `reinforce` records the peak, `effective_weight`
   never drops below the floor, the orchestrator's prune respects it; the peak is persisted in the event log and the
   snapshot, and old logs without it replay as today.
-- Files: `waiter_brain/graph.py`, `waiter_brain/orchestrator.py` (only if pruning needs it), `tests/test_learning_signals.py`
+- Files: `neurons/graph.py`, `waiter_brain/orchestrator.py` (only if pruning needs it), `tests/test_learning_signals.py`,
+  `tests/brain/test_graph.py` (the floor on the fake domain, with no waiter)
 - Verify: the quiet-year repro (every learned synapse gone after 220 days) fails first, then passes; single-visit
   synapses still pruned; restart and compaction keep the floor; existing decay tests unchanged and green.
 
