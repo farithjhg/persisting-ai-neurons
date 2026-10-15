@@ -14,8 +14,12 @@ current code, then the root-cause fix, then the full suite.
   restart) fail first, then pass; the previous task's floor tests unchanged and green.
 
 ## Step 2: the waiter passes the visit as the episode
-- What: consolidation passes `visit_id` to every `reinforce`.
-- Files: `waiter_brain/consolidation.py`, `tests/test_evidence.py` (new)
+- What: consolidation passes `visit_id` to every `reinforce`. Also (from the step 1 review): interleaved episodes
+  (A, B, A) are counted once each: each direction keeps its most recent `LONG_TERM_EPISODES` distinct episodes
+  (bounded), so the count is exact up to the threshold; grandfathering becomes a flag on the synapse instead of
+  invented counts, so `evidence()` reports only episodes that were seen.
+- Files: `waiter_brain/consolidation.py`, `neurons/graph.py`, `tests/test_evidence.py` (new),
+  `tests/brain/test_graph.py`
 - Verify: the two-guest and three-guest repros (still long-term after a quiet year) fail first, then pass; the
   five-guest and 20-guest scenarios pass.
 

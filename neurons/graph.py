@@ -9,7 +9,9 @@ Every node and edge lives in one of three layers:
 - LEARNED   experience distilled across episodes. Weights grow and shrink with
             feedback and decay over time when they are not reinforced. A synapse
             that once reached LONG_TERM_AT is long-term memory: decay never takes it
-            below LONG_TERM_SHARE of its peak, in the same direction.
+            below LONG_TERM_SHARE of its peak, in the same direction. When the use case
+            says which episode taught it, it must also have been taught by at least
+            LONG_TERM_EPISODES distinct episodes in that direction.
 
 All mutations go through ``_emit`` so they can be written to an append-only
 event log and replayed to rebuild the exact same brain after a restart. Every
@@ -40,6 +42,7 @@ LEARNED_MIN = -2.0
 LEARNED_MAX = 5.0
 LONG_TERM_AT = 1.0      # |weight| a synapse must reach once to become long-term memory
 LONG_TERM_SHARE = 0.25  # share of its peak a long-term synapse keeps however long it goes unused
+LONG_TERM_EPISODES = 5  # distinct episodes, in the peak's direction, a counted synapse needs to become long-term
 
 
 class ReferencedError(Exception):
@@ -48,6 +51,10 @@ class ReferencedError(Exception):
 
 class ProtectedError(Exception):
     """Curated knowledge that visit history depends on can't be deleted, only retired."""
+
+
+def _copy(d):
+    return None if d is None else dict(d)
 
 
 def edge_key(src, rel, dst, layer):
@@ -74,6 +81,8 @@ class Edge:
     updated_at: float = 0.0
     count: int = 0  # how many times this synapse was written / reinforced
     peak: float = 0.0  # LEARNED: the weight furthest from zero it ever had (sign kept)
+    evidence: dict = None      # LEARNED: distinct episodes that taught it, {"+": n, "-": m}; None = never counted
+    last_episode: dict = None  # LEARNED: the last episode counted in each direction, so one episode counts once
 
 
 class Graph:
@@ -174,15 +183,29 @@ class Graph:
                     "weight": weight, "props": props})
         return self.edges[(src, rel, dst, layer)]
 
-    def reinforce(self, src, rel, dst, delta):
-        """Hebbian update of a LEARNED synapse: decay to now, then add ``delta``."""
+    def reinforce(self, src, rel, dst, delta, episode=None):
+        """Hebbian update of a LEARNED synapse: decay to now, then add ``delta``. ``episode`` names what taught it,
+        so the synapse can count distinct episodes per direction (an episode counts once however often it
+        reinforces)."""
         with self.lock:
             current = self.effective_weight(src, rel, dst)
             new = round(max(LEARNED_MIN, min(LEARNED_MAX, current + delta)), 6)
             e = self.edge(src, rel, dst, LEARNED)
             peak = e.peak if e is not None and abs(e.peak) >= abs(new) else new
-            self._emit({"op": "weight", "src": src, "rel": rel, "dst": dst,
-                        "layer": LEARNED, "weight": new, "peak": peak})
+            event = {"op": "weight", "src": src, "rel": rel, "dst": dst, "layer": LEARNED, "weight": new, "peak": peak}
+            if episode is not None:
+                if e is not None and e.evidence is not None:
+                    evidence, last = dict(e.evidence), dict(e.last_episode)
+                else:  # counting starts now; a synapse already long-term (an older log) keeps its standing
+                    evidence, last = {"+": 0, "-": 0}, {"+": None, "-": None}
+                    if e is not None and abs(e.peak) >= LONG_TERM_AT:
+                        evidence["+" if e.peak > 0 else "-"] = LONG_TERM_EPISODES
+                way = "+" if delta > 0 else "-" if delta < 0 else None
+                if way and last[way] != episode:
+                    evidence[way] += 1
+                    last[way] = episode
+                event.update(evidence=evidence, last_episode=last)
+            self._emit(event)
             self.activate(edge_key(src, rel, dst, LEARNED))
             return new
 
@@ -244,7 +267,8 @@ class Graph:
                 if e["src"] in self.nodes and e["dst"] in self.nodes:  # an endpoint may have been deleted since
                     key = (e["src"], e["rel"], e["dst"], e["layer"])
                     self.edges[key] = Edge(e["src"], e["rel"], e["dst"], e["layer"], e["weight"],
-                                           dict(e["props"]), e["updated_at"], e["count"], e.get("peak", 0.0))
+                                           dict(e["props"]), e["updated_at"], e["count"], e.get("peak", 0.0),
+                                           _copy(e.get("evidence")), _copy(e.get("last_episode")))
                     self._out[key[0]].add(key)
                     self._in[key[2]].add(key)
         elif op == "activity":
@@ -263,6 +287,8 @@ class Graph:
             edge.updated_at = ts
             edge.count += 1
             edge.peak = ev.get("peak", edge.peak)  # logs written before long-term memory carry no peak
+            if "evidence" in ev:  # older logs, and reinforcements without an episode, carry no counts
+                edge.evidence, edge.last_episode = dict(ev["evidence"]), dict(ev["last_episode"])
         else:
             raise ValueError(f"unknown event op {op!r}")
 
@@ -305,10 +331,17 @@ class Graph:
         if abs(e.peak) < LONG_TERM_AT:
             return decayed
         sign = 1.0 if e.peak > 0 else -1.0
+        if e.evidence is not None and e.evidence["+" if sign > 0 else "-"] < LONG_TERM_EPISODES:
+            return decayed  # strong, but taught by too few episodes to be long-term
         if sign * e.weight <= 0:
             return decayed
         floor = min(sign * e.weight, LONG_TERM_SHARE * abs(e.peak))
         return sign * max(sign * decayed, floor)
+
+    def evidence(self, src, rel, dst):
+        """Distinct episodes that taught a LEARNED synapse, {"+": n, "-": m}; None if they were never counted."""
+        e = self.edge(src, rel, dst, LEARNED)
+        return None if e is None or e.evidence is None else dict(e.evidence)
 
     def paths(self, start, rels):
         """All node-id paths from ``start`` that follow the relation sequence ``rels``."""

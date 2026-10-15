@@ -136,6 +136,88 @@ class LongTermMemoryTest(unittest.TestCase):
         self.assertAlmostEqual(self.w(g), 2.0 * 0.5 ** 10, places=9)
 
 
+class EvidenceTest(unittest.TestCase):
+    """Long-term memory needs LONG_TERM_EPISODES distinct episodes in the peak's direction, when episodes are known."""
+
+    def setUp(self):
+        from neurons import graph
+        self.episodes = getattr(graph, "LONG_TERM_EPISODES", None)
+        self.clock = Clock()
+        self.g = memory_graph(self.clock)
+
+    def teach(self, delta, *episodes, g=None):
+        for ep in episodes:
+            (g or self.g).reinforce("tool:saw", "goes_with", "material:oak", delta, episode=ep)
+
+    def w(self, g=None):
+        return (g or self.g).effective_weight("tool:saw", "goes_with", "material:oak")
+
+    def evidence(self, g=None):
+        return (g or self.g).evidence("tool:saw", "goes_with", "material:oak")
+
+    def test_five_episodes_are_needed(self):
+        self.assertEqual(self.episodes, 5)
+
+    def test_the_same_episode_counts_once(self):
+        self.teach(0.5, "job:1", "job:1", "job:2")
+        self.assertEqual(self.evidence(), {"+": 2, "-": 0})
+
+    def test_four_episodes_leave_no_floor(self):
+        self.teach(0.5, "job:1", "job:2", "job:3", "job:4")  # peak 2.0, past LONG_TERM_AT
+        self.clock.now += 365 * DAY
+        self.assertLess(self.w(), 0.01)
+
+    def test_five_episodes_keep_the_floor(self):
+        self.teach(0.5, "job:1", "job:2", "job:3", "job:4", "job:5")
+        self.clock.now += 365 * DAY
+        self.assertAlmostEqual(self.w(), 0.25 * 2.5, places=6)
+
+    def test_directions_are_counted_apart_and_the_floor_reads_the_peaks(self):
+        self.teach(-0.4, "job:1", "job:2", "job:3", "job:4", "job:5")  # peak -2.0, five negative episodes
+        self.teach(0.1, "job:6")
+        self.assertEqual(self.evidence(), {"+": 1, "-": 5})
+        self.clock.now += 365 * DAY
+        self.assertAlmostEqual(self.w(), -0.25 * 2.0, places=6)
+
+    def test_a_negative_peak_needs_negative_episodes(self):
+        self.teach(0.1, "job:1", "job:2", "job:3", "job:4", "job:5")
+        self.teach(-1.5, "job:6")  # peak -1.0 from one negative episode
+        self.clock.now += 365 * DAY
+        self.assertLess(abs(self.w()), 0.01)
+
+    def test_without_episodes_the_old_rule_holds(self):
+        self.g.reinforce("tool:saw", "goes_with", "material:oak", 2.0)
+        self.assertIsNone(self.evidence())
+        self.clock.now += 365 * DAY
+        self.assertAlmostEqual(self.w(), 0.5, places=6)
+
+    def test_a_long_term_synapse_from_an_old_log_stays_long_term_once_counting_starts(self):
+        self.g._apply({"op": "weight", "src": "tool:saw", "rel": "goes_with", "dst": "material:oak", "layer": LEARNED,
+                       "weight": 2.0, "peak": 2.0, "ts": self.clock(), "seq": self.g.seq + 1})  # no counts
+        self.teach(0.1, "job:1")
+        self.assertGreaterEqual(self.evidence()["+"], 5)  # grandfathered: it was long-term already
+        self.clock.now += 365 * DAY
+        self.assertAlmostEqual(self.w(), 0.25 * 2.1, places=6)
+
+    def test_counts_survive_restart_compaction_and_cold_storage(self):
+        brain = BrainDir()
+        try:
+            g = seed(brain.wake())
+            self.teach(0.5, "job:1", "job:2", "job:3", g=g)
+            self.assertEqual(self.evidence(brain.wake()), {"+": 3, "-": 0})  # replayed from the log
+            compact(brain.g, brain.dir)
+            g = brain.wake()
+            self.assertEqual(self.evidence(g), {"+": 3, "-": 0})  # loaded from the snapshot
+            snap = g.subgraph(["material:oak"])
+            g.archive(["material:oak"])
+            g.restore(snap["nodes"], snap["edges"])
+            self.assertEqual(self.evidence(g), {"+": 3, "-": 0})  # back from cold storage
+            self.teach(0.5, "job:3", "job:4", g=g)  # the last episode is remembered too: job:3 isn't counted again
+            self.assertEqual(self.evidence(g), {"+": 4, "-": 0})
+        finally:
+            brain.close()
+
+
 class CrudTest(unittest.TestCase):
     def test_set_and_unset_props(self):
         g = memory_graph()
