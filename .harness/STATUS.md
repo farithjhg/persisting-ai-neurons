@@ -84,4 +84,47 @@ Reviewer (step 3, round 2): APPROVE — rejections 1/3 — all round-1 fixes con
   nothing pending settles nothing (waiter.py:594); the automatic advance after an order now lapsing a suggestion is
   noted as a deliberate change (waiter.py:353); learning gate cited at consolidation.py:36.
 Step 3 committed.
-Next action: step 4 — design document, part 2: the resolution memory.
+Last verify (step 4): sections Resolution memory (what is learned: request pattern, strategy and resolution neurons,
+  request -solved_by-> resolution; how written per open request and reinforced once at close from declared signals;
+  how read: strategy choice before constraints, advice otherwise; why a constraint still beats it; decay, pruning
+  and forgetting; SEC-04 notice), Constraints and privacy (evaluation order, what a rule may read, where data lives
+  and what masking covers), Worked examples (waiter drink-for-the-steak; tutor stuck student over HTTP), Guardrail
+  notices (DEC-01, SEC-01, SEC-03, SEC-04, BND-05, RES-01, RES-02, OPS-01, OPS-03, DATA-04, CONV fold) and Next
+  tasks (T1-T11 mapped to review changes 3-13, 21-30 days). New citations printed and checked (one corrected: the
+  guarantees table line of BRAIN_INDEPENDENCE.md). ~7,150 words. `bash .harness/dod.sh` → "DOD FAIL:
+  docs/adr/0001-episode-api-contract.md does not exist" only (step 5).
+Reviewer (step 4, round 1): REJECT — rejections 1/3 — blocking: (1) the open-request boundary ended a request at the
+  first settled suggestion, so the multi-step resolutions in the examples could not exist and credit went to the
+  wrong strategy; (2) a signal arriving after a request ended (the tutor's solved_after_hint) had no path to its
+  synapse; (3) part 1 still gave the memory a scoring "vote"; (4) one-in-twenty exploration would change the
+  waiter's transcripts, contradicting T4/T9. Fixed: a request now ends only on commit, an explicit settle of a
+  request record, advance/close, or a request for another need; settled suggestions are steps; strategy score =
+  +w(R) when the strategy made R's last suggestion, −|w(R)| when tried earlier and declined/lapsed; signals attach
+  to a request by data.request or to the last ended request of the task; the delta is outcome + attached signals
+  + episode bonus; part 1's vote removed; exploration only at a use-case-declared rate, none for the waiter.
+  Minor, applied: shape built from the for-target type plus mention types; inapplicable strategies skipped
+  (recommender.py:24) and popular includes the incoming learned pairing term (recommender.py:29); the rule
+  evaluator fixes the layer of every walk (graph.py:272/:295) and T1's done-when tests it; T10 depends on T4-T5;
+  counters' owners stated; graph.py:178 cited; the store-away line wrapped; T11's done-when made checkable.
+Last verify (step 4, round 2): edits applied, new citations printed and checked; dod.sh still fails only on the
+  missing ADR.
+Reviewer (step 4, round 2): REJECT — rejections 2/3 — blocking: (1) the example deltas omitted the +0.1 episode
+  bonus of the rule; (2) the declined-then-popular path cannot arise: strategy choice is per suggest from weights
+  that change only at close and the waiter declares no exploration, so a second suggest in the same request picks
+  the same strategy, as the waiter does today (waiter.py:604). Fixed: the episode bonus is dropped (the episode
+  outcome feeds closed_well and awareness only); the examples use only paths the rules produce (accepted +0.8;
+  declined then the same strategy accepted +0.5 → net 0 for the strategy; lapsed/moved_on −0.1, which is what lets
+  popularity overtake pairing); a commit ends a request only when it is of the requested need, with the settlement
+  as a step (>accepted>commit, >rejected>commit); "earlier" defined as before the last suggestion; the Summary
+  bullet names three neuron types; GET episode / record carry "advice" and the ending operation carries "request";
+  paths gets a layer argument in T1; "untouched by the memory, learned as today". The Guardrail notices section is
+  condensed to a table plus the two notices not shown inline, keeping the words under the DoD's 8,000 bound.
+Last verify (step 4, round 3): dod.sh fails only on the missing ADR; no long prose lines in part 2.
+Reviewer (step 4, round 3): APPROVE — rejections 2/3 — every stated delta re-derived from the rules; every example
+  path reachable with per-suggest choice and no exploration; parts 1 and 2 agree; 32 citations re-checked. Minor,
+  applied before commit: the rejected step only when commit settles the suggestion as rejected (a pending suggestion
+  of another kind lapses); settle also takes a request-kind record (Python and HTTP, 404/409 rows widened); the
+  tutor declares no settlement deltas; the advice example uses the ">settled" id and carries the request key;
+  consolidation.py:7 cited for rejected.
+Step 4 committed.
+Next action: step 5 — ADR, README links, final review.
