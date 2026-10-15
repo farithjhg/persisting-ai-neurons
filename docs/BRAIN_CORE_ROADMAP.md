@@ -1,153 +1,179 @@
-# Brain core roadmap
+# Memory core roadmap
 
-From a persistent memory with one learning rule to a brain core with its own knowledge, learning, evaluation and
-trained capability.
+A memory core for AI coding agents: it keeps the reasoning behind a project (decisions, rationale, alternatives
+rejected, open questions, conventions), links it to the code it explains, and serves it to any agent over MCP.
+
+## The goal, and what it isn't
+
+The README's opening problem: code is saved with Git, but the thinking that produced it is lost when the agent's
+session ends. The memory core keeps that thinking, so the next session (or the next agent, or the next person)
+starts from it.
+
+It is a memory, not an intelligence. Claude (or any agent) does the reasoning; the core remembers, links, ranks,
+forgets and can always say where a memory came from. It does not train a language model of its own.
 
 ## Where it stands
 
-The engine is solid: one graph of neurons and synapses in three layers (fact, episodic, learned), an append-only
-event log with snapshots and replay, cold storage, decay, pruning, forgetting and an awareness report.
+The engine from the waiter prototype carries over: neurons and synapses in three layers (fact, episodic,
+learned), an append-only event log with snapshots and replay, cold storage, decay, pruning, forgetting, masking of
+personal data and an awareness report. 193 tests cover it.
 
-What it is not yet:
+What's missing for this goal:
 
-- **Not independent.** `docs/BRAIN_INDEPENDENCE.md` scores 19 requirements: 1 implemented, 7 partial, 8 coupled to
-  the waiter, 3 missing. Importing the graph loads the waiter.
-- **Knowledge only comes in by hand.** Facts are seeded in code (`waiter_brain/restaurant.py`) or created through
-  the admin API. Nothing carries a source, a confidence or a validity period.
-- **Finding is exact only.** `graph.find` matches properties exactly (`waiter_brain/graph.py:265`) and `graph.paths`
-  follows a fixed relation sequence (`waiter_brain/graph.py:294`). There is no search by meaning.
-- **One learning rule.** Six hand-set constants (`waiter_brain/consolidation.py:7-12`) move the weights of two
-  relations. Learning never creates a neuron, a concept or a relation, has no notion of confidence or context, and
-  never explores: `recommender.rank` always takes the top score (`waiter_brain/recommender.py:32`).
-- **Episodes don't become lessons.** Visits are stored away and deleted after 90 days
-  (`waiter_brain/orchestrator.py:34`); only pair weights survive.
-- **Nothing is trained and nothing is measured.** Understanding is Claude (`waiter_brain/llm.py`) or keywords
-  (`waiter_brain/nlu.py`). No dataset, no model, no metric says whether learning made the brain better, and a bad
-  learning cycle can't be rolled back.
+- **It can't be used without the waiter.** Importing the graph loads the waiter (`docs/BRAIN_INDEPENDENCE.md`).
+- **No model of a project's thinking.** There are no decision, rationale, alternative, open-question or
+  convention neurons, no link from a memory to the code it explains, and no lifecycle (proposed, accepted,
+  superseded).
+- **No way for an agent to reach it.** There is an HTTP admin API, but no MCP server and no capture from commits,
+  pull requests or agent sessions.
+- **Exact lookups only.** `graph.find` matches properties exactly (`waiter_brain/graph.py:265`). There is no search
+  by meaning and no fitting of context to a token budget.
+- **Nothing measures whether memory helps.**
 
-## Principles that hold in every phase
+## Where AI-NEURON fits
 
-- **Hard rules beat learning.** Nothing learned, ingested or trained writes to the fact layer without review, and
-  constraints never read learned weights (the allergen guarantees carry over unchanged).
-- **The core stays standard-library only.** Embeddings, model training and other heavy pieces are optional
-  plug-ins with a working fallback, as the LLM layer is today.
-- **Measure before changing behaviour.** Every learning or training change ships behind the evaluation harness
-  (phase 2) and can be rolled back.
-- **Personal data stays masked.** Datasets and summaries are built from masked text only, and forgetting an
-  episode removes it from every dataset built from it.
+[AI-NEURON](https://ai-neuron.org/) (AGPLv3, v1.3.0 per its site, Rust) is a local index of a codebase's
+*structure* for coding agents: filesystem watching, AST parsing, content hashing, SQLite with FTS5, context files
+(`CLAUDE.md`, `.cursorrules`) and five MCP tools (`get_project_context`, `search_symbols`, `get_impact_graph`,
+`get_symbol_info`, `get_file_content`), plus a loop guard and an activity digest.
+
+It does **not** solve this goal on its own. Its site describes what the code *is* (symbols, impact of a change),
+not *why* it is that way: there is no way described to record a decision, its rationale or the alternatives
+rejected, and nothing on learning, provenance, lifecycle or forgetting. On 2026-10-15 its GitHub link
+(`github.com/vishalkudmethe/ai-neuron`) returned 404, so none of this could be checked against its code, and its
+performance claims have no published benchmarks.
+
+So the two are complementary: AI-NEURON (or any symbol index) answers "what is this code and what does it touch";
+the memory core answers "why is it like this, what was tried, what is still open". The core only needs a stable
+*code anchor* (file, symbol, commit, content hash) to link a memory to code. Phase 1 builds a minimal anchor with
+Python's `ast` and Git, so there's no dependency on AI-NEURON; an adapter to it, or to another index, can come later.
+Check the AGPLv3 terms before linking its code into the core rather than calling it as a separate MCP server.
+
+## Rules that hold in every phase
+
+- **What a person accepted beats what was inferred.** An accepted decision is a fact; a summary or a learned
+  weight never overrides it. Inferred memories enter as candidates and are reviewed.
+- **Every memory says where it came from:** agent, session, commit, pull request or person, and when.
+- **Superseded, not overwritten.** A changed decision links to the one it replaces, so the history of the thinking
+  survives.
+- **Secrets and personal data never enter.** Captured text is masked before it is stored, as guest messages are
+  today, and forgetting removes a memory everywhere.
+- **The core stays small.** Standard library plus SQLite; embeddings are an optional plug-in with a fallback.
+- **Measure before changing ranking or learning.** Every such change runs against the evaluation set first.
 
 ## Phases
 
-| Phase | Name | Depends on | Effort (days) |
+| Phase | Name | Starts after | Effort (days) |
 |---|---|---|---|
-| 0 | Independent brain | — | 17–25 (reviewed) |
-| 1 | Knowledge | 0 | 10–15 |
-| 2 | Evaluation | 0 | 6–9 |
-| 3 | Learning | 1, 2 | 8–12 |
-| 4 | Training | 2, 3 | 8–12 |
-| 5 | Reasoning and core service | 1 | 10–15 |
-| | **Total** | | **59–88** |
+| 0 | Split out the core | — | 2–3 (reviewed) |
+| 1 | The project memory model | 0 | 10–14 |
+| 2 | MCP server and capture | 1 | 8–12 |
+| 3 | Evaluation | 2 | 5–8 |
+| 4 | Search by meaning and context budget | 3 | 6–9 |
+| 5 | Learning from use | 4 | 7–11 |
+| 6 | Team service | 2 | 10–14 |
+| | **Total, one developer** | | **48–71** |
 
-Phase 0's estimate comes from the reviewed plan in `docs/BRAIN_INDEPENDENCE.md`. Phases 1–5 are first estimates and
-should each get the same code-level review before they start. Phases 1 and 2 can run in parallel after phase 0;
-phase 5 can start after phase 1.
+- **First version an agent can use:** after phase 2, 20–29 days.
+- **Measured first version:** after phase 3, 25–37 days.
+- **With two developers,** phase 6 runs beside phases 3–5: about 38–57 days.
 
-### Phase 0. Independent brain
+Phase 0's estimate is changes 1 and 2 of the reviewed plan in `docs/BRAIN_INDEPENDENCE.md`. Phases 1–6 are first
+estimates and each gets a code-level review before it starts.
 
-The thirteen changes in `docs/BRAIN_INDEPENDENCE.md`: brain tests on a fake use case, the `neurons/` package,
-constraints at brain level, purpose as data (goal, role, tasks, outcome signals), generic episodes, learning from
-outcome signals, a generic orchestrator, the agenda engine, generic understanding, the admin API over a brain, the
-waiter on the contract, and a study tutor as a second use case.
+### Phase 0. Split out the core
 
-- **Exit:** the tutor runs on the contract with no brain change; today's safety tests pass unchanged.
-- **Risk:** high at the constraint move (allergy safety); mitigated by the unchanged safety suite.
+Changes 1 and 2 of `docs/BRAIN_INDEPENDENCE.md`: brain tests on a fake domain, and a `neurons/` package (graph,
+store, privacy) that imports nothing from the waiter, with re-export shims so the waiter and its 193 tests run
+unchanged.
 
-### Phase 1. Knowledge
+The other changes from that review are no longer done up front. Each is pulled in when the memory core needs it:
+generic episodes (change 5) in phase 1, learning from outcome signals and the generic orchestrator (changes 6, 7) in
+phase 5, constraints at brain level, the admin API over a brain and the waiter on the contract (changes 3, 10, 11)
+in phase 6. Dropped: the agenda engine, generic natural-language understanding and the study tutor (changes 8, 9,
+12). Agents write structured records over MCP, and the coding-agent memory is the real second use case.
 
-How the brain takes in, keeps track of and finds what it knows.
+- **Done when:** `neurons/` imports no waiter module (checked by a test); the full suite passes unchanged.
+- **Risk:** low.
 
-- **Provenance on every fact:** source, author, confidence, valid-from and valid-to; superseded facts are kept,
-  not overwritten, so the brain can answer "since when" and "according to whom".
-- **Schema as data:** node types and relations declared as neurons, with allowed layers and protections; the admin
-  API refuses what the schema doesn't allow.
-- **Ingestion with a review queue:** documents and conversations become *candidate* facts with their source;
-  a person (or a use-case rule) accepts them into the fact layer. Nothing ingested is trusted automatically.
-- **Search by meaning:** an embedding index over neuron labels and descriptions, behind an optional plug-in, with a
-  standard-library fallback (TF-IDF). "Something like the Malbec" becomes answerable.
-- **Thinking that persists:** decision, rationale and open-question neuron types, so the project's own reasoning can
-  be stored, as the README's opening promises.
-- **Exit:** a document ingested end to end with provenance; similarity search returns sensible neighbours on the
-  menu; no candidate fact reaches the fact layer without acceptance.
-- **Risk:** medium. A bad ingested fact could weaken safety; the review queue and the protected-relation rules
-  block it.
+### Phase 1. The project memory model
 
-### Phase 2. Evaluation
+The coding-agent use case, in `usecases/project_memory/`.
 
-Know whether the brain is getting better before letting it change itself more.
+- **Neuron types:** decision, rationale, alternative (considered and rejected, with why), open question,
+  convention, and session (an agent's working session, as a generic episode).
+- **Lifecycle:** proposed, accepted, superseded (linked to its replacement), dropped.
+- **Code anchors:** file, symbol, commit and content hash, built with Python's `ast` and Git. When an anchor's
+  content changes, the memories linked to it are flagged for review.
+- **Provenance:** author (agent or person), session, commit or pull request, time.
+- **Done when:** the history of this repository's own design decisions (`docs/DESIGN_VALIDATION.md`, the reviews)
+  is recorded as memories anchored to the code, and a code change flags the right memories as possibly stale.
+- **Risk:** medium. The model is the product; getting the types wrong is costly later. Validate it on this
+  repository before building on it.
 
-- **Metrics per use case:** suggestion acceptance, understanding fallback rate, staff alerts, time per episode,
-  safety refusals. Recorded per cycle and shown in the awareness report.
-- **Replay evaluation:** run held-out episodes from the log against a candidate brain and compare decisions.
-- **Versioned learned layer:** each consolidation cycle tagged; roll back the learned layer to any tag without
-  touching facts or episodes.
-- **Shadow mode:** a candidate ranking or model runs alongside the live one and is scored, not used.
-- **Explanations:** "why did you suggest this?" from the prior, learned weight and confidence already in
-  `Suggestion`, exposed through the admin API.
-- **Exit:** `demo.py`'s five nights produce a metrics report; a deliberately bad learning rule is caught by replay
-  and rolled back.
-- **Risk:** low. It observes; it doesn't change behaviour.
+### Phase 2. MCP server and capture
 
-### Phase 3. Learning
+- **MCP tools:** `record_decision`, `record_question`, `supersede`, `search_memory`, `context_for` (the memories
+  relevant to the files or task at hand), `explain` (why a symbol is as it is), `open_questions`.
+- **Capture:** commits, pull request descriptions, `CLAUDE.md` and agent session transcripts become *candidate*
+  memories; a person accepts, edits or drops them.
+- **Claude Code hooks:** at session end, propose candidate decisions from the session; at session start, inject
+  the accepted decisions and open questions for the files in play.
+- **Done when:** a Claude Code session on this repository records a decision over MCP, and a fresh session gets it
+  back unprompted when it touches the same code.
+- **Risk:** medium. Capture can flood the memory with noise; the review queue and phase 3 keep it in check.
 
-From one fixed rule to learning that knows how sure it is.
+### Phase 3. Evaluation
 
-- **Counts and confidence:** every learned synapse keeps how many episodes support it; ranking uses the mean and the
-  uncertainty, not the raw weight.
-- **Context:** learned weights can be conditioned on episode context (a declared allergy, a time of day, a subject),
-  falling back to the global weight when a context has little data.
-- **Exploration:** Thompson sampling (or UCB) over safe candidates, so a new dish gets a fair chance and early
-  winners don't lock in.
-- **Episodes into lessons:** before an episode is stored away, a summarise step writes durable, reviewed lessons
-  (learned layer, with provenance back to the episodes) that survive forgetting the episode itself.
-- **New concepts:** learning may propose new learned neurons (for example a recurring combination) for review.
-- **Learning settings as policy:** rates, half-life and thresholds per use case, tuned against phase 2's replay.
-- **Poisoning guards:** limits per episode and per source, and anomaly flags on sudden weight swings.
-- **Exit:** replay shows acceptance at least as good as today's rule; exploration never suggests an unsafe item
-  (the existing exhaustive safety test still passes).
-- **Risk:** medium. Behaviour customers see changes; shadow mode first, then switch.
+- **An evaluation set from this repository:** questions about past decisions ("why is consolidation once per
+  visit?") with the expected memories.
+- **Metrics:** retrieval precision and recall, tokens of context injected, how often an agent repeats an approach
+  that was already rejected, how often a stale memory is served.
+- **Versioned learned layer** with rollback, and replay of recorded sessions against a candidate ranking.
+- **Done when:** a metrics report runs in CI, and a deliberately worse ranking is caught.
+- **Risk:** low.
 
-### Phase 4. Training
+### Phase 4. Search by meaning and context budget
 
-A capability the brain owns, trained from its own experience.
+- **Search:** TF-IDF in the standard library, and an optional embedding plug-in.
+- **Ranking:** relevance to the task, link to the code in play, lifecycle (accepted first), freshness, and
+  provenance.
+- **Context budget:** pick the memories that fit a token budget, as summaries with links to the full record.
+- **Done when:** the evaluation set improves on phase 3's baseline within the same token budget.
+- **Risk:** low to medium.
 
-- **Dataset export:** masked messages with labels from the log: Claude's intent, the keyword matcher's intent, and
-  where they disagreed. Forgetting an episode removes its rows.
-- **A local intent model:** a small classifier (standard-library naive Bayes first; an optional plug-in for
-  stronger models) trained on that dataset, replacing the keyword fallback when it scores better.
-- **Distillation loop:** Claude labels, the local model learns, phase 2 decides whether it ships; Claude remains the
-  teacher and the fallback.
-- **Model registry in the brain directory:** versioned models with their dataset version and metrics; rollback like
-  the learned layer.
-- **Scheduled training:** the orchestrator retrains when enough new labelled data exists, never mid-service.
-- **Exit:** the local model beats the keyword matcher on held-out messages and handles Claude outages with fewer
-  "didn't catch that" replies.
-- **Risk:** medium. An allergy missed by a model is the danger; the keyword allergy detector keeps running beside
-  any model, as it does beside Claude today.
+### Phase 5. Learning from use
 
-### Phase 5. Reasoning and core service
+- **Usage signals:** a memory that is served and used is reinforced; one served and ignored fades (the Hebbian
+  weights and decay the core already has, via changes 6 and 7 of the independence review).
+- **Confidence:** counts behind every learned weight; ranking uses the uncertainty.
+- **Lessons:** recurring patterns across sessions (for example "this kind of change keeps breaking the crash tests")
+  proposed as candidate conventions.
+- **Contradictions:** a new decision that conflicts with an accepted one is flagged before it is accepted.
+- **Done when:** the evaluation set improves again, and nothing learned overrides an accepted decision.
+- **Risk:** medium. Shadow mode first.
 
-- **Inference rules as data:** rules such as "contains is transitive through ingredients", evaluated by the brain,
-  replacing hard-coded walks.
-- **A query API:** pattern queries over the graph (type, relation, layer, weight, provenance).
-- **The brain as tools:** an MCP server exposing search, query, explain and record, so Claude and other agents use
-  the brain directly.
-- **Storage beyond one file:** a SQLite backend behind the same event-log contract, for larger brains and
-  concurrent readers.
-- **Many brains:** one brain per tenant, knowledge packs to export and import facts and reviewed lessons.
-- **Exit:** an agent answers questions through the MCP tools alone; the full suite passes on the SQLite backend.
-- **Risk:** medium. The storage change touches persistence; the crash and replay tests are its acceptance test.
+### Phase 6. Team service
+
+- **SQLite backend** behind the same event-log contract; the crash and replay tests are its acceptance test.
+- **Many projects and people:** one brain per project, linked projects, access control, a shared memory that
+  syncs.
+- **Forgetting and redaction on request,** for a memory, a session or a person.
+- **The rest of the independence work:** constraints at brain level, the admin API over a brain, and the waiter on
+  the contract (changes 3, 10, 11), so the waiter stays a working second use case.
+- **Done when:** two people's agents share one project memory with access control, and the waiter suite passes on
+  the new backend.
+- **Risk:** medium.
+
+## Not planned
+
+- **Training a language model of its own.** Claude does the understanding; a local model only makes sense for
+  offline use, cost or latency, and none of those is a requirement now.
+- **A code-structure index of our own beyond anchors.** That is AI-NEURON's ground (or another index's); the core
+  links to it.
+- **More waiter features.** The waiter is frozen as the second use case and regression suite.
 
 ## How each phase runs
 
 Each phase is one harnessed task (`.claude/harness/PROTOCOL.md`): a goal, a plan, a Definition-of-Done script,
-human approval, an independent review after every step.
+human approval and an independent review after every step.

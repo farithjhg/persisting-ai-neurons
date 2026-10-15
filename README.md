@@ -508,7 +508,7 @@ See [docs/DESIGN_VALIDATION.md](docs/DESIGN_VALIDATION.md) for the design ration
 
 See [docs/BRAIN_INDEPENDENCE.md](docs/BRAIN_INDEPENDENCE.md) for a review of whether the brain is an independent module with its own goal, and the changes needed to reuse it beyond the waiter.
 
-See [docs/BRAIN_CORE_ROADMAP.md](docs/BRAIN_CORE_ROADMAP.md) for the roadmap from there to a brain core with its own knowledge, learning, evaluation and trained capability.
+See [docs/BRAIN_CORE_ROADMAP.md](docs/BRAIN_CORE_ROADMAP.md) for the roadmap from this prototype to a memory core for AI coding agents.
 
 See [docs/DESIGN_AUDIT.md](docs/DESIGN_AUDIT.md) for a requirement-by-requirement audit of the code against the original design proposal, and the prioritised list of changes it recommends. Changes 1 (masking personal data) and 2 (the staff channel with kitchen tickets) are implemented.
 
