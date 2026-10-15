@@ -1,156 +1,178 @@
 #!/usr/bin/env bash
-# Definition of Done: brain-server task 1 (neurons package + brain-only tests + episode API / resolution memory design).
+# Definition of Done: abandoned visits, learning from actions, long-term memory (bug fix).
 set -uo pipefail
 cd "${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel)}"
-BASE=6ed677b894ac238a9ef639f83207ede9f2966bac
-DOC=docs/BRAIN_SERVER_DESIGN.md
-ADR=docs/adr/0001-episode-api-contract.md
+BASE=15c2a2b169a33ed76ee604d9cd92b682945a7a7c
 fail() { echo "DOD FAIL: $*"; exit 1; }
 
-# AC1. The brain imports alone: files exist, nothing from waiter_brain or a third party is loaded, AST agrees.
-for f in neurons/__init__.py neurons/graph.py neurons/store.py neurons/privacy.py pyproject.toml; do
-  [ -f "$f" ] || fail "$f does not exist"
+# 1. Every base test still exists; protected files unchanged.
+for f in $(git ls-tree --name-only "$BASE" tests/ | grep '\.py$'); do
+  [ -f "$f" ] || fail "base test file removed: $f"
+  for t in $(git show "$BASE:$f" | grep -oE '^\s+def (test_[A-Za-z0-9_]+)' | awk '{print $2}'); do
+    grep -q "def $t\b" "$f" || fail "base test removed or renamed: $f::$t"
+  done
 done
-grep -q 'name *= *"neurons"' pyproject.toml || fail "pyproject.toml does not declare the neurons package"
+changed=$(git diff --name-only "$BASE" -- waiter_brain/safety.py waiter_brain/recommender.py .claude requirements.txt)
+[ -z "$changed" ] || fail "protected files changed: $changed"
+
+# 2. No new third-party imports.
 python3 -I - <<'PY' || exit 1
 import ast, glob, sys
-sys.path.insert(0, ".")
-import neurons.graph, neurons.store, neurons.privacy  # noqa
-bad = sorted(m for m in sys.modules if m.startswith("waiter_brain") or m.split(".")[0] == "anthropic")
+std = set(sys.stdlib_module_names)
+allowed = {("anthropic", f) for f in ("waiter_brain/llm.py", "waiter_brain/customer.py", "tests/test_llm.py")}
+bad = []
+for f in glob.glob("waiter_brain/*.py") + glob.glob("tests/*.py") + ["simulate.py", "demo.py"]:
+    for n in ast.walk(ast.parse(open(f, encoding="utf-8").read())):
+        mods = [a.name for a in n.names] if isinstance(n, ast.Import) else \
+               [n.module] if isinstance(n, ast.ImportFrom) and n.level == 0 and n.module else []
+        for m in mods:
+            top = m.split(".")[0]
+            if top not in std and top not in ("waiter_brain", "helpers") and (top, f) not in allowed:
+                bad.append(f"{f}: {m}")
 if bad:
-    print("DOD FAIL: importing neurons loaded", bad); sys.exit(1)
+    print("DOD FAIL: third-party imports:", bad); sys.exit(1)
+PY
+
+# 3. Behaviour probe (AC1-AC3).
+python3 -I - <<'PY' || exit 1
+import os, shutil, sys, tempfile
+sys.path.insert(0, os.getcwd())
 problems = []
-for path in sorted(glob.glob("neurons/*.py")):
-    for node in ast.walk(ast.parse(open(path, encoding="utf-8").read())):
-        names = []
-        if isinstance(node, ast.Import):
-            names = [a.name.split(".")[0] for a in node.names]
-        elif isinstance(node, ast.ImportFrom):
-            if node.level:
-                continue  # relative: inside neurons
-            names = [node.module.split(".")[0]] if node.module else []
-        for n in names:
-            if n != "neurons" and n not in sys.stdlib_module_names:
-                problems.append(f"{path} imports {n}")
+def check(ok, msg):
+    if not ok:
+        problems.append(msg)
+try:
+    from waiter_brain import Waiter, open_brain
+    from waiter_brain.graph import LEARNED
+    from waiter_brain.orchestrator import Orchestrator, Policy
+    from waiter_brain.recommender import rank
+    from waiter_brain.store import compact
+    from waiter_brain.waiter import VisitClosed
+except Exception as exc:
+    print(f"DOD FAIL: import: {exc}"); sys.exit(1)
+MIN, DAY = 60.0, 86400.0
+class Clock:
+    now = 1_760_000_000.0
+    def __call__(self): return self.now
+def brain():
+    d = tempfile.mkdtemp(prefix="dod-"); c = Clock()
+    return d, c, Waiter(open_brain(d, clock=c, durable=False))
+def w_of(w, src, dst): return w.g.effective_weight(src, "pairs_with", dst) if w.g.edge(src, "pairs_with", dst, LEARNED) else None
+RIB, MAL, RIO = "item:ribeye-steak", "item:malbec", "item:rioja"
+def first_pairing(w):
+    v = w.open_visit(9).visit_id; w.handle(v, "No allergies"); w.handle(v, "The ribeye please")
+    pend = [w.g.node(e.dst) for e in w.g.out(v, "recommended") if w.g.node(e.dst).props["outcome"] == "pending"]
+    item = pend[-1].props["item"] if pend else None
+    w.handle(v, "Here you go"); return item
+
+# AC1: abandoned visits
+d, c, w = brain()
+try:
+    check(getattr(Policy(), "abandon_after_minutes", None) == 240, "Policy.abandon_after_minutes isn't 240")
+    o = Orchestrator(w)
+    token = w.g.node("table:3").props["token"]
+    v = w.scan(token).visit_id
+    for t in ("No allergies", "The ribeye please", "Yes please", "Delicious, thank you"):
+        w.handle(v, t)
+    c.now += 30 * MIN
+    check(w.scan(token).visit_id == v, "a guest scanning after 30 quiet minutes doesn't join the party")
+    c.now += 5 * 60 * MIN
+    r = o.cycle()
+    vp = w.g.node(v).props
+    check(vp.get("status") == "closed" and vp.get("outcome") == "abandoned", f"quiet visit not abandoned: {vp.get('status')}/{vp.get('outcome')}")
+    check(v in r.get("abandoned", []), f"cycle didn't report the abandoned visit: {r.get('abandoned')}")
+    check(vp.get("consolidated"), "the abandoned visit wasn't learned from")
+    check((w_of(w, RIB, MAL) or 0) > 0, "the accepted pairing of the abandoned visit wasn't learned")
+    v2 = w.scan(token).visit_id
+    check(v2 != v, "a guest scanning after the visit was abandoned joined the old visit")
+    try:
+        w.abandon_visit(v); check(False, "abandoning a closed visit didn't raise VisitClosed")
+    except VisitClosed:
+        pass
+    c.now += 2 * DAY; r = o.cycle()
+    check(v in r.get("archived", []), "the abandoned visit wasn't stored away after a day")
+    c.now += 91 * DAY; r = o.cycle()
+    check(v in r.get("forgotten", []), "the abandoned visit wasn't forgotten after 90 days")
+    # scan alone (no orchestrator) after 5 quiet hours starts a new visit
+    t5 = w.g.node("table:5").props["token"]
+    a = w.scan(t5).visit_id; w.handle(a, "No allergies")
+    c.now += 5 * 60 * MIN
+    b = w.scan(t5).visit_id
+    check(b != a and w.g.node(a).props.get("outcome") == "abandoned", "scan after 5 quiet hours didn't abandon and reseat")
+    pv = w.open_visit(6).visit_id; w.handle(pv, "No allergies"); w.handle(pv, "A cola please"); w.handle(pv, "Here you go")
+    check(w.g.node(pv).props.get("outcome") == "paid", "a paid visit doesn't have outcome 'paid'")
+except Exception as exc:
+    problems.append(f"probe crashed: {exc!r}")
+finally:
+    w.g.log.close(); shutil.rmtree(d, ignore_errors=True)
+
+# AC2: learning follows what guests did
+d, c, w = brain()
+try:
+    for _ in range(3):
+        v = w.open_visit(2).visit_id
+        for t in ("No allergies", "The ribeye please", "No thanks", "No thanks", "Rioja Reserva please", "Here you go"):
+            w.handle(v, t)
+        c.now += 3600
+    check((w_of(w, RIB, RIO) or 0) > 0, f"declined-then-ordered Rioja learned as {w_of(w, RIB, RIO)}, not positive")
+    check(first_pairing(w) == RIO, "the next ribeye guest isn't offered the Rioja first")
+except Exception as exc:
+    problems.append(f"probe crashed: {exc!r}")
+finally:
+    w.g.log.close(); shutil.rmtree(d, ignore_errors=True)
+d, c, w = brain()
+try:
+    v = w.open_visit(2).visit_id
+    for t in ("No allergies", "The ribeye please", "No thanks", "No thanks", "An IPA please", "Here you go"):
+        w.handle(v, t)
+    check((w_of(w, RIB, MAL) or 0) < 0, f"a genuine decline of the Malbec learned as {w_of(w, RIB, MAL)}, not negative")
+except Exception as exc:
+    problems.append(f"probe crashed: {exc!r}")
+finally:
+    w.g.log.close(); shutil.rmtree(d, ignore_errors=True)
+
+# AC3: long-term memory
+d, c, w = brain()
+try:
+    for _ in range(20):
+        v = w.open_visit(2).visit_id
+        for t in ("No allergies", "The ribeye please", "Yes please", "Here you go"):
+            w.handle(v, t)
+        c.now += 3600
+    o = Orchestrator(w)
+    c.now += 365 * DAY
+    o.cycle()
+    check(w.g.edge(RIB, "pairs_with", MAL, LEARNED) is not None, "the 20-guest pairing was pruned after a quiet year")
+    check((w_of(w, RIB, MAL) or 0) >= 0.5, f"the 20-guest pairing is {w_of(w, RIB, MAL)} after a quiet year, below 0.5")
+    single = [e for e in w.g.edges.values() if e.layer == LEARNED and e.dst == "item:cola"]
+    v = w.open_visit(4).visit_id
+    for t in ("No allergies", "A cola please", "Here you go"):
+        w.handle(v, t)
+    c.now += 365 * DAY; o.cycle()
+    check(not any(e.layer == LEARNED and e.dst == "item:cola" for e in w.g.edges.values()),
+          "a single-visit synapse wasn't pruned after a quiet year")
+    before = w_of(w, RIB, MAL)
+    compact(w.g, d); w.g.log.close(); w = Waiter(open_brain(d, clock=c, durable=False))
+    check(w_of(w, RIB, MAL) is not None and abs(w_of(w, RIB, MAL) - before) < 1e-6,
+          f"long-term weight changed across compaction + restart: {before} -> {w_of(w, RIB, MAL)}")
+    check(first_pairing(w) == MAL, "the long-term pairing isn't offered first after a quiet year")
+except Exception as exc:
+    problems.append(f"probe crashed: {exc!r}")
+finally:
+    w.g.log.close(); shutil.rmtree(d, ignore_errors=True)
+
 if problems:
     print("DOD FAIL:\n  " + "\n  ".join(problems)); sys.exit(1)
 PY
 
-# AC2. Brain-only tests: enough of them, in a process where the waiter, the restaurant and the SDK can't be imported.
-[ -d tests/brain ] || fail "tests/brain does not exist"
-files=$(ls tests/brain/test_*.py 2>/dev/null | wc -l)
-[ "$files" -ge 3 ] || fail "tests/brain has $files test files, expected at least 3"
-n=$(cat tests/brain/test_*.py | grep -c "def test_")
-[ "$n" -ge 20 ] || fail "tests/brain has $n tests, expected at least 20"
-if grep -l "helpers" tests/brain/*.py 2>/dev/null | grep -q .; then fail "tests/brain must not use tests/helpers.py"; fi
-out=$(python3 - <<'PY' 2>&1 | tail -3
-import sys, unittest
-sys.modules.update({"waiter_brain.waiter": None, "waiter_brain.restaurant": None, "anthropic": None})
-sys.path.insert(0, "tests")
-suite = unittest.defaultTestLoader.discover("tests/brain", top_level_dir="tests")
-res = unittest.TextTestRunner(verbosity=0).run(suite)
-sys.exit(0 if res.wasSuccessful() and res.testsRun >= 20 else 1)
-PY
-)
-echo "$out" | grep -q "^OK" || fail "brain-only tests are not green in isolation: $out"
-
-# AC3. Nothing else moves: full suite green, every base test still present, shims only, identity holds.
+# 4. Suite green and grown; scripts run; README documents it.
 out=$(python3 -m unittest discover -s tests -t tests 2>&1 | tail -3)
 echo "$out" | grep -q "^OK" || fail "tests are not green: $out"
-ran=$(echo "$out" | sed -n 's/^Ran \([0-9]*\) tests.*/\1/p')
-[ "${ran:-0}" -ge 213 ] || fail "expected at least 213 tests, ran ${ran:-0}"
-missing=$(for f in $(git ls-tree --name-only "$BASE" tests/ | grep '\.py$'); do
-  git show "$BASE:$f" | grep -o "def test_[a-zA-Z0-9_]*" | sort -u | while read -r t; do
-    grep -q "$t\b" "$f" 2>/dev/null || echo "$f: $t"; done; done)
-[ -z "$missing" ] || fail "pre-existing tests missing or renamed: $missing"
-changed=$( { git diff --name-only "$BASE" -- waiter_brain simulate.py demo.py requirements.txt;
-             git ls-files --others --exclude-standard -- waiter_brain simulate.py demo.py; } | sort -u \
-           | grep -vxE 'waiter_brain/(__init__|graph|store|privacy)\.py')
-[ -z "$changed" ] || fail "code changed outside the allowed files: $changed"
-for f in graph store privacy; do
-  lines=$(grep -cv -e '^[[:space:]]*$' -e '^[[:space:]]*#' "waiter_brain/$f.py")
-  [ "$lines" -le 15 ] || fail "waiter_brain/$f.py is not a shim ($lines code lines, at most 15)"
-done
-python3 - <<'PY' || exit 1
-import ast, sys
-sys.path.insert(0, ".")
-import neurons.graph, neurons.store, neurons.privacy, waiter_brain, waiter_brain.graph, waiter_brain.store, waiter_brain.privacy
-checks = [waiter_brain.graph.Graph is neurons.graph.Graph, waiter_brain.store.open_brain is neurons.store.open_brain,
-          waiter_brain.privacy.mask is neurons.privacy.mask, waiter_brain.Graph is neurons.graph.Graph,
-          waiter_brain.open_brain is neurons.store.open_brain,
-          waiter_brain.graph.edge_key is neurons.graph.edge_key, waiter_brain.store.compact is neurons.store.compact]
-if not all(checks):
-    print("DOD FAIL: waiter_brain shims do not re-export the neurons objects:", checks); sys.exit(1)
-tree = ast.parse(open("waiter_brain/__init__.py", encoding="utf-8").read())
-for node in ast.walk(tree):
-    if isinstance(node, ast.ImportFrom) and node.module and node.module.split(".")[0] in ("waiter", "restaurant", "nlu", "llm"):
-        print("DOD FAIL: waiter_brain/__init__.py still imports the use case:", node.module); sys.exit(1)
-if "waiter_brain.waiter" in sys.modules:
-    print("DOD FAIL: importing waiter_brain still loads waiter_brain.waiter"); sys.exit(1)
-PY
-
-# AC4-AC5. The design document: sections, Jira line, no placeholders, length, citations, required content.
-[ -f "$DOC" ] || fail "$DOC does not exist"
-head -5 "$DOC" | grep -q '^Jira: ' || fail "$DOC has no Jira line under the title"
-for h in "## Summary" "## Context" "## Episode API" "## Resolution memory" "## Constraints and privacy" \
-         "## Worked examples" "## Guardrail notices" "## Next tasks"; do
-  grep -qxF "$h" "$DOC" || fail "missing section: $h"
-done
-grep -nE 'TODO|TBD|<<FILL|XXX' "$DOC" && fail "placeholder text left in $DOC"
-words=$(wc -w < "$DOC")
-[ "$words" -ge 2500 ] && [ "$words" -le 8000 ] || fail "word count $words outside 2500-8000"
-python3 -I - "$DOC" "$ADR" <<'PY' || exit 1
-import os, re, sys
-doc = open(sys.argv[1], encoding="utf-8").read()
-problems = []
-for path, line in re.findall(r"([\w./-]+\.(?:py|md|txt|json|sh|toml)):(\d+)", doc):
-    if not os.path.isfile(path):
-        problems.append(f"cited file {path} does not exist")
-    elif not 1 <= int(line) <= sum(1 for _ in open(path, encoding="utf-8")):
-        problems.append(f"{path}:{line} is past the end of the file")
-if len(re.findall(r"[\w./-]+\.py:\d+", doc)) < 15:
-    problems.append("fewer than 15 path:line citations of the code")
-def sect(name):
-    return doc.split(f"\n## {name}\n", 1)[1].split("\n## ", 1)[0] if f"\n## {name}\n" in doc else ""
-api = sect("Episode API")
-for op in ("open", "advance", "record", "suggest", "commit", "close"):
-    if not re.search(rf"\b{op}\b", api):
-        problems.append(f"Episode API does not define the operation '{op}'")
-for need, pat in [("HTTP routes", r"POST\s+/v\d+/"), ("bearer authentication", r"Authorization: Bearer"),
-                  ("a versioning rule", r"[Vv]ersion"), ("error codes", r"\b401\b.*\b409\b|\b409\b.*\b401\b"),
-                  ("idempotency", r"[Ii]dempoten"), ("timeouts", r"[Tt]imeout"),
-                  ("the use-case callbacks", r"constraints.*candidates.*outcomes|outcomes.*constraints")]:
-    if not re.search(pat, api, re.S):
-        problems.append(f"Episode API lacks {need}")
-mem = sect("Resolution memory")
-for need, pat in [("the learned relation", r"solved_by"), ("decay or forgetting", r"[Dd]ecay|[Ff]orget"),
-                  ("masked text only", r"mask"), ("constraints beat it", r"[Cc]onstraint")]:
-    if not re.search(pat, mem):
-        problems.append(f"Resolution memory lacks {need}")
-ex = sect("Worked examples")
-if not (re.search(r"[Ww]aiter", ex) and re.search(r"[Tt]utor|second use case", ex)):
-    problems.append("Worked examples must cover the waiter and a second use case")
-gn = sect("Guardrail notices")
-for rule in ("ARCH-DEC-01", "ARCH-SEC-01", "ARCH-SEC-04"):
-    if rule not in gn:
-        problems.append(f"Guardrail notices lack {rule}")
-# AC6. The ADR.
-adr = sys.argv[2]
-if not os.path.isfile(adr):
-    problems.append(f"{adr} does not exist")
-else:
-    a = open(adr, encoding="utf-8").read()
-    for need in ("Status: proposed", "Deciders:", "ARCH-DEC-01", "## Context", "## Decision", "## Door classification",
-                 "## Alternatives considered", "## Accepted risk", "## Revisit trigger"):
-        if need not in a:
-            problems.append(f"ADR lacks '{need}'")
-    if re.search(r"TODO|TBD|<<FILL|<[A-Za-z -]+>", a):
-        problems.append("ADR has placeholder text")
-if problems:
-    print("DOD FAIL:\n  " + "\n  ".join(problems)); sys.exit(1)
-PY
-grep -q "BRAIN_SERVER_DESIGN.md" README.md || fail "README.md does not link the design"
-grep -q "docs/adr/0001-episode-api-contract.md" README.md || fail "README.md does not link the ADR"
-grep -q "neurons/" README.md || fail "README.md does not show the neurons package"
+n=$(echo "$out" | grep -oE "Ran [0-9]+" | grep -oE "[0-9]+")
+[ "${n:-0}" -gt 193 ] || fail "the suite didn't grow: ${n:-0} tests (base 193)"
+python3 simulate.py >/dev/null 2>&1 || fail "simulate.py fails"
+python3 demo.py >/dev/null 2>&1 || fail "demo.py fails"
+grep -qi "abandoned" README.md || fail "README.md doesn't document abandoned visits"
+grep -qi "long-term" README.md || fail "README.md doesn't document long-term memory"
 
 echo "DOD PASS"

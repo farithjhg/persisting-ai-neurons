@@ -1,64 +1,58 @@
 # Goal
 
-Make the brain importable and testable without the waiter (a `neurons` package with brain-only tests), and design
-the two pieces that turn it into a brain server, the episode API and the resolution memory, without changing any
-waiter behaviour.
-
-This is the first task of the brain-server work. It carries out changes 1 and 2 of `docs/BRAIN_INDEPENDENCE.md`
-(brain tests on a fake domain; split the package) and adds the design that review left unplanned: how another
-system talks to the brain (episode API) and how the brain learns from the way requests were solved (resolution
-memory). The design is a document plus an ADR; its implementation is a later task.
-
-Jira: no ACTO ticket
+Fix three places where the brain doesn't follow its own idea ("every interaction becomes knowledge that persists and
+makes the next guest's service better"), found by running the code: unpaid visits that never close, learning that
+follows a guest's words instead of what they did, and long-term memory that a quiet period erases.
 
 ## Scope
 
 May change:
-- `neurons/` (new): `__init__.py`, `graph.py`, `store.py`, `privacy.py`, moved from `waiter_brain/` as they are
-  (wording in docstrings and messages may lose restaurant terms; behaviour may not change).
-- `pyproject.toml` (new): the `neurons` package installable on its own, standard library only.
-- `waiter_brain/__init__.py` (stops importing the waiter), `waiter_brain/graph.py`, `waiter_brain/store.py`,
-  `waiter_brain/privacy.py` (become re-export shims).
-- `tests/brain/` (new) and `tests/helpers.py` (import lines only).
-- `docs/BRAIN_SERVER_DESIGN.md` (new), `docs/adr/0001-episode-api-contract.md` (new), `README.md` (links and the
-  project layout), `.harness/`.
+- `waiter_brain/waiter.py`, `waiter_brain/orchestrator.py`, `waiter_brain/consolidation.py`, `waiter_brain/graph.py`,
+  `waiter_brain/store.py` (only if persistence of the new edge data needs it), `waiter_brain/server.py` (only to pass
+  the policy through)
+- New tests in `tests/` (e.g. `tests/test_learning_signals.py`); existing tests only to add cases
+- `README.md` (main flow, exceptions, scenarios, known limits)
 
 Must not change:
-- Every other module in `waiter_brain/`, `simulate.py`, `demo.py`, `requirements.txt`.
-- Any existing test's assertions; every pre-existing test keeps its name and passes.
-- On-disk formats: `events.jsonl`, `snapshot.json`, `archive/`, neuron and synapse ids.
-- The names importable from `waiter_brain`, `waiter_brain.graph`, `waiter_brain.store` and `waiter_brain.privacy`.
+- The allergen guarantees: `waiter_brain/safety.py`, `waiter_brain/recommender.py`, and every existing test (none
+  removed, renamed or weakened)
+- `.claude/`, `requirements.txt` (no new dependencies)
 
 ## Non-goals
 
-- Changes 3–13 of the review: the constraint hook, purpose as data, generic episodes, learning from use-case
-  signals, the orchestrator, agenda, understanding and admin moves, the use-case contract, the tutor, the brain README.
-- Implementing the episode API over HTTP or the resolution memory in code. This task designs them.
-- Moving `consolidation.py`, `orchestrator.py` or `admin.py` into `neurons/` (they still import the restaurant).
-- Fixing the SDK pin or any LLM behaviour.
+- The brain-independence refactor in `docs/BRAIN_INDEPENDENCE.md`
+- Learning from questions, kitchen times or misunderstood phrases (noted as opportunities, a later task)
+- Returning-customer memory
+
+## Interfaces (frozen, so the Definition of Done can test them)
+
+- `Policy.abandon_after_minutes` (default `240`) in `waiter_brain/orchestrator.py`, and the same default on the waiter as
+  `Waiter.abandon_after_minutes`.
+- `Waiter.abandon_visit(vid)`: closes an open visit with `status="closed"`, `outcome="abandoned"` and `closed_at`, and
+  learns from it (consolidation) exactly once. Raises `VisitClosed` if the visit is already closed. A paid visit gets
+  `outcome="paid"`.
+- `Orchestrator.cycle()` abandons every open visit quiet for at least `abandon_after_minutes` and reports them under
+  the new key `"abandoned"`; they are then stored away and forgotten like paid visits.
+- `Waiter.scan(token)`: if the table's open visit has been quiet for at least `abandon_after_minutes`, it is abandoned
+  and the guest gets a new visit; a quieter gap joins the party as today.
+- Consolidation: a suggestion recorded as declined whose item was nevertheless ordered (not cancelled) in the same
+  visit counts as accepted.
+- Long-term memory: once a learned synapse's weight reaches `LONG_TERM_AT = 1.0` in absolute value
+  (`waiter_brain/graph.py`), it never decays below `LONG_TERM_SHARE = 0.25` of its peak absolute value, in the same
+  direction, and the orchestrator doesn't prune it. The floor survives restarts and compaction. Synapses that never
+  reached `LONG_TERM_AT` fade and are pruned as today.
 
 ## Acceptance criteria
 
-- **AC1. The brain imports alone.** `python3 -I -c "import neurons.graph, neurons.store, neurons.privacy"` loads no
-  `waiter_brain` module and no third-party package; every module in `neurons/` imports only the standard library
-  and `neurons` itself (checked by AST and by `sys.modules`).
-- **AC2. Brain-only tests.** `tests/brain/` (at least 20 tests in at least 3 files) passes in a process where
-  `waiter_brain.waiter`, `waiter_brain.restaurant` and `anthropic` cannot be imported. It covers, on a fake
-  non-restaurant domain: layers and CRUD, reinforce and decay, the write-ahead log, snapshot plus replay, crash
-  safety between snapshot and truncate, cold storage, and masking.
-- **AC3. Nothing else moves.** The full suite is green with every pre-existing test present by name (the 193 of the
-  base) plus the new ones; `waiter_brain.graph.Graph is neurons.graph.Graph`, `waiter_brain.store.open_brain is
-  neurons.store.open_brain`, `waiter_brain.privacy.mask is neurons.privacy.mask`; the diff against the base under
-  `waiter_brain/` touches only `__init__.py` and the three shims; `simulate.py` and `demo.py` are unchanged.
-- **AC4. The episode API is designed.** `docs/BRAIN_SERVER_DESIGN.md` specifies the operations `open`, `advance`,
-  `record`, `suggest`, `commit` and `close`, as a Python contract and as an HTTP mapping, with resource shapes,
-  authentication on every call, a versioning rule, error codes and idempotency, and how a use case running in
-  another process plugs its constraints, candidates and outcomes in. Every claim about today's code cites
-  `path:line`.
-- **AC5. The resolution memory is designed.** The same document states what the brain learns from how a request
-  was solved (request pattern → resolution path → outcome, as learned synapses), how it is consulted before the
-  use case decides, why a constraint always beats it, how it decays and is forgotten, and that it only ever holds
-  masked text and no personal data; with one worked example for the waiter and one for a second use case.
-- **AC6. The one-way door is recorded.** `docs/adr/0001-episode-api-contract.md` follows the nxl-ea ADR template
-  (`Status: proposed`, deciders, door classification, alternatives, accepted risk, revisit trigger) and records the
-  guardrail notices (ARCH-DEC-01 and the others that apply); `README.md` links the design and the ADR.
+1. **Abandoned visits close and teach.** A visit with an order, an accepted suggestion and praise, left quiet for 5
+   hours, is closed as `abandoned` by the orchestrator, its accepted pairing is learned, and it is stored away after
+   a day and forgotten after 90 days like a paid visit. A guest scanning that table after 5 hours gets a new visit; one
+   scanning after 30 minutes joins the party.
+2. **Learning follows what guests do.** Three guests who decline the Rioja suggestion and then order the Rioja leave a
+   positive ribeye → Rioja synapse, and the next ribeye guest is offered the Rioja first. A guest who declines the
+   Malbec and orders something else still leaves a negative ribeye → Malbec synapse.
+3. **Long-term memory survives a quiet year.** A pairing accepted by 20 guests still has an effective weight of at
+   least 0.5 after 365 days with no visits, survives an orchestrator cycle, a compaction and a restart, and is still
+   offered first. A synapse from a single visit still fades and is pruned.
+4. **Nothing weakened.** Every test that existed at the base commit still exists and passes; the suite grows; no new
+   third-party import; `simulate.py` and `demo.py` still run; README.md documents abandoned visits and long-term memory.
