@@ -7,7 +7,9 @@ Every node and edge lives in one of three layers:
 - EPISODIC  what happened in a single episode (for the waiter, a visit: utterances, orders,
             declared allergies).
 - LEARNED   experience distilled across episodes. Weights grow and shrink with
-            feedback and decay over time when they are not reinforced.
+            feedback and decay over time when they are not reinforced. A synapse
+            that once reached LONG_TERM_AT is long-term memory: decay never takes it
+            below LONG_TERM_SHARE of its peak, in the same direction.
 
 All mutations go through ``_emit`` so they can be written to an append-only
 event log and replayed to rebuild the exact same brain after a restart. Every
@@ -36,6 +38,8 @@ LAYERS = (FACT, EPISODIC, LEARNED)
 
 LEARNED_MIN = -2.0
 LEARNED_MAX = 5.0
+LONG_TERM_AT = 1.0      # |weight| a synapse must reach once to become long-term memory
+LONG_TERM_SHARE = 0.25  # share of its peak a long-term synapse keeps however long it goes unused
 
 
 class ReferencedError(Exception):
@@ -69,6 +73,7 @@ class Edge:
     props: dict = field(default_factory=dict)
     updated_at: float = 0.0
     count: int = 0  # how many times this synapse was written / reinforced
+    peak: float = 0.0  # LEARNED: the weight furthest from zero it ever had (sign kept)
 
 
 class Graph:
@@ -173,9 +178,11 @@ class Graph:
         """Hebbian update of a LEARNED synapse: decay to now, then add ``delta``."""
         with self.lock:
             current = self.effective_weight(src, rel, dst)
-            new = max(LEARNED_MIN, min(LEARNED_MAX, current + delta))
+            new = round(max(LEARNED_MIN, min(LEARNED_MAX, current + delta)), 6)
+            e = self.edge(src, rel, dst, LEARNED)
+            peak = e.peak if e is not None and abs(e.peak) >= abs(new) else new
             self._emit({"op": "weight", "src": src, "rel": rel, "dst": dst,
-                        "layer": LEARNED, "weight": round(new, 6)})
+                        "layer": LEARNED, "weight": new, "peak": peak})
             self.activate(edge_key(src, rel, dst, LEARNED))
             return new
 
@@ -237,7 +244,7 @@ class Graph:
                 if e["src"] in self.nodes and e["dst"] in self.nodes:  # an endpoint may have been deleted since
                     key = (e["src"], e["rel"], e["dst"], e["layer"])
                     self.edges[key] = Edge(e["src"], e["rel"], e["dst"], e["layer"], e["weight"],
-                                           dict(e["props"]), e["updated_at"], e["count"])
+                                           dict(e["props"]), e["updated_at"], e["count"], e.get("peak", 0.0))
                     self._out[key[0]].add(key)
                     self._in[key[2]].add(key)
         elif op == "activity":
@@ -255,6 +262,7 @@ class Graph:
             edge.props.update(ev.get("props", {}))
             edge.updated_at = ts
             edge.count += 1
+            edge.peak = ev.get("peak", edge.peak)  # logs written before long-term memory carry no peak
         else:
             raise ValueError(f"unknown event op {op!r}")
 
@@ -283,14 +291,24 @@ class Graph:
         return self.edges.get((src, rel, dst, layer))
 
     def effective_weight(self, src, rel, dst, layer=LEARNED):
-        """Weight as of now. LEARNED synapses halve every ``half_life_days`` unused."""
+        """Weight as of now. LEARNED synapses halve every ``half_life_days`` unused; a long-term
+        one (peak at or beyond LONG_TERM_AT) stops decaying at LONG_TERM_SHARE of its peak.
+        Feedback may take it lower, and decay then stops at what feedback left; feedback that
+        flipped its sign fades as usual."""
         e = self.edge(src, rel, dst, layer)
         if e is None:
             return 0.0
         if layer != LEARNED:
             return e.weight
         age = max(0.0, self.clock() - e.updated_at)
-        return e.weight * 0.5 ** (age / self.half_life)
+        decayed = e.weight * 0.5 ** (age / self.half_life)
+        if abs(e.peak) < LONG_TERM_AT:
+            return decayed
+        sign = 1.0 if e.peak > 0 else -1.0
+        if sign * e.weight <= 0:
+            return decayed
+        floor = min(sign * e.weight, LONG_TERM_SHARE * abs(e.peak))
+        return sign * max(sign * decayed, floor)
 
     def paths(self, start, rels):
         """All node-id paths from ``start`` that follow the relation sequence ``rels``."""

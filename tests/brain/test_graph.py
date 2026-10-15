@@ -2,8 +2,9 @@ import unittest
 
 from neurons.graph import (EPISODIC, FACT, LEARNED, LEARNED_MAX, LEARNED_MIN, Graph, ProtectedError, ReferencedError,
                            edge_key)
+from neurons.store import compact
 
-from brain.fakes import DAY, Clock, memory_graph, open_episode
+from brain.fakes import DAY, BrainDir, Clock, memory_graph, open_episode, seed
 
 
 class LayersTest(unittest.TestCase):
@@ -62,6 +63,77 @@ class LearningTest(unittest.TestCase):
         g = memory_graph(clock)
         g.reinforce("tool:saw", "goes_with", "material:oak", 0.2)
         self.assertEqual(g.last_used(edge_key("tool:saw", "goes_with", "material:oak", LEARNED)), clock.now)
+
+
+class LongTermMemoryTest(unittest.TestCase):
+    """Once a synapse reaches LONG_TERM_AT it never decays below LONG_TERM_SHARE of its peak, in the same direction."""
+
+    def setUp(self):
+        from neurons import graph
+        self.at, self.share = getattr(graph, "LONG_TERM_AT", None), getattr(graph, "LONG_TERM_SHARE", None)
+        self.clock = Clock()
+        self.g = memory_graph(self.clock)
+
+    def w(self, g=None):
+        return (g or self.g).effective_weight("tool:saw", "goes_with", "material:oak")
+
+    def test_the_thresholds(self):
+        self.assertEqual((self.at, self.share), (1.0, 0.25))
+
+    def test_a_strong_synapse_keeps_a_floor_after_a_quiet_year(self):
+        for _ in range(4):
+            self.g.reinforce("tool:saw", "goes_with", "material:oak", 0.5)
+        self.clock.now += 365 * DAY
+        self.assertAlmostEqual(self.w(), 0.25 * 2.0, places=6)
+
+    def test_the_floor_keeps_the_direction_of_a_negative_peak(self):
+        self.g.reinforce("tool:saw", "goes_with", "material:oak", -1.6)
+        self.clock.now += 365 * DAY
+        self.assertAlmostEqual(self.w(), -0.25 * 1.6, places=6)
+
+    def test_decay_above_the_floor_is_unchanged(self):
+        self.g.reinforce("tool:saw", "goes_with", "material:oak", 2.0)
+        self.clock.now += 30 * DAY
+        self.assertAlmostEqual(self.w(), 1.0, places=6)
+
+    def test_a_synapse_that_never_reached_the_threshold_fades_as_before(self):
+        self.g.reinforce("tool:saw", "goes_with", "material:oak", 0.9)
+        self.clock.now += 300 * DAY
+        self.assertAlmostEqual(self.w(), 0.9 * 0.5 ** 10, places=9)
+
+    def test_feedback_can_still_pull_a_long_term_synapse_below_its_floor(self):
+        self.g.reinforce("tool:saw", "goes_with", "material:oak", 2.0)
+        self.g.reinforce("tool:saw", "goes_with", "material:oak", -1.8)
+        self.assertAlmostEqual(self.w(), 0.2, places=6)  # feedback is free to go below the floor ...
+        self.clock.now += 365 * DAY
+        self.assertAlmostEqual(self.w(), 0.2, places=6)  # ... but decay never takes away what it left
+
+    def test_feedback_that_flips_the_sign_fades_as_before(self):
+        self.g.reinforce("tool:saw", "goes_with", "material:oak", 2.0)
+        self.g.reinforce("tool:saw", "goes_with", "material:oak", -2.5)
+        self.assertAlmostEqual(self.w(), -0.5, places=6)
+        self.clock.now += 300 * DAY
+        self.assertAlmostEqual(self.w(), -0.5 * 0.5 ** 10, places=9)
+
+    def test_the_floor_survives_restart_and_compaction(self):
+        brain = BrainDir()
+        try:
+            g = seed(brain.wake())
+            g.reinforce("tool:saw", "goes_with", "material:oak", 2.0)
+            brain.clock.now += 365 * DAY
+            self.assertAlmostEqual(self.w(g), 0.5, places=6)
+            self.assertAlmostEqual(self.w(brain.wake()), 0.5, places=6)  # replayed from the log
+            compact(brain.g, brain.dir)
+            self.assertAlmostEqual(self.w(brain.wake()), 0.5, places=6)  # loaded from the snapshot
+        finally:
+            brain.close()
+
+    def test_an_old_log_without_a_peak_replays_as_before(self):
+        g = memory_graph(self.clock)
+        g._apply({"op": "weight", "src": "tool:saw", "rel": "goes_with", "dst": "material:oak", "layer": LEARNED,
+                  "weight": 2.0, "ts": self.clock(), "seq": g.seq + 1})
+        self.clock.now += 300 * DAY
+        self.assertAlmostEqual(self.w(g), 2.0 * 0.5 ** 10, places=9)
 
 
 class CrudTest(unittest.TestCase):

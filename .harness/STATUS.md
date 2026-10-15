@@ -53,4 +53,33 @@ Reviewer (step 2): APPROVE — rejections 0/3 — repro reproduced red at HEAD (
   it; a pair recorded twice in a visit would be credited twice (the waiter never re-offers, waiter.py:386-388); the
   changes list labels it "accepted", same as a spoken yes.
 Step 2 committed.
-Next action: step 3 — long-term memory (repro tests first).
+Last verify (step 3): repro tests (tests/test_learning_signals.py::LongTermMemoryTest, 3 tests;
+  tests/brain/test_graph.py::LongTermMemoryTest, 8 tests on the fake domain) before the fix: "FAILED (failures=6)":
+  "unexpectedly None : pruned" (20-guest pairing, twice), "0.00043500913971696275 != 0.5" (floor after a quiet year,
+  and after restart/compaction), "-0.00034800731177357023 != -0.4" (negative peak), "(None, None) != (1.0, 0.25)";
+  the guards passed already (single-visit synapse pruned, sub-threshold synapse fades as before, decay above the
+  floor unchanged, feedback can pull below the floor, an old log without a peak replays as before). After: full
+  suite "Ran 265 tests ... OK". dod.sh: every AC1-AC3 line gone; only "README.md doesn't document abandoned visits"
+  remains (step 4). Design: Edge.peak (signed weight furthest from zero) written by reinforce into the "weight"
+  event, applied on replay (absent in old logs -> unchanged), carried by snapshots/cold storage via subgraph and
+  restore (e.get("peak", 0.0)); effective_weight floors decay only; the orchestrator's prune (|w| < 0.05) needs no
+  change since the floor is >= 0.25.
+Reviewer (step 3, round 1): REJECT — rejections 1/3 — blocking: once feedback took a long-term synapse below its
+  floor, effective_weight dropped the floor entirely, so 20 guests -> quiet year -> one decline -> quiet year left the
+  pairing pruned (decay below 0.25 x peak, against GOAL), locked in by test_feedback_can_still_pull_..._floor. Minor
+  (README known limits, step 4): opposite-sign feedback past LONG_TERM_AT gets no floor (peak keeps the larger
+  magnitude); admin's _edge doesn't show peak, and an admin update_edge keeps the old peak (only deleting the edge
+  resets it); reinforce rounds before computing the peak (no behaviour change).
+  Fixed: decay stops at min(what feedback left, LONG_TERM_SHARE x |peak|) in the peak's direction; only a weight at
+  zero or of the opposite sign fades freely. Test changed (new in this step, not a base test): it now asserts the 0.2
+  feedback left is kept after a year; new tests test_feedback_that_flips_the_sign_fades_as_before (brain) and
+  test_one_decline_after_a_quiet_year_doesnt_erase_it (waiter).
+Last verify (step 3, round 2): before the fix: "FAILED (failures=2)": "4.350091397169628e-05 != 0.2" and
+  "unexpectedly None : pruned" (one decline after a quiet year); after: full suite "Ran 267 tests ... OK"; dod.sh only
+  "README.md doesn't document abandoned visits" (step 4).
+Reviewer (step 3, round 2): APPROVE — rejections 1/3 — round-2 repros red on the round-1 code (failures=2) and
+  green now; suite 267 OK; dod.sh README-only; probe "after one decline 0.95 / after another year 0.95". Minor, for
+  the README known limits (step 4): a long-term synapse that feedback leaves at a small same-sign weight (>= 0.05) is
+  kept at that weight and never pruned; plus the round-1 minors above.
+Step 3 committed.
+Next action: step 4 — README.

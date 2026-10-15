@@ -164,3 +164,70 @@ class LearningFromActionsTest(BrainTestCase):
     def test_the_order_is_credited_once_not_twice(self):
         self.decline_then_order("Rioja Reserva please")
         self.assertAlmostEqual(self.weight(RIB, RIO), 0.5, places=3)  # accepted (+0.5), not also co-ordered (+0.2)
+
+
+class LongTermMemoryTest(BrainTestCase):
+    """A pairing many guests confirmed outlives a quiet period; a one-off still fades."""
+
+    def setUp(self):
+        super().setUp()
+        self.orch = Orchestrator(self.waiter)
+
+    def weight(self, src, dst):
+        g = self.waiter.g
+        return g.effective_weight(src, "pairs_with", dst) if g.edge(src, "pairs_with", dst, LEARNED) else None
+
+    def confirmed_by(self, guests):
+        for _ in range(guests):
+            vid = self.waiter.open_visit(2).visit_id
+            for text in ("No allergies", "The ribeye please", "Yes please", "Here you go"):
+                self.waiter.handle(vid, text)
+            self.clock.now += 3600
+
+    def first_pairing_offered(self, table=9):
+        vid = self.waiter.open_visit(table).visit_id
+        self.waiter.handle(vid, "No allergies")
+        self.waiter.handle(vid, "The ribeye please")
+        pending = [self.waiter.g.node(e.dst) for e in self.waiter.g.out(vid, "recommended")
+                   if self.waiter.g.node(e.dst).props["outcome"] == "pending"]
+        self.waiter.handle(vid, "Here you go")
+        return pending[-1].props["item"] if pending else None
+
+    def test_a_pairing_twenty_guests_took_survives_a_quiet_year(self):
+        self.confirmed_by(20)
+        self.clock.now += 365 * DAY
+        self.orch.cycle()
+        self.assertIsNotNone(self.weight(RIB, MAL), "pruned")
+        self.assertGreaterEqual(self.weight(RIB, MAL), 0.5)
+        self.assertEqual(self.first_pairing_offered(), MAL)
+
+    def test_the_long_term_floor_survives_compaction_and_restart(self):
+        self.confirmed_by(20)
+        self.clock.now += 365 * DAY
+        self.orch.cycle()
+        before = self.weight(RIB, MAL)
+        self.assertIsNotNone(before, "pruned")
+        compact(self.waiter.g, self.dir)
+        self.restart()
+        self.assertAlmostEqual(self.weight(RIB, MAL), before, places=6)
+        self.clock.now += 365 * DAY
+        self.assertAlmostEqual(self.weight(RIB, MAL), before, places=6)
+
+    def test_one_decline_after_a_quiet_year_doesnt_erase_it(self):
+        self.confirmed_by(20)
+        self.clock.now += 365 * DAY
+        vid = self.waiter.open_visit(2).visit_id
+        for text in ("No allergies", "The ribeye please", "No thanks", "An IPA please", "Here you go"):
+            self.waiter.handle(vid, text)
+        after_decline = self.weight(RIB, MAL)
+        self.clock.now += 365 * DAY
+        self.orch.cycle()
+        self.assertIsNotNone(self.weight(RIB, MAL), "pruned")
+        self.assertAlmostEqual(self.weight(RIB, MAL), after_decline, places=6)
+
+    def test_a_single_visit_synapse_still_fades_and_is_pruned(self):
+        self.run_visit(["No allergies", "A cola please", "Here you go"], table=4)
+        self.assertIsNotNone(self.waiter.g.edge("restaurant:main", "popular", "item:cola", LEARNED))
+        self.clock.now += 365 * DAY
+        self.orch.cycle()
+        self.assertIsNone(self.waiter.g.edge("restaurant:main", "popular", "item:cola", LEARNED))
