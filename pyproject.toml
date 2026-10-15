@@ -1,0 +1,14 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "neurons"
+version = "0.1.0"
+description = "A persistent knowledge-graph brain: neurons and synapses in three layers, write-ahead persistence, cold storage and masking. Standard library only."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[tool.setuptools]
+packages = ["neurons"]

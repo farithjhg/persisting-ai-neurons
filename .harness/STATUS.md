@@ -1,5 +1,5 @@
 State: IN_PROGRESS
-Step: 1/5 — Base: main@6ed677b894ac238a9ef639f83207ede9f2966bac
+Step: 2/5 — Base: main@6ed677b894ac238a9ef639f83207ede9f2966bac
 Task: brain-server task 1 — neurons package with brain-only tests (review changes 1–2), plus the design of the
   episode API and the resolution memory (docs/BRAIN_SERVER_DESIGN.md + docs/adr/0001-episode-api-contract.md).
 Previous task (brain-independence review) COMPLETE; its harness files are in git history at 15c2a2b.
@@ -41,4 +41,22 @@ Reviewer (step 1, round 2): APPROVE — rejections 1/3 — all five round-1 issu
   accepted deviation for the final review; sys.stdlib_module_names needs Python 3.10+, so step 2's pyproject says
   requires-python >= 3.10.
 Step 1 committed.
-Next action: step 2 — split the package (neurons/ + shims), turning the brain tests green.
+Plan deviation (step 2): GOAL's must-not-change list keeps every name importable from `waiter_brain`, and simulate.py,
+  demo.py and nine tests import Waiter/Reply/VisitClosed from the package root. So instead of changing their import
+  lines (PLAN step 2 said "import lines only"), waiter_brain/__init__.py keeps those three names through a lazy
+  module __getattr__ (PEP 562): importing the package loads only the brain; the waiter loads on first use of the
+  name. No test or script import changed; tests/helpers.py untouched.
+Last verify (step 2): neurons/{graph,store,privacy}.py are the base modules with docstring wording only (diff vs
+  base: 4 docstring hunks in graph.py, 1 in privacy.py, store.py identical); `python3 -I` import probe loads only
+  neurons.*; `import waiter_brain` leaves waiter_brain.waiter unloaded, `from waiter_brain import Waiter` still
+  works; brain tests in isolation "ran 47 ok True"; full suite "Ran 240 tests ... OK" (193 + 47);
+  `bash .harness/dod.sh` → "DOD FAIL: docs/BRAIN_SERVER_DESIGN.md does not exist" (every code check before it
+  passes); `python3 simulate.py` and `python3 demo.py` run to the end (exit 0).
+Reviewer (step 2): APPROVE — rejections 0/3 — wording-only hunks confirmed, identity of every imported name,
+  lazy __getattr__ accepted (star import, __all__, pickling checked), suite 240 OK, dod.sh fails only at the doc.
+  Minor, applied: `import importlib` replaced by a private alias and a __dir__ listing the lazy names. Minor, noted:
+  underscore names (_write_atomic, _luhn, _cards, _phone) are no longer reachable through the shims (no repo file
+  imports them); pyproject's readme points at the waiter README until the brain has its own (a later task);
+  neurons/*.py are CRLF in the working tree, LF in the index, like the originals.
+Step 2 committed.
+Next action: step 3 — design document, part 1: the episode API.
