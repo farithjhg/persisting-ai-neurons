@@ -1,5 +1,5 @@
-State: IN_PROGRESS
-Step: 2/4 — Base: brain-server-task-1@411b0d23ec5634e211bc50d9632fb4682282931b
+State: COMPLETE
+Step: 4/4 — Base: brain-server-task-1@411b0d23ec5634e211bc50d9632fb4682282931b
 Previous task (brain-server task 1: neurons package, brain-only tests, episode API and resolution memory design)
   COMPLETE; its harness files are in git history at 7b758b0. This plan came in through PR #3 (planned against
   15c2a2b) and was merged onto brain-server-task-1, where graph.py and store.py live in neurons/ (waiter_brain
@@ -82,4 +82,22 @@ Reviewer (step 3, round 2): APPROVE — rejections 1/3 — round-2 repros red on
   the README known limits (step 4): a long-term synapse that feedback leaves at a small same-sign weight (>= 0.05) is
   kept at that weight and never pruned; plus the round-1 minors above.
 Step 3 committed.
-Next action: step 4 — README.
+Last verify (step 4): before: dod.sh "DOD FAIL: README.md doesn't document abandoned visits". After: README main
+  flow (seating: abandoned visits; learning table: declined-and-ordered row, actions over words, long-term memory;
+  orchestrator: Abandon row, Consolidate covers any closed visit, prune note), exceptions (four rows), validated
+  scenarios (new section for tests/test_learning_signals.py and tests/brain LongTermMemoryTest), known limits
+  (abandonment: nudges count as activity, defaults by convention; learning from actions doesn't check dish kept or
+  order after it, labelled accepted; long-term: opposite-sign past 1.0 gets no floor, small same-sign remainder kept
+  for good, admin doesn't show/reset the peak), learning from questions etc. as open. `bash .harness/dod.sh` ->
+  "DOD PASS", exit 0.
+Reviewer (step 4): APPROVE — rejections 0/3 — all 18 cited test names exist; claims checked against the code
+  (outcome paid/abandoned, cycle order, scan, VisitClosed, +0.5 once, 1.25 after a year, peak persistence, nudges set
+  last_activity_at). Minor, applied before the commit: the floor after a decline is the lower of what it left and a
+  quarter of the peak (README wording); "decay never takes long-term ones that low" in the Prune row. Not added: "a
+  pair recorded twice would be credited twice" (can't happen today, waiter.py:386-388).
+Reviewer (final, full diff vs Base 411b0d2): "FINAL: APPROVE" — each repro red before its fix (Base: AC1-AC3 fail;
+  dce8449: AC2+AC3 only, failures=10; 772b070: AC3 only, failures=8); root causes fixed; nothing protected touched;
+  the test_orchestrator deviation acceptable (name and assertions unchanged); no new deps; AC1-AC4 met; suite 240 ->
+  267 "OK".
+Final verify: `bash .harness/dod.sh` -> "DOD PASS", exit 0.
+Next action: none for this task.

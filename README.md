@@ -89,6 +89,13 @@ python3 -m waiter_brain.server --brain ./brain --nlu rules   # offline: keyword 
 
 Each of the 12 tables has a QR code holding a link with an unguessable token (`GET /t/<token>`). Scanning it opens a visit at that table. A second guest scanning the same table joins the open visit instead of opening another. Once the bill is paid, the table is free for the next guests.
 
+A party that leaves without paying doesn't hold the table forever. A visit with no activity for 4 hours
+(`abandon_after_minutes`, default 240) is **abandoned**: it closes with `outcome="abandoned"` (a paid one gets
+`outcome="paid"`), the brain learns from it exactly as from a paid visit, and it is then stored away and forgotten
+like one. The orchestrator abandons quiet visits on each cycle (reported under `"abandoned"`), and a guest who scans
+the QR code of a table quiet for that long gets a new visit instead of joining the old party; after a shorter gap
+(30 minutes, say) they still join.
+
 ### 2. Greeting and the allergy question
 
 The waiter's first words always ask about allergies. The visit records `allergy_check`: `pending`, `none` or `declared`.
@@ -130,17 +137,30 @@ eating time.
 
 ### 4. Payment and learning (consolidation)
 
-Paying closes the visit and the brain learns from it, exactly once:
+Paying (or being abandoned) closes the visit and the brain learns from it, exactly once:
 
 | What happened | Learned synapse | Change |
 |---|---|---|
 | Guest accepted a pairing suggestion | dish → drink | +0.5 |
-| Guest declined it | dish → drink | −0.3 |
+| Guest declined it and didn't order it | dish → drink | −0.3 |
+| Guest declined it but ordered it anyway in the same visit (not cancelled) | dish → drink | +0.5, as accepted |
 | Guest chose a drink or dessert with a dish themselves | dish → drink/dessert | +0.2 |
 | Dish ordered | restaurant → dish (popularity) | +0.1 |
 | Guest praised it / complained about it | restaurant → dish (popularity) | +0.3 / −0.5 |
 
 Only what was ordered *at or after* a dish counts as going with it: an aperitif says nothing about the steak. Learned weights stay between −2 and +5 and halve every 30 days unless they are used again.
+
+Learning follows what guests did, not only what they said: "No thanks" followed by ordering that very wine is a
+yes, credited once (the co-ordering rule doesn't add to it).
+
+**Long-term memory.** Once a learned synapse has reached a weight of 1.0 (`LONG_TERM_AT`, in either direction), it
+is long-term memory: decay never takes it below a quarter (`LONG_TERM_SHARE`) of the strongest weight it ever had,
+in the same direction. A pairing 20 guests took keeps 1.25 after a quiet year and is still offered first, so a
+season with the restaurant closed doesn't erase what it learned. Feedback can still move it: a decline lowers it,
+and decay then stops at whichever is lower, what the decline left or a quarter of the peak; feedback that flips its
+sign fades as usual. The peak is kept in the
+event log, snapshots and cold storage, so the floor survives restarts and compaction (older logs without it replay
+as before). A synapse that never reached 1.0, such as a single visit's, fades and is pruned as before.
 
 ### 5. Memory orchestration (the brain's sleep)
 
@@ -148,9 +168,10 @@ Every 10 minutes (and on demand) the orchestrator manages the brain's memory and
 
 | Step | Rule |
 |---|---|
-| Consolidate | Any paid visit not yet learned from (for example after a crash right after payment) |
+| Abandon | Open visits with no activity for 4 hours are closed as abandoned and learned from |
+| Consolidate | Any closed visit not yet learned from (for example after a crash right after payment) |
 | Store away | Closed visits unused for 1 day move to cold storage; `recall` brings one back intact |
-| Prune | Learned synapses below 0.05 and unused for 60 days are deleted |
+| Prune | Learned synapses below 0.05 and unused for 60 days are deleted (decay never takes long-term ones that low) |
 | Forget | Stored-away visits older than 90 days are deleted (personal data); `forget` erases one on request |
 | Compact | Whenever something was removed, or the log passes 5,000 events, so deleted data leaves the disk |
 
@@ -227,6 +248,10 @@ and an allergy named in the same message is always declared.
 | Message not understood | "Sorry, I didn't quite catch that" plus the current question; the message is recorded as not understood |
 | Guest names something not on the menu | Never invented; the guest is asked again |
 | Message sent to a visit that is already paid | Refused (`409` over HTTP) |
+| Party leaves without paying | After 4 quiet hours the visit is abandoned: closed, learned from, table freed |
+| New guests scan a table whose party left without paying | A new visit after 4 quiet hours; before that they join the open visit |
+| Abandoning a visit that is already closed | Refused (`VisitClosed`) |
+| Guest declines a suggestion, then orders it anyway | Learned as accepted, not declined |
 | Guest types a card number, phone or email | Masked before it is understood or stored; a card number is never taken as payment, and the guest is asked not to type card details |
 | Guest asks for a person | `call_staff`: "a member of our team is on the way", alert for staff; an order, question or allergy in the same message is still handled |
 | Guest pays and asks for the manager in one message | The bill is shown and the visit stays open, so the alert reaches staff |
@@ -392,6 +417,20 @@ Four customer agents scan the QR code and dine from arrival to payment. Latest `
 | An open visit teaches nothing yet | `test_open_visit_teaches_nothing_yet` |
 | Unused experience fades (halves every 30 days) | `test_unused_experience_fades` |
 
+### Abandoned visits, learning from actions, long-term memory (`tests/test_learning_signals.py`, `tests/brain/test_graph.py`)
+
+| Scenario | Test |
+|---|---|
+| The default quiet time is 4 hours, on the policy and the waiter | `test_the_default_quiet_time_is_four_hours` |
+| A quiet visit is abandoned by the cycle and learned from; one still in service is left alone | `test_a_quiet_visit_is_abandoned_by_the_cycle_and_learned_from`, `test_a_visit_still_in_service_is_left_alone` |
+| Scanning after 30 minutes joins the party; after 5 quiet hours starts a new visit | `test_scanning_after_a_short_gap_joins_the_party`, `test_scanning_after_a_long_gap_starts_a_new_visit` |
+| An abandoned visit is stored away and forgotten like a paid one, and survives a restart | `test_an_abandoned_visit_is_stored_away_and_forgotten_like_a_paid_one`, `test_abandoned_visits_survive_a_restart` |
+| Abandoning is learned from once; a closed visit can't be abandoned; paid visits are marked paid | `test_abandoning_learns_exactly_once`, `test_abandoning_a_closed_visit_is_refused`, `test_a_paid_visit_is_marked_paid` |
+| Declined then ordered counts as accepted, once; a genuine or cancelled-order decline stays negative | `test_a_declined_suggestion_that_is_ordered_anyway_counts_as_accepted`, `test_the_order_is_credited_once_not_twice`, `test_a_genuine_decline_stays_negative`, `test_a_declined_item_that_was_ordered_then_cancelled_is_not_credited` |
+| A pairing 20 guests took survives a quiet year, compaction and a restart, and is still offered first | `test_a_pairing_twenty_guests_took_survives_a_quiet_year`, `test_the_long_term_floor_survives_compaction_and_restart` |
+| One decline after a quiet year doesn't erase it; a single visit's synapse still fades and is pruned | `test_one_decline_after_a_quiet_year_doesnt_erase_it`, `test_a_single_visit_synapse_still_fades_and_is_pruned` |
+| The floor on the brain alone (fake domain): thresholds, both directions, decay above it, feedback, old logs, restart and compaction | `LongTermMemoryTest` in `tests/brain/test_graph.py` |
+
 ### Persistence, restarts and crashes (`tests/test_graph.py`, `tests/test_waiter.py`, `tests/test_crud.py`, `tests/test_allergy_greeting.py`)
 
 | Scenario | Test |
@@ -499,8 +538,19 @@ Four customer agents scan the QR code and dine from arrival to payment. Latest `
 - **One brain, one process.** One restaurant, one server process, one lock.
 - **Activity can be lost.** A crash between orchestrator cycles loses up to one cycle of neuron activity.
 - **Cold storage isn't indexed.** Finding a neuron there scans the archive files.
+- **Abandonment limits.** The waiter's own proactive nudges count as activity, so a silent table is abandoned 4 hours
+  after the last nudge, not after the guests' last message. The waiter and the orchestrator's `Policy` carry the same
+  4-hour default by convention; changing one doesn't change the other.
+- **What learning from actions doesn't check.** A suggestion accepted in words, or declined and ordered anyway, is
+  credited even if the dish it was suggested for was cancelled or the drink was ordered before it (the co-ordering
+  rule checks both). The change list reports such a pair as `accepted`, like a spoken yes.
+- **Long-term memory limits.** The peak keeps the strongest weight ever reached, so feedback that flips a long-term
+  synapse past 1.0 the other way gets no floor in the new direction. Feedback that leaves a long-term synapse at a
+  small weight of the same sign (0.05 or more) keeps it there for good; it is never pruned. The admin view of an
+  edge doesn't show the peak, and setting a learned weight by hand keeps the old peak (deleting the edge resets it).
 - **Still open for the restaurant to decide:**
   - Learning signal quality: why a guest declined a suggestion, and occasionally exploring beyond the favourite.
+  - Learning from questions, kitchen times and misunderstood phrases.
   - Kitchen confirmation when an allergy is declared late, and cross-contamination ("may contain traces").
   - Tables with several diners: seats, per-person allergies, split bills.
   - Returning-customer memory, which needs consent.
