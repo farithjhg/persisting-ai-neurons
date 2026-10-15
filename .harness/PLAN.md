@@ -1,36 +1,30 @@
 # Plan
 
-Task type: **bug fix** (see the protocol's table). Each fix starts with a repro test, using a fake Claude client like
-`tests/test_llm.py` does, seen failing against the current code; then the root-cause fix; then the full suite.
+Task type: **bug fix** (see the protocol's table). Each step starts with a repro test seen failing against the
+current code, then the root-cause fix, then the full suite.
 
-## Step 1: payment needs agreement
-- What: in `LLMUnderstander`'s merge, Claude's `pay` without the keyword matcher hearing a payment becomes
-  `ask_bill`.
-- Files: `waiter_brain/llm.py`, `tests/test_corroboration.py` (new)
-- Verify: repro ("I think we're ready to settle up" closes the visit) fails first, then passes; the "Here you go"
-  guard and the follow-up "Card" pass; full suite green.
+## Step 1: the brain counts episodes
+- What: `LONG_TERM_EPISODES`; `reinforce(..., episode=None)` keeps per-synapse, per-direction counts of distinct
+  episodes (the last episode per direction dedupes repeated reinforcements in one episode) and writes them in the
+  "weight" event; `_apply`, snapshots and cold-storage restore carry them (absent → unknown, today's rule);
+  `Graph.evidence`; `effective_weight` applies the floor only when the counts are unknown or reach
+  `LONG_TERM_EPISODES` in the peak's direction.
+- Files: `neurons/graph.py`, `tests/brain/test_graph.py` (new class on the fake domain)
+- Verify: brain repros (four episodes keep a floor today; the same episode twice isn't counted once; counts lost on
+  restart) fail first, then pass; the previous task's floor tests unchanged and green.
 
-## Step 2: "no allergies" needs agreement
-- What: in the merge, Claude's `no_allergies` (intent, flag, or `reject`/`skip` while the allergy question is open)
-  without the keyword matcher's agreement becomes `confirm_allergies` (intent) or is dropped (flag). New
-  `Waiter._on_confirm_allergies` asks again with "Just to be sure" and keeps the question open.
-- Files: `waiter_brain/llm.py`, `waiter_brain/waiter.py`, `tests/test_corroboration.py`
-- Verify: repros (intent, flag, reject while the question is open) fail first, then pass; "None of us, thanks"
-  still records `none`; existing `tests/test_llm.py` unchanged and green.
+## Step 2: the waiter passes the visit as the episode
+- What: consolidation passes `visit_id` to every `reinforce`.
+- Files: `waiter_brain/consolidation.py`, `tests/test_evidence.py` (new)
+- Verify: the two-guest and three-guest repros (still long-term after a quiet year) fail first, then pass; the
+  five-guest and 20-guest scenarios pass.
 
-## Step 3: feedback without a sentiment is neutral
-- What: `_on_feedback` records `neutral` with a neutral reply and no staff alert; consolidation changes popularity
-  only for positive or negative feedback.
-- Files: `waiter_brain/waiter.py`, `waiter_brain/consolidation.py`, `tests/test_corroboration.py`
-- Verify: the repro (no sentiment learned as +0.3 and "enjoying") fails first, then passes; the positive and
-  negative feedback guards pass.
-
-## Step 4: documentation
-- What: README: the agreement rule in the main flow (understanding), understanding failures table, validated
-  scenarios, known limits (the keyword matcher's own mistakes are not covered).
+## Step 3: documentation
+- What: README learning section (long-term memory needs 5 distinct visits in the same direction; brain-only callers
+  and old logs keep the old rule), validated scenarios, known limits (ranking still ignores evidence).
 - Files: `README.md`
 - Verify: `bash .harness/dod.sh` fully green.
 
 ## Final
-Reviewer on the full diff against Base: each repro failed before its fix, root causes fixed (not symptoms), no test
-weakened, the keyword-only path unchanged, allergen guarantees untouched; `bash .harness/dod.sh` green.
+Reviewer on the full diff against Base: each repro failed before its fix, root cause fixed, no test weakened,
+protected files untouched, persistence of the counts checked; `bash .harness/dod.sh` green.

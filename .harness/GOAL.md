@@ -1,60 +1,58 @@
 # Goal
 
-Make sure that no single classification by Claude causes a lasting effect without a deterministic check: a payment,
-a table's "no allergies" and a dish's popularity change only when the keyword matcher or the waiter's own rules
-agree. Found in the review of deterministic vs probabilistic code in the core.
+Long-term memory needs enough evidence: a learned synapse becomes long-term (keeps a floor however long it goes unused)
+only after enough separate episodes taught it in the same direction, not after three guests. Finding 4 of the review of
+deterministic vs probabilistic code in the core.
 
 ## Scope
 
 May change:
-- `waiter_brain/llm.py` (the merge of Claude's answer with the keyword matcher's), `waiter_brain/waiter.py`,
-  `waiter_brain/consolidation.py`
-- New tests in `tests/` (e.g. `tests/test_corroboration.py`); existing tests only to add cases
-- `README.md` (main flow, understanding failures, validated scenarios, known limits)
+- `neurons/graph.py` (count distinct episodes per learned synapse and direction; gate the floor on it; persist it),
+  `waiter_brain/consolidation.py` (pass the visit as the episode)
+- New tests in `tests/` and `tests/brain/` (e.g. `tests/test_evidence.py`, a new class in `tests/brain/test_graph.py`);
+  existing tests only to add cases
+- `README.md` (learning section, validated scenarios, known limits)
 
 Must not change:
-- The allergen guarantees: `waiter_brain/safety.py`, `waiter_brain/recommender.py`, and every existing test (none
-  removed, renamed or weakened)
-- The brain: `neurons/` (this is use-case code; the brain has no probabilistic code)
-- The keyword matcher's own behaviour (`waiter_brain/nlu.py`): when Claude is off or fails, the waiter behaves
-  exactly as today
-- `.claude/`, `requirements.txt` (no new dependencies)
+- The allergen guarantees and ranking: `waiter_brain/safety.py`, `waiter_brain/recommender.py`; every existing test
+  (none removed, renamed or weakened)
+- `waiter_brain/nlu.py`, `waiter_brain/llm.py`, `.claude/`, `requirements.txt` (no new dependencies)
+- The waiter shims `waiter_brain/graph.py`, `waiter_brain/store.py`
 
 ## Non-goals
 
-- Mistakes the keyword matcher makes on its own (e.g. "can I pay by card?" heard as a payment): deterministic, and a
-  separate task
-- Learning that ignores how much evidence it has, exploration, logging disagreements (review findings 4-6)
-- A real payment integration
+- Ranking that ignores evidence (one guest's +0.5 can outrank the sommelier's prior), exploration, logging
+  disagreements between Claude and the keyword matcher: later tasks
+- Changing `LONG_TERM_AT`, `LONG_TERM_SHARE`, decay, or what `Edge.count` counts
 
 ## Interfaces (frozen, so the Definition of Done can test them)
 
-- **Payment needs agreement.** When Claude classifies a message as `pay` and the keyword matcher doesn't hear a
-  payment, the intent becomes `ask_bill`: the bill is shown with "How would you like to pay?" and the visit stays
-  open. A payment both hear closes the visit as today.
-- **"No allergies" needs agreement.** Claude's "no allergies" counts only if the keyword matcher hears it too. This
-  covers the `no_allergies` intent, the `no_allergies` flag on another intent, and `reject`/`skip` while the allergy
-  question is open. Without agreement, the intent becomes `confirm_allergies` and the waiter asks again: the reply
-  contains "Just to be sure", `allergy_check` stays `pending` and `allergy_question_open` is `True`. A flag on
-  another intent is dropped and the rest of that intent is handled as today.
-- **Feedback without a sentiment is neutral.** A `feedback` intent with no sentiment is recorded with
-  `sentiment="neutral"`. It changes no popularity when the visit is learned from, raises no staff alert, and the
-  reply doesn't claim the guest is enjoying the dish.
+- `LONG_TERM_EPISODES = 5` in `neurons/graph.py`.
+- `Graph.reinforce(src, rel, dst, delta, episode=None)`. When `episode` is given, the synapse counts the distinct
+  episodes that reinforced it, separately for positive and negative deltas: several reinforcements in the same
+  episode and direction count once (`Graph.evidence(src, rel, dst)` returns `{"+": n, "-": m}`).
+- A synapse whose episodes are counted is long-term only if `|peak| >= LONG_TERM_AT` **and** at least
+  `LONG_TERM_EPISODES` distinct episodes reinforced it in the peak's direction. Otherwise it fades and is pruned as
+  any other synapse.
+- A synapse never reinforced with an episode (brain-only callers, logs written before this change) keeps today's rule:
+  long-term once `|peak| >= LONG_TERM_AT`.
+- The episode counts survive restarts (event log), compaction (snapshot) and cold storage; logs without them replay as
+  today.
+- Consolidation passes the visit id as the episode for every synapse it reinforces.
 
 ## Acceptance criteria
 
-1. **Payment.** Claude hears `pay` in "I think we're ready to settle up" and the keyword matcher doesn't: the visit
-   stays open, and the reply shows the bill and asks "How would you like to pay?". Then "Card" (both hear a payment)
-   closes the visit as paid. A payment both hear, sent without asking for the bill first ("Here you go"), still
-   closes the visit.
-2. **No allergies.** Claude hears "no allergies" in "Nobody here is allergic to anything" and the keyword matcher
-   doesn't: the waiter asks again ("Just to be sure"), and `allergy_check` stays `pending`. Then "No allergies"
-   records `none`. The same holds for an order carrying Claude's `no_allergies` flag (the order is placed and
-   `allergy_check` stays `pending`), and for Claude's `reject` while the allergy question is open. "None of us,
-   thanks" (both hear it) records `none` straight away.
-3. **Neutral feedback.** Claude classifies "The steak was certainly interesting" as feedback with no sentiment: no
-   staff alert, the reply doesn't say "enjoying", the feedback is recorded as `neutral`, and after payment the
-   ribeye's popularity is that of an order alone (+0.1). Positive and negative feedback still learn +0.3 and −0.5.
-4. **Nothing weakened.** Every test that existed at the base commit still exists and passes; the suite grows; no
-   new third-party import; `neurons/`, `nlu.py`, `safety.py`, `recommender.py` unchanged; `simulate.py` and
-   `demo.py` still run; README.md documents the agreement rule.
+1. **Three guests aren't long-term memory.** Three guests accept the ribeye → Malbec pairing an hour apart (weight
+   about 1.5, past `LONG_TERM_AT`): after 365 quiet days and an orchestrator cycle the synapse is gone. Three guests
+   who order and praise the ribeye (popularity 1.2, each visit counted once though it reinforced twice): after 365
+   quiet days its popularity is pruned. (Today both keep a floor: 0.375 and 0.3.)
+2. **Enough guests are.** Five guests accept the pairing: after 365 quiet days it still has an effective weight of at
+   least 0.5, survives a cycle, a compaction and a restart, and is offered first. The 20-guest scenarios of the
+   previous task still pass.
+3. **The brain counts episodes, not calls** (fake domain, no waiter): the same episode reinforcing twice counts once;
+   four episodes leave no floor, five do; positive and negative episodes are counted separately and the floor reads
+   the peak's direction; a synapse reinforced without episodes keeps today's floor; an old log without counts
+   replays as today; the counts survive a restart, a compaction and a cold-storage round trip.
+4. **Nothing weakened.** Every test that existed at the base commit still exists and passes; the suite grows; no new
+   third-party import; protected files unchanged; `simulate.py` and `demo.py` still run; README.md documents that
+   long-term memory needs `5` distinct visits.

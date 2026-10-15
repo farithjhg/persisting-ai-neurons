@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Definition of Done: no single classification by Claude causes a lasting effect without a deterministic check.
+# Definition of Done: long-term memory needs enough distinct episodes (finding 4).
 set -uo pipefail
 cd "${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel)}"
-BASE=69dc24dbdce453606915b11f9620ed77920f32b7
+BASE=b112d9d413f910c0609f4a197e446bcffe383dba
 fail() { echo "DOD FAIL: $*"; exit 1; }
 
 # 1. Every base test still exists; protected files unchanged.
@@ -12,7 +12,8 @@ for f in $(git ls-tree -r --name-only "$BASE" tests/ | grep '\.py$'); do
     grep -q "def $t\b" "$f" || fail "base test removed or renamed: $f::$t"
   done
 done
-changed=$(git diff --name-only "$BASE" -- waiter_brain/safety.py waiter_brain/recommender.py waiter_brain/nlu.py neurons .claude requirements.txt)
+changed=$(git diff --name-only "$BASE" -- waiter_brain/safety.py waiter_brain/recommender.py waiter_brain/nlu.py \
+  waiter_brain/llm.py waiter_brain/graph.py waiter_brain/store.py .claude requirements.txt)
 [ -z "$changed" ] || fail "protected files changed: $changed"
 
 # 2. No new third-party imports.
@@ -34,115 +35,141 @@ if bad:
     print("DOD FAIL: third-party imports:", bad); sys.exit(1)
 PY
 
-# 3. Behaviour probe (AC1-AC3) with a fake Claude: scripted answers for some messages; any other message makes the
-#    fake fail, so the keyword matcher answers it (the production fallback).
+# 3. Behaviour probe (AC1-AC3).
 python3 -I - <<'PY' || exit 1
-import json, logging, os, sys
-logging.disable(logging.WARNING)  # the scripted fallbacks are expected
-from types import SimpleNamespace
+import os, shutil, sys, tempfile
 sys.path.insert(0, os.getcwd())
 problems = []
 def check(ok, msg):
     if not ok:
         problems.append(msg)
 try:
-    from waiter_brain import Graph, Waiter
-    from waiter_brain.graph import LEARNED
-    from waiter_brain.llm import LLMUnderstander
+    from neurons import graph as G
+    from neurons import ColdStorage, compact, open_brain
+    from waiter_brain import Waiter
+    from waiter_brain.orchestrator import Orchestrator
 except Exception as exc:
     print(f"DOD FAIL: import: {exc}"); sys.exit(1)
-
-def result(intent, items=(), no_allergies=False, sentiment="none"):
-    return {"intent": intent, "items": [{"item": i, "qty": q} for i, q in items], "allergens": [], "kind": "none",
-            "category": "none", "no_allergies": no_allergies, "sentiment": sentiment}
-
-class FakeClient:
-    def __init__(self, script):
-        self.script = script
-        self.beta = SimpleNamespace(messages=SimpleNamespace(create=self._create))
-    def _create(self, **req):
-        said = req["messages"][-1]["content"].rsplit("Customer's new message: ", 1)[1]
-        if said not in self.script:
-            raise ConnectionError("not scripted: the keyword matcher answers")
-        return SimpleNamespace(stop_reason="end_turn",
-                               content=[SimpleNamespace(type="text", text=json.dumps(self.script[said]))])
-
-def waiter(script):
-    g = Graph(); w = Waiter(g); w.nlu = LLMUnderstander(g, client=FakeClient(script)); return w
-def props(w, v): return w.g.node(v).props
-def popularity(w, item):
-    return w.g.effective_weight("restaurant:main", "popular", item) if w.g.edge("restaurant:main", "popular", item, LEARNED) else 0.0
-RIB = "item:ribeye-steak"
-
+MIN, DAY = 60.0, 86400.0
+RIB, MAL = "item:ribeye-steak", "item:malbec"
+class Clock:
+    now = 1_760_000_000.0
+    def __call__(self): return self.now
 def probe(name, fn):
     try:
         fn()
     except Exception as exc:
         problems.append(f"{name} probe crashed: {exc!r}")
 
-# AC1: payment needs agreement
+def waiter_brain():
+    d = tempfile.mkdtemp(prefix="dod-"); c = Clock()
+    return d, c, Waiter(open_brain(d, clock=c, durable=False))
+def learned(w, src, rel, dst):
+    return w.g.effective_weight(src, rel, dst) if w.g.edge(src, rel, dst, G.LEARNED) else None
+def guests(w, c, n, lines):
+    for _ in range(n):
+        v = w.open_visit(2).visit_id
+        for t in lines:
+            w.handle(v, t)
+        c.now += 3600
+ACCEPT = ("No allergies", "The ribeye please", "Yes please", "Here you go")
+PRAISE = ("No allergies", "The ribeye please", "No thanks", "No thanks", "Delicious, thank you", "Here you go")
+def first_pairing(w):
+    v = w.open_visit(9).visit_id; w.handle(v, "No allergies"); w.handle(v, "The ribeye please")
+    pend = [w.g.node(e.dst) for e in w.g.out(v, "recommended") if w.g.node(e.dst).props["outcome"] == "pending"]
+    w.handle(v, "Here you go"); return pend[-1].props["item"] if pend else None
+
+# AC1: three guests aren't long-term memory
 def ac1():
-    w = waiter({"I think we're ready to settle up": result("pay"),
-                "Card": result("pay"), "Here you go": result("pay")})
-    v = w.open_visit(1).visit_id
-    for t in ("No allergies", "A cola please"):
-        w.handle(v, t)
-    r = w.handle(v, "I think we're ready to settle up")
-    check(props(w, v)["status"] == "open", "Claude alone heard a payment and the visit closed")
-    check("How would you like to pay?" in r.text and "Total" in r.text, f"no bill and payment question: {r.text!r}")
-    w.handle(v, "Card")
-    check(props(w, v)["status"] == "closed" and props(w, v).get("outcome") == "paid", "a payment both hear didn't close the visit")
-    v2 = w.open_visit(2).visit_id
-    for t in ("No allergies", "A cola please", "Here you go"):
-        w.handle(v2, t)
-    check(props(w, v2)["status"] == "closed", "'Here you go' (both hear a payment) no longer closes the visit")
+    check(getattr(G, "LONG_TERM_EPISODES", None) == 5, "LONG_TERM_EPISODES isn't 5")
+    d, c, w = waiter_brain()
+    try:
+        guests(w, c, 3, ACCEPT)
+        check((learned(w, RIB, "pairs_with", MAL) or 0) >= G.LONG_TERM_AT, "three accepts didn't pass LONG_TERM_AT")
+        c.now += 365 * DAY; Orchestrator(w).cycle()
+        check(learned(w, RIB, "pairs_with", MAL) is None,
+              f"a pairing three guests accepted is still there after a quiet year: {learned(w, RIB, 'pairs_with', MAL)}")
+    finally:
+        w.g.log.close(); shutil.rmtree(d, ignore_errors=True)
+    d, c, w = waiter_brain()
+    try:
+        guests(w, c, 3, PRAISE)
+        check((learned(w, "restaurant:main", "popular", RIB) or 0) >= G.LONG_TERM_AT, "three praised orders didn't pass LONG_TERM_AT")
+        c.now += 365 * DAY; Orchestrator(w).cycle()
+        check(learned(w, "restaurant:main", "popular", RIB) is None,
+              f"popularity from three visits is still there after a quiet year: {learned(w, 'restaurant:main', 'popular', RIB)}")
+    finally:
+        w.g.log.close(); shutil.rmtree(d, ignore_errors=True)
 probe("AC1", ac1)
 
-# AC2: "no allergies" needs agreement
+# AC2: five guests are
 def ac2():
-    w = waiter({"Nobody here is allergic to anything": result("no_allergies", no_allergies=True),
-                "Two Estrellas, we can eat anything": result("order", [("item:estrella", 2)], no_allergies=True),
-                "Nah, we're sorted": result("reject"),
-                "None of us, thanks": result("no_allergies", no_allergies=True)})
-    v = w.open_visit(1).visit_id
-    r = w.handle(v, "Nobody here is allergic to anything")
-    check(props(w, v)["allergy_check"] == "pending", f"Claude alone recorded allergy_check={props(w, v)['allergy_check']}")
-    check("Just to be sure" in r.text, f"the waiter didn't ask again: {r.text!r}")
-    check(props(w, v).get("allergy_question_open") is True, "the allergy question isn't open after asking again")
-    w.handle(v, "No allergies")
-    check(props(w, v)["allergy_check"] == "none", "'No allergies' after asking again didn't record none")
-    v2 = w.open_visit(2).visit_id
-    w.handle(v2, "Two Estrellas, we can eat anything")
-    check(w.bill(v2)["total"] == 8.0, "the order carrying Claude's no_allergies flag wasn't placed")
-    check(props(w, v2)["allergy_check"] == "pending", "Claude's no_allergies flag alone recorded none")
-    v3 = w.open_visit(3).visit_id
-    r = w.handle(v3, "Nah, we're sorted")
-    check(props(w, v3)["allergy_check"] == "pending", "Claude's reject while the allergy question is open recorded none")
-    check("Just to be sure" in r.text, f"the waiter didn't ask again after Claude's reject: {r.text!r}")
-    v4 = w.open_visit(4).visit_id
-    w.handle(v4, "None of us, thanks")
-    check(props(w, v4)["allergy_check"] == "none", "'None of us, thanks' (both hear it) didn't record none")
+    d, c, w = waiter_brain()
+    try:
+        guests(w, c, 5, ACCEPT)
+        c.now += 365 * DAY; Orchestrator(w).cycle()
+        before = learned(w, RIB, "pairs_with", MAL)
+        check(before is not None and before >= 0.5, f"a pairing five guests accepted is {before} after a quiet year")
+        compact(w.g, d); w.g.log.close(); w = Waiter(open_brain(d, clock=c, durable=False))
+        after = learned(w, RIB, "pairs_with", MAL)
+        check(after is not None and before is not None and abs(after - before) < 1e-6,
+              f"five-guest pairing changed across compaction + restart: {before} -> {after}")
+        c.now += 365 * DAY
+        check(abs((learned(w, RIB, "pairs_with", MAL) or 0) - (before or -1)) < 1e-6, "the five-guest floor didn't hold a second year")
+        check(first_pairing(w) == MAL, "the five-guest pairing isn't offered first")
+    finally:
+        w.g.log.close(); shutil.rmtree(d, ignore_errors=True)
 probe("AC2", ac2)
 
-# AC3: feedback without a sentiment is neutral
+# AC3: the brain counts episodes, not calls (no waiter)
+def brain(c):
+    g = G.Graph(clock=c)
+    for n in ("a", "b"):
+        g.add_node(n, "thing", G.FACT)
+    return g
 def ac3():
-    w = waiter({"The steak was certainly interesting": result("feedback", [(RIB, 1)])})
-    v = w.open_visit(1).visit_id
-    for t in ("No allergies", "The ribeye please", "No thanks", "No thanks"):
-        w.handle(v, t)
-    r = w.handle(v, "The steak was certainly interesting")
-    check(not props(w, v).get("needs_staff"), "feedback without a sentiment raised a staff alert")
-    check("enjoying" not in r.text, f"the reply claims the guest is enjoying it: {r.text!r}")
-    fb = [w.g.node(e.dst).props.get("sentiment") for e in w.g.out(v, "gave_feedback")]
-    check(fb == ["neutral"], f"feedback recorded as {fb}, not ['neutral']")
-    w.handle(v, "Here you go")
-    check(abs(popularity(w, RIB) - 0.1) < 1e-6, f"ribeye popularity {popularity(w, RIB):.3f}, not 0.1 (an order alone)")
-    for text, expected in (("Delicious, thank you", 0.4), ("The steak is overcooked", -0.4)):
-        w = waiter({})
-        v = w.open_visit(1).visit_id
-        for t in ("No allergies", "The ribeye please", "No thanks", "No thanks", text, "Here you go"):
-            w.handle(v, t)
-        check(abs(popularity(w, RIB) - expected) < 1e-6, f"{text!r} learned {popularity(w, RIB):.3f}, not {expected}")
+    c = Clock(); g = brain(c)
+    for ep in ("e1", "e1", "e2", "e3", "e4"):  # e1 twice: four distinct episodes
+        g.reinforce("a", "rel", "b", 0.5, episode=ep)
+    check(g.evidence("a", "rel", "b") == {"+": 4, "-": 0}, f"evidence after e1,e1,e2,e3,e4 is {g.evidence('a', 'rel', 'b')}")
+    c.now += 365 * DAY
+    check(abs(g.effective_weight("a", "rel", "b")) < 0.01, "four episodes (peak 2.0) already keep a floor")
+    c = Clock(); g = brain(c)
+    for ep in ("e1", "e2", "e3", "e4", "e5"):
+        g.reinforce("a", "rel", "b", 0.5, episode=ep)
+    c.now += 365 * DAY
+    check(abs(g.effective_weight("a", "rel", "b") - 0.25 * 2.5) < 1e-6, "five episodes (peak 2.5) don't keep the floor")
+    c = Clock(); g = brain(c)
+    for ep in ("n1", "n2", "n3", "n4", "n5"):
+        g.reinforce("a", "rel", "b", 0.5, episode=ep)
+    g.reinforce("a", "rel", "b", -0.1, episode="n6")
+    check(g.evidence("a", "rel", "b") == {"+": 5, "-": 1}, f"directions not counted apart: {g.evidence('a', 'rel', 'b')}")
+    c = Clock(); g = brain(c)
+    g.reinforce("a", "rel", "b", 2.0)  # no episode: today's rule
+    c.now += 365 * DAY
+    check(abs(g.effective_weight("a", "rel", "b") - 0.5) < 1e-6, "a synapse reinforced without episodes lost today's floor")
+    c = Clock(); g = brain(c)
+    g._apply({"op": "weight", "src": "a", "rel": "rel", "dst": "b", "layer": G.LEARNED, "weight": 2.0, "peak": 2.0,
+              "ts": c(), "seq": g.seq + 1})  # an old log: no counts
+    c.now += 365 * DAY
+    check(abs(g.effective_weight("a", "rel", "b") - 0.5) < 1e-6, "an old log without counts doesn't replay as today")
+    d = tempfile.mkdtemp(prefix="dod-"); c = Clock()
+    try:
+        g = open_brain(d, clock=c, durable=False)
+        for n in ("a", "b"):
+            g.add_node(n, "thing", G.FACT)
+        for ep in ("e1", "e2", "e3"):
+            g.reinforce("a", "rel", "b", 0.5, episode=ep)
+        g.log.close(); g = open_brain(d, clock=c, durable=False)
+        check(g.evidence("a", "rel", "b") == {"+": 3, "-": 0}, f"counts lost on restart: {g.evidence('a', 'rel', 'b')}")
+        compact(g, d); g.log.close(); g = open_brain(d, clock=c, durable=False)
+        check(g.evidence("a", "rel", "b") == {"+": 3, "-": 0}, f"counts lost on compaction: {g.evidence('a', 'rel', 'b')}")
+        cold = ColdStorage(d); snap = g.subgraph(["b"]); cold.put("b", snap); g.archive(["b"])
+        g.restore(snap["nodes"], snap["edges"])
+        check(g.evidence("a", "rel", "b") == {"+": 3, "-": 0}, f"counts lost in cold storage: {g.evidence('a', 'rel', 'b')}")
+        g.log.close()
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
 probe("AC3", ac3)
 
 if problems:
@@ -153,9 +180,9 @@ PY
 out=$(python3 -m unittest discover -s tests -t tests 2>&1 | tail -3)
 echo "$out" | grep -q "^OK" || fail "tests are not green: $out"
 n=$(echo "$out" | grep -oE "Ran [0-9]+" | grep -oE "[0-9]+")
-[ "${n:-0}" -gt 279 ] || fail "the suite didn't grow: ${n:-0} tests (base 279)"
+[ "${n:-0}" -gt 293 ] || fail "the suite didn't grow: ${n:-0} tests (base 293)"
 python3 simulate.py >/dev/null 2>&1 || fail "simulate.py fails"
 python3 demo.py >/dev/null 2>&1 || fail "demo.py fails"
-grep -qi "keyword matcher agrees\|both hear" README.md || fail "README.md doesn't document the agreement rule"
+grep -qiE "(5|five) distinct visits" README.md || fail "README.md doesn't document that long-term memory needs 5 distinct visits"
 
 echo "DOD PASS"
