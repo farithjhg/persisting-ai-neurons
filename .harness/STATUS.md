@@ -1,5 +1,5 @@
 State: IN_PROGRESS
-Step: 1/4 — Base: brain-server-task-1@411b0d23ec5634e211bc50d9632fb4682282931b
+Step: 2/4 — Base: brain-server-task-1@411b0d23ec5634e211bc50d9632fb4682282931b
 Previous task (brain-server task 1: neurons package, brain-only tests, episode API and resolution memory design)
   COMPLETE; its harness files are in git history at 7b758b0. This plan came in through PR #3 (planned against
   15c2a2b) and was merged onto brain-server-task-1, where graph.py and store.py live in neurons/ (waiter_brain
@@ -33,4 +33,13 @@ Reviewer (step 1): APPROVE — rejections 0/3 — repro confirmed red on the bas
   for the README (step 4): the waiter's own proactive nudges count as activity, so a silent table is abandoned
   240 minutes after the last nudge; Waiter and Policy carry the same default by convention.
 Step 1 committed.
-Next action: step 2 — learning follows what guests did (repro first).
+Step 2 in progress (hand-off to a cloud session, 2026-10-15): the repro tests are written and RED, the fix is NOT
+  applied. tests/test_learning_signals.py::LearningFromActionsTest (4 tests) before the fix: "FAILED (failures=2)":
+  "declined-then-ordered Rioja learned as -0.3987, not greater than 0" and "credited once: -0.2997 != 0.5"; the
+  genuine-decline and the cancelled-order guards pass already. Committed as a WIP so the work moves to GitHub.
+  Next: in waiter_brain/consolidation.py, a recommendation with outcome "rejected" whose item appears among the
+  visit's non-cancelled order lines (visit_order_lines) counts as accepted (ACCEPTED, and the (target, item) pair
+  goes into `covered` so the co-order rule does not credit it again); genuine declines stay REJECTED. Then full
+  suite, reviewer, commit "step 2: ...". Environment: pip install -r requirements.txt (anthropic >= 1.13) before
+  running the suite; the gate is not armed, the protocol is followed manually.
+Next action: step 2 — apply the consolidation fix, make LearningFromActionsTest green, reviewer, commit.
