@@ -10,6 +10,9 @@ what is safe; the waiter's code does that from the graph. Guarantees:
   rule-based understander answers instead, and the utterance records which one did.
 - Allergy safety net: the rule-based detector always runs too. If either one
   hears an allergy, it is declared ("either detector hears it, it counts").
+- Agreement for lasting effects: what can't be taken back counts only when both
+  hear it. A payment Claude hears and the rules don't becomes a request for the
+  bill, so the guest confirms how they pay.
 
 This module needs the official ``anthropic`` SDK; the rest of the brain does not.
 """
@@ -198,7 +201,8 @@ class LLMUnderstander(Understander):
 
     @staticmethod
     def _merge_safety(intent, heard):
-        """If the rules hear an allergy declaration or a request for a person the LLM missed, keep it anyway."""
+        """If the rules hear an allergy declaration or a request for a person the LLM missed, keep it anyway;
+        what can't be taken back (a payment) counts only when the rules hear it too."""
         heard_allergies = heard.allergens if heard.name == "declare_allergy" else heard.declare
         if intent.name == "declare_allergy":
             extra = [a for a in heard_allergies if a not in intent.allergens]
@@ -211,4 +215,6 @@ class LLMUnderstander(Understander):
             intent = replace(intent, no_allergies=False)  # an allergy always beats "no allergies"
         if (heard.staff or heard.name == "call_staff") and intent.name != "call_staff":
             intent = replace(intent, staff=True)  # a request for a person is never lost either
+        if intent.name == "pay" and heard.name != "pay":
+            intent = replace(intent, name="ask_bill")  # paying closes the visit for good: Claude alone isn't enough
         return intent
