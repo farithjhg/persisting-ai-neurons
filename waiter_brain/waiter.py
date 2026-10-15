@@ -58,6 +58,9 @@ def euros(x):
 
 
 class Waiter:
+    # A table quiet for this long has left: the visit is abandoned (closed, and learned from) and the table is free.
+    abandon_after_minutes = 240
+
     def __init__(self, graph, understander=None):
         self.g = graph
         seed(graph)
@@ -92,10 +95,28 @@ class Waiter:
             for e in self.g.inn(table.id, "at_table"):
                 visit = self.g.node(e.src)
                 if visit.props["status"] == "open":
+                    if self.quiet_minutes(visit.id) >= self.abandon_after_minutes:
+                        self.abandon_visit(visit.id)  # the previous party left: this scan is a new one
+                        continue
                     text = "Welcome, you've joined your table. Just tell me whenever you're ready."
                     self._say(visit.id, "waiter", text, "join")
                     return Reply(text, visit.props["stage"], "join", visit.id)
             return self.open_visit(table.props["number"])
+
+    def quiet_minutes(self, vid):
+        """Minutes since anyone at this table said anything (or since it was seated)."""
+        v = self.g.node(vid).props
+        return (self.g.clock() - v.get("last_activity_at", v["opened_at"])) / 60.0
+
+    def abandon_visit(self, vid):
+        """The party left without paying, or never came back. The visit closes as abandoned and the brain still
+        learns from what happened (suggestions taken, dishes ordered, feedback given), exactly once."""
+        with self.g.lock:
+            self._visit(vid)  # VisitClosed if it is already closed
+            self._expire_pending(vid)
+            self.g.set_props(vid, status="closed", outcome="abandoned", closed_at=self.g.clock())
+            consolidation.consolidate(self.g, vid)
+            return vid
 
     def say_proactively(self, vid, text, rule):
         """The waiter speaks first, as a real waiter does when coming back to the table."""
@@ -654,6 +675,7 @@ class Waiter:
         text = "" if self.g.node(vid).props.get("bill_presented") else self._bill_text(vid) + "\n"
         self._expire_pending(vid)
         total = self.bill(vid)["total"]
-        self.g.set_props(vid, status="closed", stage="PAID", paid_total=total, closed_at=self.g.clock())
+        self.g.set_props(vid, status="closed", stage="PAID", outcome="paid", paid_total=total,
+                         closed_at=self.g.clock())
         consolidation.consolidate(self.g, vid)
         return text + f"Payment of {euros(total)} received. " + stage_prompt(self.g, "PAID")

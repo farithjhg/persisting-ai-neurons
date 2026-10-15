@@ -66,6 +66,8 @@ class OrchestratorTest(BrainTestCase):
                                weight * 0.5 ** (2 / 30), places=6)
 
     def test_open_visits_are_never_stored_away(self):
+        # Abandonment off for this test: a visit quiet for 10 days would otherwise be closed as abandoned first.
+        self.orch = Orchestrator(self.waiter, Policy(abandon_after_minutes=float("inf")))
         vid = self.waiter.open_visit(3).visit_id
         self.clock.now += 10 * DAY
         self.orch.cycle()

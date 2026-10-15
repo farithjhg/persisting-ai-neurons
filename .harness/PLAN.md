@@ -10,6 +10,9 @@ code, then the root-cause fix, then the full suite.
 - Files: `waiter_brain/waiter.py`, `waiter_brain/orchestrator.py`, `tests/test_learning_signals.py` (new)
 - Verify: repro tests (visit stays open forever; next guest joins a 10-day-old visit; nothing learned) fail first,
   then pass; full suite green.
+- Deviation (logged in STATUS): tests/test_orchestrator.py::test_open_visits_are_never_stored_away keeps its name
+  and assertions but builds its orchestrator with abandon_after_minutes=inf, since a visit quiet for 10 days is now
+  abandoned before the cycle could store it away.
 
 ## Step 2: learn from what guests did
 - What: in consolidation, a declined suggestion whose item was ordered (not cancelled) in the same visit counts as

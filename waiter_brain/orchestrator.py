@@ -38,6 +38,7 @@ class Policy:
     prune_unused_days: float = 60.0
     dormant_fact_days: float = 30.0
     compact_after_events: int = 5000
+    abandon_after_minutes: float = 240.0  # an open visit quiet this long is abandoned: closed and learned from
 
 
 class Orchestrator:
@@ -63,8 +64,14 @@ class Orchestrator:
     def cycle(self):
         """One pass of memory housekeeping. Returns what it did."""
         p, now = self.policy, self.g.clock()
-        done = {"at": now, "consolidated": [], "archived": [], "pruned": [], "forgotten": [], "compacted": False}
+        done = {"at": now, "abandoned": [], "consolidated": [], "archived": [], "pruned": [], "forgotten": [],
+                "compacted": False}
         with self.g.lock:
+            for v in self.g.find(type="visit", status="open"):
+                if self.w.quiet_minutes(v.id) >= p.abandon_after_minutes:
+                    self.w.abandon_visit(v.id)  # the party left; the visit teaches what it can
+                    done["abandoned"].append(v.id)
+
             for v in self.g.find(type="visit", status="closed"):
                 if not v.props.get("consolidated"):
                     consolidate(self.g, v.id)
