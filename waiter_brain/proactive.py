@@ -66,7 +66,7 @@ def _choose_say(category, opener):
 
 def _check_back_when(w, vid):
     lines = w.course_lines(vid, "main")
-    if not lines:
+    if not lines or w.awaiting_kitchen(vid, "main"):  # never ask about a dish that hasn't arrived
         return False
     served = max(l.props["served_at"] for l in lines)
     already_told = any(w.g.node(e.dst).props.get("item") == lines[0].props["item"]
@@ -96,7 +96,7 @@ def _refill_say(w, vid):
 def _dessert_when(w, vid):
     done = w.course_finished_at(vid, "main")
     return (w._stage(vid) == "DESSERT" and not w.course_lines(vid, "dessert") and not w._pending(vid)
-            and (done is None or w.g.clock() >= done))
+            and not w.awaiting_kitchen(vid, "main") and (done is None or w.g.clock() >= done))
 
 
 def _dessert_say(w, vid):
@@ -110,8 +110,8 @@ def _dessert_say(w, vid):
 
 def _bill_when(w, vid):
     v = w.g.node(vid).props
-    if v.get("bill_presented") or w._pending(vid):
-        return False
+    if v.get("bill_presented") or w._pending(vid) or w.awaiting_kitchen(vid, "dessert"):
+        return False  # never bring up the bill while the kitchen is still preparing the dessert
     if v["stage"] == "BILL":
         return True
     if v["stage"] != "DESSERT":

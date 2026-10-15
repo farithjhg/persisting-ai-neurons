@@ -25,6 +25,17 @@ NEGATIVE = ["cold", "salty", "bland", "overcooked", "undercooked", "burnt", "ter
 STRONG = ["delicious", "tasty", "superb", "overcooked", "undercooked", "burnt", "salty", "bland", "terrible",
           "awful", "disappointing", "horrible"]
 
+# Asking for a person is request-shaped: a verb, a few filler words, then who ("can I speak to a human?",
+# "could you call the waiter?", "can I get a member of staff?"). Bare nouns are not enough: "your staff are
+# lovely" and "enough for a person" are not requests.
+STAFF_VERBS = ["speak to", "speak with", "talk to", "talk with", "have a word with", "call", "get", "see", "send",
+               "fetch", "ask"]
+STAFF_WHO = {"human", "person", "someone", "somebody", "staff", "manager", "waiter", "waitress"}
+STAFF_FILLER = {"a", "an", "the", "your", "some", "real", "actual", "member", "of", "from", "me", "us"}
+# "the waiter's recommendation", "the person next to me": the person is not the one being asked for.
+STAFF_NOT_AFTER = {"s", "next", "beside", "opposite"}
+STAFF_PHRASES = ["someone from the staff", "someone from staff", "member of staff"]
+
 CATEGORIES = {"drink": "drink", "drinks": "drink", "starter": "starter", "starters": "starter",
               "main": "main", "mains": "main", "dessert": "dessert", "desserts": "dessert",
               "sweet": "dessert"}
@@ -42,6 +53,7 @@ class Intent:
     declare: list = field(default_factory=list)     # allergies to declare in addition to the intent
     source: str = "rules"                           # rules | llm | fallback
     sentiment: str = None                           # positive | negative, for feedback on the food
+    staff: bool = False                             # asked for a person, alongside any intent
 
 
 class Understander:
@@ -62,6 +74,25 @@ def _has(tokens, phrase):
 
 def _any(tokens, phrases):
     return any(_has(tokens, p) for p in phrases)
+
+
+def asks_for_person(tokens):
+    if _any(tokens, STAFF_PHRASES):
+        return True
+    for verb in STAFF_VERBS:
+        v = verb.split()
+        for i in range(len(tokens) - len(v) + 1):
+            if tokens[i:i + len(v)] != v:
+                continue
+            rest = tokens[i + len(v):]
+            for k, word in enumerate(rest[:5]):
+                if word in STAFF_WHO:
+                    if k + 1 < len(rest) and rest[k + 1] in STAFF_NOT_AFTER:
+                        break
+                    return True
+                if word not in STAFF_FILLER:
+                    break
+    return False
 
 
 class RuleBasedUnderstander(Understander):
@@ -105,6 +136,9 @@ class RuleBasedUnderstander(Understander):
                 allergens.append(aid)
         kind = next((KINDS[w] for w in t if w in KINDS), None)
         category = next((CATEGORIES[w] for w in t if w in CATEGORIES), None)
+        staff = asks_for_person(t)
+        # Asking for a person never changes what counts as a question: "Two brownies, is that safe for me? Can I
+        # speak to a human?" stays a question, so no dish is ordered unchecked.
         question = text.strip().endswith("?") or t[:1] in (["does"], ["do"], ["is"], ["are"], ["can"], ["what"],
                                                          ["which"], ["could"])
 
@@ -120,15 +154,23 @@ class RuleBasedUnderstander(Understander):
         # whatever else the sentence asks ("is the brownie ok for my nut allergy?").
         declare = list(allergens) if allergy_words else []
 
+        # What the declare_allergy branch below would declare: needed when asking for a person wins instead.
+        would_declare = list(allergens) if allergy_words or (allergens and not items and (
+            _any(t, ["no", "without", "free"]) or (context or {}).get("allergy_question_open"))) else []
+
         negative = _any(t, NEGATIVE)
         sentiment = "negative" if negative else ("positive" if _any(t, POSITIVE) else None)
         ctx = context or {}
 
         def intent(name):
-            return Intent(name, items, allergens, kind, category, text, no_allergies=no_allergies, declare=declare,
-                          sentiment=sentiment if name == "feedback" else None)
+            return Intent(name, items, allergens, kind, category, text, no_allergies=no_allergies,
+                          declare=would_declare if name == "call_staff" else declare,
+                          sentiment=sentiment if name == "feedback" else None, staff=staff and name != "call_staff")
 
-        if _any(t, ["card", "cash", "here you go", "paid", "pay now"]):
+        # A card number typed into the chat arrives masked as "[card]": that is the guest sharing card details,
+        # never a payment (card payments are taken at the table).
+        pay_words = ["cash", "here you go", "paid", "pay now"] + ([] if "[card]" in text else ["card"])
+        if _any(t, pay_words):
             return intent("pay")
         if _any(t, ["bill", "check", "pay"]):
             return intent("ask_bill")
@@ -138,6 +180,8 @@ class RuleBasedUnderstander(Understander):
         if (_any(t, ["allergen", "allergens", "contain", "contains"])
                 or (items and question and (allergens or allergy_words or safety_words))):
             return intent("ask_allergens")
+        if staff and not items:  # an order or a question in the same message is answered, with staff called too
+            return intent("call_staff")
         if allergy_words or (allergens and not items and (
                 _any(t, ["no", "without", "free"]) or (context or {}).get("allergy_question_open"))):
             return intent("declare_allergy")

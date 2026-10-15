@@ -45,6 +45,72 @@ class UnderstandTest(unittest.TestCase):
                 self.assertEqual(i.items, items)
                 self.assertEqual(i.allergens, allergens)
 
+    def test_asking_for_a_person(self):
+        nlu = RuleBasedUnderstander(memory_waiter().g)
+        for text in ("Can I speak to a human, please?", "Could you call the waiter?",
+                     "I'd like to talk to a real person",
+                     "Can I see the manager?", "Could someone from the staff come over?", "Can I get a waiter please?"):
+            with self.subTest(text=text):
+                self.assertEqual(nlu.understand(text).name, "call_staff")
+        self.assertEqual(nlu.understand("A member of our party is allergic to nuts").name, "declare_allergy")
+        for text in ("Two Estrellas please", "The bill please", "Is the salmon spicy?", "Can I see the desserts?",
+                     "Is the paella enough for a person?", "We're two people, plus a person joining later",
+                     "Your staff are lovely", "The staff were great, thanks", "Compliments to the manager!",
+                     "Do you have a staff discount?", "Is that a manager's special?",
+                     "Do you need someone to sign?", "I want someone to share the paella with",
+                     "We want one person's portion", "I'd like to see the waiter's recommendation",
+                     "Can I get a waiter's opinion on the wine?", "Can I get the person next to me a coke?"):
+            with self.subTest(text=text):
+                i = nlu.understand(text)
+                self.assertNotEqual(i.name, "call_staff")
+                self.assertFalse(i.staff)
+        self.assertEqual(nlu.understand("Here you go, by the way the manager was lovely").name, "pay")
+
+    def test_a_person_asked_for_alongside_another_request(self):
+        nlu = RuleBasedUnderstander(memory_waiter().g)
+        i = nlu.understand("Two Estrellas please, and get me the waiter")
+        self.assertEqual((i.name, i.items, i.staff), ("order", [("item:estrella", 2)], True))
+        # A question stays a question, even when the "?" belongs to the request for a person: nothing is ordered.
+        i = nlu.understand("Two Estrellas and can I see the manager?")
+        self.assertEqual((i.name, i.items, i.staff), ("describe", [("item:estrella", 2)], True))
+        i = nlu.understand("Could you call the waiter? Also two colas")
+        self.assertEqual((i.name, i.staff), ("describe", True))
+        i = nlu.understand("Is the brownie ok for my nut allergy? Ask the manager")
+        self.assertEqual((i.name, i.staff, i.declare), ("ask_allergens", True, ["allergen:nuts"]))
+
+    def test_an_allergen_named_with_dishes_keeps_it_a_question(self):
+        nlu = RuleBasedUnderstander(memory_waiter().g)
+        open_q = {"allergy_question_open": True}
+        for text, ctx in (("Nuts, two brownies, and can I see the manager?", open_q),
+                          ("Nuts, and two Estrellas, and can I see the manager?", open_q),
+                          ("Could I have the brownie? I'm allergic to nuts, can I see the waiter?", None),
+                          ("Can I get the brownie and see the manager? I can't eat nuts", None),
+                          ("Could you call the waiter? Could I have the prawns, is it safe for me?", None),
+                          ("Can I see the manager, can I get a salad, are they ok for me?", None),
+                          ("Two brownies, is that safe for me? Can I speak to a human?", None)):
+            with self.subTest(text=text):
+                i = nlu.understand(text, ctx)
+                self.assertEqual((i.name, i.staff), ("ask_allergens", True))
+
+    def test_an_allergy_named_while_asking_for_a_person_is_declared(self):
+        nlu = RuleBasedUnderstander(memory_waiter().g)
+        i = nlu.understand("No nuts please, get me the waiter")
+        self.assertEqual((i.name, i.declare), ("call_staff", ["allergen:nuts"]))
+        for text, allergen, ctx in (("Nuts. Can I speak to a human?", "allergen:nuts", {"allergy_question_open": True}),
+                                    ("No nuts for me, can I talk to a real person?", "allergen:nuts", None),
+                                    ("Gluten free please, can I get a member of staff?", "allergen:gluten", None)):
+            with self.subTest(text=text):
+                i = nlu.understand(text, ctx)
+                self.assertEqual(i.name, "call_staff")
+                self.assertEqual(i.declare, [allergen])
+
+    def test_a_masked_card_mention_is_not_payment(self):
+        nlu = RuleBasedUnderstander(memory_waiter().g)
+        self.assertEqual(nlu.understand("I'll pay by card").name, "pay")  # unchanged
+        for text in ("my card is [card]", "[card]", "card number [card] exp 12/27"):
+            with self.subTest(text=text):
+                self.assertNotEqual(nlu.understand(text).name, "pay")
+
     def test_kind_and_accents(self):
         nlu = RuleBasedUnderstander(memory_waiter().g)
         self.assertEqual(nlu.understand("Can you suggest a beer?").kind, "beer")

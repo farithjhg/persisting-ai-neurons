@@ -39,6 +39,7 @@ INTENTS = {
     "reject": "declines the waiter's pending suggestion",
     "skip": "does not want the current course, or wants nothing more",
     "feedback": "says how the food or drink is (good or bad), e.g. when the waiter checks back",
+    "call_staff": "asks to speak to a person: a human, a member of staff, the waiter or the manager",
     "ask_bill": "asks for the bill",
     "pay": "pays or hands over payment",
     "unknown": "anything else",
@@ -197,7 +198,7 @@ class LLMUnderstander(Understander):
 
     @staticmethod
     def _merge_safety(intent, heard):
-        """If the rules hear an allergy declaration the LLM missed, declare it anyway."""
+        """If the rules hear an allergy declaration or a request for a person the LLM missed, keep it anyway."""
         heard_allergies = heard.allergens if heard.name == "declare_allergy" else heard.declare
         if intent.name == "declare_allergy":
             extra = [a for a in heard_allergies if a not in intent.allergens]
@@ -208,4 +209,6 @@ class LLMUnderstander(Understander):
                 intent = replace(intent, declare=intent.declare + extra)
         if intent.name == "declare_allergy" or intent.declare:
             intent = replace(intent, no_allergies=False)  # an allergy always beats "no allergies"
+        if (heard.staff or heard.name == "call_staff") and intent.name != "call_staff":
+            intent = replace(intent, staff=True)  # a request for a person is never lost either
         return intent

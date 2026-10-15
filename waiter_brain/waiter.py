@@ -9,11 +9,12 @@ The "mouth" here is plain templates; it could be replaced by an LLM that only
 verbalizes what this module decided.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from . import consolidation
 from .graph import EPISODIC, FACT, LEARNED, edge_key
 from .nlu import RuleBasedUnderstander
+from .privacy import mask
 from .recommender import rank
 from .restaurant import (RESTAURANT_ID, menu_items, seed, stage_for_category, stage_order, stage_prompt, table_by_number,
                          table_by_token)
@@ -28,9 +29,19 @@ class UnknownTable(Exception):
     pass
 
 
-# Simulated kitchen and dining times (minutes). A real deployment gets "served" from the kitchen system.
+class TicketConflict(Exception):
+    """A kitchen ticket can't make that move (e.g. a served or cancelled ticket back to preparing)."""
+
+
+# Kitchen ticket moves staff can make. Cancelling happens only through an allergy cancellation.
+TICKET_MOVES = {"new": {"preparing", "served"}, "preparing": {"served"}}
+
+
+# Simulated kitchen and dining times (minutes). When the kitchen marks a ticket served, that real time
+# replaces the simulated one (see move_ticket).
 PREP_MINUTES = {"drink": 3, "starter": 12, "main": 20, "dessert": 8}
 EAT_MINUTES = {"drink": 0, "starter": 12, "main": 25, "dessert": 10}
+HOLD_AT_LEAST = 45  # minutes a dish being prepared can hold back the service (3x its preparation time, at least)
 
 
 @dataclass
@@ -61,7 +72,7 @@ class Waiter:
             n = r.get("visits_opened", max([int(v.id.split(":")[1]) for v in self.g.find(type="visit")] or [0])) + 1
             self.g.set_props(RESTAURANT_ID, visits_opened=n)
             vid = f"visit:{n:04d}"
-            self.g.add_node(vid, "visit", EPISODIC, table=str(table), stage="GREETING",
+            self.g.add_node(vid, "visit", EPISODIC, table=mask(str(table)), stage="GREETING",
                             status="open", turns=0, opened_at=self.g.clock(), allergy_check="pending",
                             allergy_question_open=True, nudges=[])
             table_node = table_by_number(self.g, table)
@@ -104,6 +115,9 @@ class Waiter:
         return sorted(n.id for n in self.g.find(type="visit", status="open"))
 
     def handle(self, vid, text):
+        # Personal data is masked first, so the understanding layer (an LLM), the visit graph and every file
+        # on disk only ever see the masked text.
+        text = mask(text)
         with self.g.lock:
             self._visit(vid)
             intent = self.nlu.understand(text, context=self._context(vid))
@@ -116,11 +130,65 @@ class Waiter:
                 parts.append(self._declare(vid, intent.declare))
             elif intent.no_allergies and intent.name != "no_allergies" and not self._allergies(vid):
                 self._confirm_allergies(vid, "none")
+            if "[card]" in text:
+                parts.append("For your safety I've hidden that card number; please don't type card details here.")
+                if intent.name == "pay":  # never close a visit because card digits were typed
+                    intent = replace(intent, name="ask_bill")
+            if intent.staff and intent.name == "pay":  # the person comes to the table before the visit closes
+                intent = replace(intent, name="ask_bill")
             parts.append(getattr(self, "_on_" + intent.name)(vid, intent))
+            if intent.staff and self.g.node(vid).props["status"] == "open":
+                self._call_staff(vid, intent.text)
+                parts.append("A member of our team is on the way to your table too.")
             answer = self._remind_allergies(vid, " ".join(parts))
             self._say(vid, "waiter", answer, intent.name)
             v = self.g.node(vid).props
             return Reply(answer, v["stage"], intent.name, vid, v["status"] == "closed")
+
+    def staff_alerts(self):
+        """Open visits that need a person: the guest asked for one, or complained."""
+        return [{"visit": v.id, "table": v.props["table"], "reason": v.props.get("staff_reason", "")}
+                for v in sorted(self.g.find(type="visit", status="open"), key=lambda v: v.id)
+                if v.props.get("needs_staff")]
+
+    def resolve_alert(self, vid):
+        """A person has been to the table. Returns False when there was no alert to resolve."""
+        with self.g.lock:
+            v = self.g.node(vid)
+            if v is None or v.type != "visit":
+                raise KeyError(vid)
+            if not v.props.get("needs_staff"):
+                return False
+            self.g.set_props(vid, needs_staff=False, staff_resolved_at=self.g.clock())
+            return True
+
+    def tickets(self, status=None):
+        """Kitchen tickets, oldest first, with the table's declared allergies as they are now."""
+        with self.g.lock:
+            found = [n for n in self.g.find(type="ticket") if status is None or n.props["status"] == status]
+            return [self._ticket_view(n) for n in sorted(found, key=lambda n: (n.props["ordered_at"], n.id))]
+
+    def move_ticket(self, tid, status):
+        """Staff move a ticket along. Marking it served sets the real serving time on the order line,
+        which the proactive service follows from then on."""
+        with self.g.lock:
+            t = self.g.node(tid)
+            if t is None or t.type != "ticket":
+                raise KeyError(tid)
+            if status not in TICKET_MOVES.get(t.props["status"], set()):
+                raise TicketConflict(f"{tid} is {t.props['status']}; it can't become {status}")
+            now = self.g.clock()
+            self.g.set_props(tid, status=status, **({"served_at": now} if status == "served" else {}))
+            if status == "served":
+                self.g.set_props(t.props["line"], served_at=now, served_reported=True)
+            return self._ticket_view(self.g.node(tid))
+
+    def _ticket_view(self, t):
+        p = t.props
+        return {"id": t.id, "visit": p["visit"], "table": self.g.node(p["visit"]).props["table"],
+                "item": p["item"], "name": self._name(p["item"]), "qty": p["qty"], "status": p["status"],
+                "allergies": [allergen_name(self.g, a) for a in self._allergies(p["visit"])],
+                "ordered_at": p["ordered_at"], "served_at": p.get("served_at")}
 
     def bill(self, vid):
         lines = {}
@@ -212,9 +280,19 @@ class Waiter:
             return None
         return max(l.props["served_at"] for l in lines) + EAT_MINUTES[category] * 60
 
+    def awaiting_kitchen(self, vid, category):
+        """The kitchen is preparing a dish of this course and hasn't reported it served: the simulated
+        serving time doesn't apply, so the service waits for the kitchen. Only for so long: a ticket nobody
+        marks served must not stall the table forever."""
+        hold = max(3 * PREP_MINUTES[category], HOLD_AT_LEAST) * 60
+        now = self.g.clock()
+        return any(t.props["status"] == "preparing" and now < t.props["ordered_at"] + hold
+                   for l in self.course_lines(vid, category)
+                   for t in (self.g.node(e.dst) for e in self.g.out(l.id, "ticket")))
+
     def _main_in_progress(self, vid):
         done = self.course_finished_at(vid, "main")
-        return done is not None and self.g.clock() < done
+        return self.awaiting_kitchen(vid, "main") or (done is not None and self.g.clock() < done)
 
     def _confirm_allergies(self, vid, status):
         self.g.set_props(vid, allergy_check=status, allergy_question_open=False)
@@ -232,6 +310,9 @@ class Waiter:
             bad = conflicts(self.g, line.props["item"], allergens)
             if bad:
                 self.g.set_props(line.id, cancelled=True, cancel_reason="allergy")
+                for e in self.g.out(line.id, "ticket"):
+                    if self.g.node(e.dst).props["status"] != "served":  # a served ticket keeps its history
+                        self.g.set_props(e.dst, status="cancelled")
                 text += f" Heads-up: {self._conflict_text(line.props['item'], bad)}, so I've cancelled it."
         return text
 
@@ -447,6 +528,10 @@ class Waiter:
                             served_at=now + PREP_MINUTES[p["category"]] * 60)
             self.g.add_edge(vid, "ordered", lid, EPISODIC)
             self.g.add_edge(lid, "of", item, EPISODIC)
+            tid = f"{vid}:t{lid.rsplit(':o', 1)[1]}"  # visit-owned, so it is stored away with the visit
+            self.g.add_node(tid, "ticket", EPISODIC, visit=vid, line=lid, item=item, qty=qty, status="new",
+                            ordered_at=now)
+            self.g.add_edge(lid, "ticket", tid, EPISODIC)
             placed.append((item, qty))
             self.g.activate(item)
             if pending and pending.props["outcome"] == "pending":
@@ -552,6 +637,13 @@ class Waiter:
             return (f"I'm so sorry {name} isn't right. I'll let the kitchen know straight away, "
                     "and our manager will come over to make it right.")
         return f"Wonderful, I'm so glad you're enjoying {name}! I'll pass that on to the chef."
+
+    def _call_staff(self, vid, text):
+        self.g.set_props(vid, needs_staff=True, staff_reason=f"asked for a person: {text}")
+
+    def _on_call_staff(self, vid, intent):
+        self._call_staff(vid, intent.text)
+        return "Of course, a member of our team is on the way to your table."
 
     def _on_ask_bill(self, vid, intent):
         self._expire_pending(vid)

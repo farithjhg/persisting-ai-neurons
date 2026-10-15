@@ -5,6 +5,17 @@ requirement, and lists the code changes needed to close the gaps. The requiremen
 `.harness/GOAL.md`: the three kinds of memory, the flow of a visit, facts vs experience, the backend parts, the
 AI-NEURON lessons the proposal said it would reuse, the project vision, and the open questions it raised.
 
+> **Status since the audit (2026-10-14).** Changes 1 and 2 are implemented:
+> - **Change 1 (R26).** Guest messages are masked (`waiter_brain/privacy.py`) before they reach Claude or the
+>   disk: card numbers, phone numbers and email addresses become `[card]`, `[phone]` and `[email]`. The `table`
+>   value of a new visit is masked too, and a typed card number is never taken as payment.
+> - **Change 2 (R24).** "Can I speak to a human?" is the `call_staff` intent in both understanding layers and
+>   raises a staff alert. Every order line creates a kitchen ticket; the token-protected staff API
+>   (`waiter_brain/staff.py`, `/staff/tickets`, `/staff/alerts`) lists them and moves them along, and the
+>   kitchen's real serving time drives the proactive service.
+>
+> R24 and R26 would now be IMPLEMENTED. The verdicts below are left as they were at the time of the audit.
+
 ## Summary
 
 Of the 33 requirements in the original proposal:
