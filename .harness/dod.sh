@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Definition of Done: abandoned visits, learning from actions, long-term memory (bug fix).
+# Definition of Done: no single classification by Claude causes a lasting effect without a deterministic check.
 set -uo pipefail
 cd "${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel)}"
-BASE=411b0d23ec5634e211bc50d9632fb4682282931b
+BASE=69dc24dbdce453606915b11f9620ed77920f32b7
 fail() { echo "DOD FAIL: $*"; exit 1; }
 
 # 1. Every base test still exists; protected files unchanged.
@@ -12,7 +12,7 @@ for f in $(git ls-tree -r --name-only "$BASE" tests/ | grep '\.py$'); do
     grep -q "def $t\b" "$f" || fail "base test removed or renamed: $f::$t"
   done
 done
-changed=$(git diff --name-only "$BASE" -- waiter_brain/safety.py waiter_brain/recommender.py .claude requirements.txt)
+changed=$(git diff --name-only "$BASE" -- waiter_brain/safety.py waiter_brain/recommender.py waiter_brain/nlu.py neurons .claude requirements.txt)
 [ -z "$changed" ] || fail "protected files changed: $changed"
 
 # 2. No new third-party imports.
@@ -34,133 +34,116 @@ if bad:
     print("DOD FAIL: third-party imports:", bad); sys.exit(1)
 PY
 
-# 3. Behaviour probe (AC1-AC3).
+# 3. Behaviour probe (AC1-AC3) with a fake Claude: scripted answers for some messages; any other message makes the
+#    fake fail, so the keyword matcher answers it (the production fallback).
 python3 -I - <<'PY' || exit 1
-import os, shutil, sys, tempfile
+import json, logging, os, sys
+logging.disable(logging.WARNING)  # the scripted fallbacks are expected
+from types import SimpleNamespace
 sys.path.insert(0, os.getcwd())
 problems = []
 def check(ok, msg):
     if not ok:
         problems.append(msg)
 try:
-    from waiter_brain import Waiter, open_brain
+    from waiter_brain import Graph, Waiter
     from waiter_brain.graph import LEARNED
-    from waiter_brain.orchestrator import Orchestrator, Policy
-    from waiter_brain.recommender import rank
-    from waiter_brain.store import compact
-    from waiter_brain.waiter import VisitClosed
+    from waiter_brain.llm import LLMUnderstander
 except Exception as exc:
     print(f"DOD FAIL: import: {exc}"); sys.exit(1)
-MIN, DAY = 60.0, 86400.0
-class Clock:
-    now = 1_760_000_000.0
-    def __call__(self): return self.now
-def brain():
-    d = tempfile.mkdtemp(prefix="dod-"); c = Clock()
-    return d, c, Waiter(open_brain(d, clock=c, durable=False))
-def w_of(w, src, dst): return w.g.effective_weight(src, "pairs_with", dst) if w.g.edge(src, "pairs_with", dst, LEARNED) else None
-RIB, MAL, RIO = "item:ribeye-steak", "item:malbec", "item:rioja"
-def first_pairing(w):
-    v = w.open_visit(9).visit_id; w.handle(v, "No allergies"); w.handle(v, "The ribeye please")
-    pend = [w.g.node(e.dst) for e in w.g.out(v, "recommended") if w.g.node(e.dst).props["outcome"] == "pending"]
-    item = pend[-1].props["item"] if pend else None
-    w.handle(v, "Here you go"); return item
 
-# AC1: abandoned visits
-d, c, w = brain()
-try:
-    check(getattr(Policy(), "abandon_after_minutes", None) == 240, "Policy.abandon_after_minutes isn't 240")
-    o = Orchestrator(w)
-    token = w.g.node("table:3").props["token"]
-    v = w.scan(token).visit_id
-    for t in ("No allergies", "The ribeye please", "Yes please", "Delicious, thank you"):
-        w.handle(v, t)
-    c.now += 30 * MIN
-    check(w.scan(token).visit_id == v, "a guest scanning after 30 quiet minutes doesn't join the party")
-    c.now += 5 * 60 * MIN
-    r = o.cycle()
-    vp = w.g.node(v).props
-    check(vp.get("status") == "closed" and vp.get("outcome") == "abandoned", f"quiet visit not abandoned: {vp.get('status')}/{vp.get('outcome')}")
-    check(v in r.get("abandoned", []), f"cycle didn't report the abandoned visit: {r.get('abandoned')}")
-    check(vp.get("consolidated"), "the abandoned visit wasn't learned from")
-    check((w_of(w, RIB, MAL) or 0) > 0, "the accepted pairing of the abandoned visit wasn't learned")
-    v2 = w.scan(token).visit_id
-    check(v2 != v, "a guest scanning after the visit was abandoned joined the old visit")
+def result(intent, items=(), no_allergies=False, sentiment="none"):
+    return {"intent": intent, "items": [{"item": i, "qty": q} for i, q in items], "allergens": [], "kind": "none",
+            "category": "none", "no_allergies": no_allergies, "sentiment": sentiment}
+
+class FakeClient:
+    def __init__(self, script):
+        self.script = script
+        self.beta = SimpleNamespace(messages=SimpleNamespace(create=self._create))
+    def _create(self, **req):
+        said = req["messages"][-1]["content"].rsplit("Customer's new message: ", 1)[1]
+        if said not in self.script:
+            raise ConnectionError("not scripted: the keyword matcher answers")
+        return SimpleNamespace(stop_reason="end_turn",
+                               content=[SimpleNamespace(type="text", text=json.dumps(self.script[said]))])
+
+def waiter(script):
+    g = Graph(); w = Waiter(g); w.nlu = LLMUnderstander(g, client=FakeClient(script)); return w
+def props(w, v): return w.g.node(v).props
+def popularity(w, item):
+    return w.g.effective_weight("restaurant:main", "popular", item) if w.g.edge("restaurant:main", "popular", item, LEARNED) else 0.0
+RIB = "item:ribeye-steak"
+
+def probe(name, fn):
     try:
-        w.abandon_visit(v); check(False, "abandoning a closed visit didn't raise VisitClosed")
-    except VisitClosed:
-        pass
-    c.now += 2 * DAY; r = o.cycle()
-    check(v in r.get("archived", []), "the abandoned visit wasn't stored away after a day")
-    c.now += 91 * DAY; r = o.cycle()
-    check(v in r.get("forgotten", []), "the abandoned visit wasn't forgotten after 90 days")
-    # scan alone (no orchestrator) after 5 quiet hours starts a new visit
-    t5 = w.g.node("table:5").props["token"]
-    a = w.scan(t5).visit_id; w.handle(a, "No allergies")
-    c.now += 5 * 60 * MIN
-    b = w.scan(t5).visit_id
-    check(b != a and w.g.node(a).props.get("outcome") == "abandoned", "scan after 5 quiet hours didn't abandon and reseat")
-    pv = w.open_visit(6).visit_id; w.handle(pv, "No allergies"); w.handle(pv, "A cola please"); w.handle(pv, "Here you go")
-    check(w.g.node(pv).props.get("outcome") == "paid", "a paid visit doesn't have outcome 'paid'")
-except Exception as exc:
-    problems.append(f"probe crashed: {exc!r}")
-finally:
-    w.g.log.close(); shutil.rmtree(d, ignore_errors=True)
+        fn()
+    except Exception as exc:
+        problems.append(f"{name} probe crashed: {exc!r}")
 
-# AC2: learning follows what guests did
-d, c, w = brain()
-try:
-    for _ in range(3):
-        v = w.open_visit(2).visit_id
-        for t in ("No allergies", "The ribeye please", "No thanks", "No thanks", "Rioja Reserva please", "Here you go"):
-            w.handle(v, t)
-        c.now += 3600
-    check((w_of(w, RIB, RIO) or 0) > 0, f"declined-then-ordered Rioja learned as {w_of(w, RIB, RIO)}, not positive")
-    check(first_pairing(w) == RIO, "the next ribeye guest isn't offered the Rioja first")
-except Exception as exc:
-    problems.append(f"probe crashed: {exc!r}")
-finally:
-    w.g.log.close(); shutil.rmtree(d, ignore_errors=True)
-d, c, w = brain()
-try:
-    v = w.open_visit(2).visit_id
-    for t in ("No allergies", "The ribeye please", "No thanks", "No thanks", "An IPA please", "Here you go"):
+# AC1: payment needs agreement
+def ac1():
+    w = waiter({"I think we're ready to settle up": result("pay"),
+                "Card": result("pay"), "Here you go": result("pay")})
+    v = w.open_visit(1).visit_id
+    for t in ("No allergies", "A cola please"):
         w.handle(v, t)
-    check((w_of(w, RIB, MAL) or 0) < 0, f"a genuine decline of the Malbec learned as {w_of(w, RIB, MAL)}, not negative")
-except Exception as exc:
-    problems.append(f"probe crashed: {exc!r}")
-finally:
-    w.g.log.close(); shutil.rmtree(d, ignore_errors=True)
-
-# AC3: long-term memory
-d, c, w = brain()
-try:
-    for _ in range(20):
-        v = w.open_visit(2).visit_id
-        for t in ("No allergies", "The ribeye please", "Yes please", "Here you go"):
-            w.handle(v, t)
-        c.now += 3600
-    o = Orchestrator(w)
-    c.now += 365 * DAY
-    o.cycle()
-    check(w.g.edge(RIB, "pairs_with", MAL, LEARNED) is not None, "the 20-guest pairing was pruned after a quiet year")
-    check((w_of(w, RIB, MAL) or 0) >= 0.5, f"the 20-guest pairing is {w_of(w, RIB, MAL)} after a quiet year, below 0.5")
-    single = [e for e in w.g.edges.values() if e.layer == LEARNED and e.dst == "item:cola"]
-    v = w.open_visit(4).visit_id
+    r = w.handle(v, "I think we're ready to settle up")
+    check(props(w, v)["status"] == "open", "Claude alone heard a payment and the visit closed")
+    check("How would you like to pay?" in r.text and "Total" in r.text, f"no bill and payment question: {r.text!r}")
+    w.handle(v, "Card")
+    check(props(w, v)["status"] == "closed" and props(w, v).get("outcome") == "paid", "a payment both hear didn't close the visit")
+    v2 = w.open_visit(2).visit_id
     for t in ("No allergies", "A cola please", "Here you go"):
+        w.handle(v2, t)
+    check(props(w, v2)["status"] == "closed", "'Here you go' (both hear a payment) no longer closes the visit")
+probe("AC1", ac1)
+
+# AC2: "no allergies" needs agreement
+def ac2():
+    w = waiter({"Nobody here is allergic to anything": result("no_allergies", no_allergies=True),
+                "Two Estrellas, we can eat anything": result("order", [("item:estrella", 2)], no_allergies=True),
+                "Nah, we're sorted": result("reject"),
+                "None of us, thanks": result("no_allergies", no_allergies=True)})
+    v = w.open_visit(1).visit_id
+    r = w.handle(v, "Nobody here is allergic to anything")
+    check(props(w, v)["allergy_check"] == "pending", f"Claude alone recorded allergy_check={props(w, v)['allergy_check']}")
+    check("Just to be sure" in r.text, f"the waiter didn't ask again: {r.text!r}")
+    check(props(w, v).get("allergy_question_open") is True, "the allergy question isn't open after asking again")
+    w.handle(v, "No allergies")
+    check(props(w, v)["allergy_check"] == "none", "'No allergies' after asking again didn't record none")
+    v2 = w.open_visit(2).visit_id
+    w.handle(v2, "Two Estrellas, we can eat anything")
+    check(w.bill(v2)["total"] == 8.0, "the order carrying Claude's no_allergies flag wasn't placed")
+    check(props(w, v2)["allergy_check"] == "pending", "Claude's no_allergies flag alone recorded none")
+    v3 = w.open_visit(3).visit_id
+    r = w.handle(v3, "Nah, we're sorted")
+    check(props(w, v3)["allergy_check"] == "pending", "Claude's reject while the allergy question is open recorded none")
+    check("Just to be sure" in r.text, f"the waiter didn't ask again after Claude's reject: {r.text!r}")
+    v4 = w.open_visit(4).visit_id
+    w.handle(v4, "None of us, thanks")
+    check(props(w, v4)["allergy_check"] == "none", "'None of us, thanks' (both hear it) didn't record none")
+probe("AC2", ac2)
+
+# AC3: feedback without a sentiment is neutral
+def ac3():
+    w = waiter({"The steak was certainly interesting": result("feedback", [(RIB, 1)])})
+    v = w.open_visit(1).visit_id
+    for t in ("No allergies", "The ribeye please", "No thanks", "No thanks"):
         w.handle(v, t)
-    c.now += 365 * DAY; o.cycle()
-    check(not any(e.layer == LEARNED and e.dst == "item:cola" for e in w.g.edges.values()),
-          "a single-visit synapse wasn't pruned after a quiet year")
-    before = w_of(w, RIB, MAL)
-    compact(w.g, d); w.g.log.close(); w = Waiter(open_brain(d, clock=c, durable=False))
-    check(w_of(w, RIB, MAL) is not None and abs(w_of(w, RIB, MAL) - before) < 1e-6,
-          f"long-term weight changed across compaction + restart: {before} -> {w_of(w, RIB, MAL)}")
-    check(first_pairing(w) == MAL, "the long-term pairing isn't offered first after a quiet year")
-except Exception as exc:
-    problems.append(f"probe crashed: {exc!r}")
-finally:
-    w.g.log.close(); shutil.rmtree(d, ignore_errors=True)
+    r = w.handle(v, "The steak was certainly interesting")
+    check(not props(w, v).get("needs_staff"), "feedback without a sentiment raised a staff alert")
+    check("enjoying" not in r.text, f"the reply claims the guest is enjoying it: {r.text!r}")
+    fb = [w.g.node(e.dst).props.get("sentiment") for e in w.g.out(v, "gave_feedback")]
+    check(fb == ["neutral"], f"feedback recorded as {fb}, not ['neutral']")
+    w.handle(v, "Here you go")
+    check(abs(popularity(w, RIB) - 0.1) < 1e-6, f"ribeye popularity {popularity(w, RIB):.3f}, not 0.1 (an order alone)")
+    for text, expected in (("Delicious, thank you", 0.4), ("The steak is overcooked", -0.4)):
+        w = waiter({})
+        v = w.open_visit(1).visit_id
+        for t in ("No allergies", "The ribeye please", "No thanks", "No thanks", text, "Here you go"):
+            w.handle(v, t)
+        check(abs(popularity(w, RIB) - expected) < 1e-6, f"{text!r} learned {popularity(w, RIB):.3f}, not {expected}")
+probe("AC3", ac3)
 
 if problems:
     print("DOD FAIL:\n  " + "\n  ".join(problems)); sys.exit(1)
@@ -170,10 +153,9 @@ PY
 out=$(python3 -m unittest discover -s tests -t tests 2>&1 | tail -3)
 echo "$out" | grep -q "^OK" || fail "tests are not green: $out"
 n=$(echo "$out" | grep -oE "Ran [0-9]+" | grep -oE "[0-9]+")
-[ "${n:-0}" -gt 240 ] || fail "the suite didn't grow: ${n:-0} tests (base 240)"
+[ "${n:-0}" -gt 279 ] || fail "the suite didn't grow: ${n:-0} tests (base 279)"
 python3 simulate.py >/dev/null 2>&1 || fail "simulate.py fails"
 python3 demo.py >/dev/null 2>&1 || fail "demo.py fails"
-grep -qi "abandoned" README.md || fail "README.md doesn't document abandoned visits"
-grep -qi "long-term" README.md || fail "README.md doesn't document long-term memory"
+grep -qi "keyword matcher agrees\|both hear" README.md || fail "README.md doesn't document the agreement rule"
 
 echo "DOD PASS"

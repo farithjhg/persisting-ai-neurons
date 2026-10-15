@@ -1,59 +1,60 @@
 # Goal
 
-Fix three places where the brain doesn't follow its own idea ("every interaction becomes knowledge that persists and
-makes the next guest's service better"), found by running the code: unpaid visits that never close, learning that
-follows a guest's words instead of what they did, and long-term memory that a quiet period erases.
+Make sure that no single classification by Claude causes a lasting effect without a deterministic check: a payment,
+a table's "no allergies" and a dish's popularity change only when the keyword matcher or the waiter's own rules
+agree. Found in the review of deterministic vs probabilistic code in the core.
 
 ## Scope
 
 May change:
-- `waiter_brain/waiter.py`, `waiter_brain/orchestrator.py`, `waiter_brain/consolidation.py`, `neurons/graph.py`,
-  `neurons/store.py` (only if persistence of the new edge data needs it; `waiter_brain/graph.py` and `store.py` are
-  shims and stay as they are), `waiter_brain/server.py` (only to pass the policy through)
-- New tests in `tests/` (e.g. `tests/test_learning_signals.py`) and, for the graph's long-term floor, in
-  `tests/brain/` on the fake domain; existing tests only to add cases
-- `README.md` (main flow, exceptions, scenarios, known limits)
+- `waiter_brain/llm.py` (the merge of Claude's answer with the keyword matcher's), `waiter_brain/waiter.py`,
+  `waiter_brain/consolidation.py`
+- New tests in `tests/` (e.g. `tests/test_corroboration.py`); existing tests only to add cases
+- `README.md` (main flow, understanding failures, validated scenarios, known limits)
 
 Must not change:
 - The allergen guarantees: `waiter_brain/safety.py`, `waiter_brain/recommender.py`, and every existing test (none
   removed, renamed or weakened)
+- The brain: `neurons/` (this is use-case code; the brain has no probabilistic code)
+- The keyword matcher's own behaviour (`waiter_brain/nlu.py`): when Claude is off or fails, the waiter behaves
+  exactly as today
 - `.claude/`, `requirements.txt` (no new dependencies)
 
 ## Non-goals
 
-- The brain-independence refactor in `docs/BRAIN_INDEPENDENCE.md`
-- Learning from questions, kitchen times or misunderstood phrases (noted as opportunities, a later task)
-- Returning-customer memory
+- Mistakes the keyword matcher makes on its own (e.g. "can I pay by card?" heard as a payment): deterministic, and a
+  separate task
+- Learning that ignores how much evidence it has, exploration, logging disagreements (review findings 4-6)
+- A real payment integration
 
 ## Interfaces (frozen, so the Definition of Done can test them)
 
-- `Policy.abandon_after_minutes` (default `240`) in `waiter_brain/orchestrator.py`, and the same default on the waiter as
-  `Waiter.abandon_after_minutes`.
-- `Waiter.abandon_visit(vid)`: closes an open visit with `status="closed"`, `outcome="abandoned"` and `closed_at`, and
-  learns from it (consolidation) exactly once. Raises `VisitClosed` if the visit is already closed. A paid visit gets
-  `outcome="paid"`.
-- `Orchestrator.cycle()` abandons every open visit quiet for at least `abandon_after_minutes` and reports them under
-  the new key `"abandoned"`; they are then stored away and forgotten like paid visits.
-- `Waiter.scan(token)`: if the table's open visit has been quiet for at least `abandon_after_minutes`, it is abandoned
-  and the guest gets a new visit; a quieter gap joins the party as today.
-- Consolidation: a suggestion recorded as declined whose item was nevertheless ordered (not cancelled) in the same
-  visit counts as accepted.
-- Long-term memory: once a learned synapse's weight reaches `LONG_TERM_AT = 1.0` in absolute value
-  (`neurons/graph.py`), it never decays below `LONG_TERM_SHARE = 0.25` of its peak absolute value, in the same
-  direction, and the orchestrator doesn't prune it. The floor survives restarts and compaction. Synapses that never
-  reached `LONG_TERM_AT` fade and are pruned as today.
+- **Payment needs agreement.** When Claude classifies a message as `pay` and the keyword matcher doesn't hear a
+  payment, the intent becomes `ask_bill`: the bill is shown with "How would you like to pay?" and the visit stays
+  open. A payment both hear closes the visit as today.
+- **"No allergies" needs agreement.** Claude's "no allergies" counts only if the keyword matcher hears it too. This
+  covers the `no_allergies` intent, the `no_allergies` flag on another intent, and `reject`/`skip` while the allergy
+  question is open. Without agreement, the intent becomes `confirm_allergies` and the waiter asks again: the reply
+  contains "Just to be sure", `allergy_check` stays `pending` and `allergy_question_open` is `True`. A flag on
+  another intent is dropped and the rest of that intent is handled as today.
+- **Feedback without a sentiment is neutral.** A `feedback` intent with no sentiment is recorded with
+  `sentiment="neutral"`. It changes no popularity when the visit is learned from, raises no staff alert, and the
+  reply doesn't claim the guest is enjoying the dish.
 
 ## Acceptance criteria
 
-1. **Abandoned visits close and teach.** A visit with an order, an accepted suggestion and praise, left quiet for 5
-   hours, is closed as `abandoned` by the orchestrator, its accepted pairing is learned, and it is stored away after
-   a day and forgotten after 90 days like a paid visit. A guest scanning that table after 5 hours gets a new visit; one
-   scanning after 30 minutes joins the party.
-2. **Learning follows what guests do.** Three guests who decline the Rioja suggestion and then order the Rioja leave a
-   positive ribeye → Rioja synapse, and the next ribeye guest is offered the Rioja first. A guest who declines the
-   Malbec and orders something else still leaves a negative ribeye → Malbec synapse.
-3. **Long-term memory survives a quiet year.** A pairing accepted by 20 guests still has an effective weight of at
-   least 0.5 after 365 days with no visits, survives an orchestrator cycle, a compaction and a restart, and is still
-   offered first. A synapse from a single visit still fades and is pruned.
-4. **Nothing weakened.** Every test that existed at the base commit still exists and passes; the suite grows; no new
-   third-party import; `simulate.py` and `demo.py` still run; README.md documents abandoned visits and long-term memory.
+1. **Payment.** Claude hears `pay` in "I think we're ready to settle up" and the keyword matcher doesn't: the visit
+   stays open, and the reply shows the bill and asks "How would you like to pay?". Then "Card" (both hear a payment)
+   closes the visit as paid. A payment both hear, sent without asking for the bill first ("Here you go"), still
+   closes the visit.
+2. **No allergies.** Claude hears "no allergies" in "Nobody here is allergic to anything" and the keyword matcher
+   doesn't: the waiter asks again ("Just to be sure"), and `allergy_check` stays `pending`. Then "No allergies"
+   records `none`. The same holds for an order carrying Claude's `no_allergies` flag (the order is placed and
+   `allergy_check` stays `pending`), and for Claude's `reject` while the allergy question is open. "None of us,
+   thanks" (both hear it) records `none` straight away.
+3. **Neutral feedback.** Claude classifies "The steak was certainly interesting" as feedback with no sentiment: no
+   staff alert, the reply doesn't say "enjoying", the feedback is recorded as `neutral`, and after payment the
+   ribeye's popularity is that of an order alone (+0.1). Positive and negative feedback still learn +0.3 and −0.5.
+4. **Nothing weakened.** Every test that existed at the base commit still exists and passes; the suite grows; no
+   new third-party import; `neurons/`, `nlu.py`, `safety.py`, `recommender.py` unchanged; `simulate.py` and
+   `demo.py` still run; README.md documents the agreement rule.

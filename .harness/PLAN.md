@@ -1,41 +1,36 @@
 # Plan
 
-Task type: **bug fix** (see the protocol's table). Each fix starts with a repro test seen failing against the current
-code, then the root-cause fix, then the full suite.
+Task type: **bug fix** (see the protocol's table). Each fix starts with a repro test, using a fake Claude client like
+`tests/test_llm.py` does, seen failing against the current code; then the root-cause fix; then the full suite.
 
-## Step 1: abandoned visits
-- What: `Waiter.abandon_visit`, `outcome` on closed visits (`paid` / `abandoned`), `Policy.abandon_after_minutes`,
-  `Orchestrator.cycle` abandoning quiet open visits (key `"abandoned"`), and `Waiter.scan` starting a fresh visit after
-  the same quiet time.
-- Files: `waiter_brain/waiter.py`, `waiter_brain/orchestrator.py`, `tests/test_learning_signals.py` (new)
-- Verify: repro tests (visit stays open forever; next guest joins a 10-day-old visit; nothing learned) fail first,
-  then pass; full suite green.
-- Deviation (logged in STATUS): tests/test_orchestrator.py::test_open_visits_are_never_stored_away keeps its name
-  and assertions but builds its orchestrator with abandon_after_minutes=inf, since a visit quiet for 10 days is now
-  abandoned before the cycle could store it away.
+## Step 1: payment needs agreement
+- What: in `LLMUnderstander`'s merge, Claude's `pay` without the keyword matcher hearing a payment becomes
+  `ask_bill`.
+- Files: `waiter_brain/llm.py`, `tests/test_corroboration.py` (new)
+- Verify: repro ("I think we're ready to settle up" closes the visit) fails first, then passes; the "Here you go"
+  guard and the follow-up "Card" pass; full suite green.
 
-## Step 2: learn from what guests did
-- What: in consolidation, a declined suggestion whose item was ordered (not cancelled) in the same visit counts as
-  accepted; genuine declines stay negative.
-- Files: `waiter_brain/consolidation.py`, `tests/test_learning_signals.py`
-- Verify: the decline-then-order repro (Rioja ends up negative and loses to the House IPA) fails first, then passes;
-  the genuine-decline test stays negative.
+## Step 2: "no allergies" needs agreement
+- What: in the merge, Claude's `no_allergies` (intent, flag, or `reject`/`skip` while the allergy question is open)
+  without the keyword matcher's agreement becomes `confirm_allergies` (intent) or is dropped (flag). New
+  `Waiter._on_confirm_allergies` asks again with "Just to be sure" and keeps the question open.
+- Files: `waiter_brain/llm.py`, `waiter_brain/waiter.py`, `tests/test_corroboration.py`
+- Verify: repros (intent, flag, reject while the question is open) fail first, then pass; "None of us, thanks"
+  still records `none`; existing `tests/test_llm.py` unchanged and green.
 
-## Step 3: long-term memory
-- What: a per-synapse floor (`LONG_TERM_AT`, `LONG_TERM_SHARE`) in the graph: `reinforce` records the peak, `effective_weight`
-  never drops below the floor, the orchestrator's prune respects it; the peak is persisted in the event log and the
-  snapshot, and old logs without it replay as today.
-- Files: `neurons/graph.py`, `waiter_brain/orchestrator.py` (only if pruning needs it), `tests/test_learning_signals.py`,
-  `tests/brain/test_graph.py` (the floor on the fake domain, with no waiter)
-- Verify: the quiet-year repro (every learned synapse gone after 220 days) fails first, then passes; single-visit
-  synapses still pruned; restart and compaction keep the floor; existing decay tests unchanged and green.
+## Step 3: feedback without a sentiment is neutral
+- What: `_on_feedback` records `neutral` with a neutral reply and no staff alert; consolidation changes popularity
+  only for positive or negative feedback.
+- Files: `waiter_brain/waiter.py`, `waiter_brain/consolidation.py`, `tests/test_corroboration.py`
+- Verify: the repro (no sentiment learned as +0.3 and "enjoying") fails first, then passes; the positive and
+  negative feedback guards pass.
 
 ## Step 4: documentation
-- What: README main flow (abandoned visits, what learning counts, long-term memory), exceptions, validated scenarios,
-  known limits.
+- What: README: the agreement rule in the main flow (understanding), understanding failures table, validated
+  scenarios, known limits (the keyword matcher's own mistakes are not covered).
 - Files: `README.md`
 - Verify: `bash .harness/dod.sh` fully green.
 
 ## Final
 Reviewer on the full diff against Base: each repro failed before its fix, root causes fixed (not symptoms), no test
-weakened, allergen guarantees untouched; `bash .harness/dod.sh` green.
+weakened, the keyword-only path unchanged, allergen guarantees untouched; `bash .harness/dod.sh` green.
