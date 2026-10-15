@@ -1,5 +1,5 @@
-State: IN_PROGRESS
-Step: 3/5 — Base: main@6ed677b894ac238a9ef639f83207ede9f2966bac
+State: COMPLETE
+Step: 5/5 — Base: main@6ed677b894ac238a9ef639f83207ede9f2966bac
 Task: brain-server task 1 — neurons package with brain-only tests (review changes 1–2), plus the design of the
   episode API and the resolution memory (docs/BRAIN_SERVER_DESIGN.md + docs/adr/0001-episode-api-contract.md).
 Previous task (brain-independence review) COMPLETE; its harness files are in git history at 15c2a2b.
@@ -127,4 +127,20 @@ Reviewer (step 4, round 3): APPROVE — rejections 2/3 — every stated delta re
   tutor declares no settlement deltas; the advice example uses the ">settled" id and carries the request key;
   consolidation.py:7 cited for rejected.
 Step 4 committed.
-Next action: step 5 — ADR, README links, final review.
+Last verify (step 5): docs/adr/0001-episode-api-contract.md written from the nxl-ea template (Status: proposed,
+  deciders owner + EA, Guardrail rule ARCH-DEC-01, context, decision, one-way door classification, five
+  alternatives, accepted risk, revisit triggers incl. a date); README links the design and the ADR, shows neurons/
+  and tests/brain/ in the layout and the 240-test count plus the brain-only test command; the design document's
+  over-long prose lines were re-wrapped (formatting only, 30 changed lines). `bash .harness/dod.sh` → "DOD PASS"
+  (exit 0); the one remaining >120-column non-table line is inside a JSON code block.
+Reviewer (step 5): APPROVE — rejections 0/3 — ADR fields match the nxl-ea template on this machine, every rule id
+  it cites exists, accuracy against the design confirmed, README counts and links verified, design-doc diff is
+  wrapping only (identical word lists). Minor, applied: the ADR says "six operations plus settle" like the design;
+  a sentence names what the chosen option gives up. Not applied (cosmetic): short trailing words left by the re-wrap.
+Reviewer (final, full diff vs Base 6ed677b): "FINAL: APPROVE" — AC1-AC6 all met (import probe [], 47 brain tests
+  green in isolation, suite "Ran 240 tests ... OK", shims only under waiter_brain, identity holds, 10 random
+  citations accurate, ADR and README links); every changed file in the "May change" list plus the logged .gitignore
+  deviation; simulate.py and demo.py exit 0; no whitespace errors; nothing unstaged or untracked.
+Final verify: `bash .harness/dod.sh` -> "DOD PASS", exit 0.
+Next action: none — task complete. Follow-up: T1 of docs/BRAIN_SERVER_DESIGN.md "Next tasks" (constraints as data),
+  once the ADR has its reviewers; open a PR for this branch.

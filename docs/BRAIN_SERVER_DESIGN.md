@@ -29,7 +29,8 @@ design that later tasks implement.
   only.
 - **Every route is authenticated** with a per-brain bearer token distinct from the waiter's admin and staff tokens;
   the API is versioned under `/v1/` with an additive-only rule; `record`, `commit`, `settle` and `close` take an
-  idempotency key; the server bounds every request (body size, candidate count, one lock per brain) so a client's timeouts and
+  idempotency key; the server bounds every request (body size, candidate count, one lock per brain) so a client's
+  timeouts and
   retries are safe.
 - **The resolution memory** adds three neuron types and one learned relation: a `request` pattern (task, need and
   the types of what was mentioned, never raw text), a `strategy` (a declared way of producing and scoring candidates)
@@ -148,13 +149,16 @@ another item of the same kind; **lapsed** when the episode moves on without an a
 `close`, or an explicit settle (Python: `brain.settle(ep, sid, outcome)`; HTTP: `POST .../suggestions/{id}` with
 `{"outcome": "lapsed"}`), which the in-process agenda engine calls when its quiet-time rule fires and an
 out-of-process use case calls from its own timer. `settle` also takes a request-kind record (`brain.settle(ep, rid,
-"settled")`, HTTP `POST .../records/{rid}`) to say the request it opened was answered. A `declined` record with no pending suggestion is stored and settles
+"settled")`, HTTP `POST .../records/{rid}`) to say the request it opened was answered. A `declined` record with no
+pending suggestion is stored and settles
 nothing, as a "no thanks" with nothing pending is treated as a skip today (`waiter_brain/waiter.py:594`). One small,
 deliberate change for the in-process waiter: today the automatic stage advance after an order leaves a pending
-suggestion pending (`waiter_brain/waiter.py:353`); with `advance` lapsing it, a suggestion never outlives its task. These are the moments the waiter expires a suggestion today: skipping a course
+suggestion pending (`waiter_brain/waiter.py:353`); with `advance` lapsing it, a suggestion never outlives its task.
+These are the moments the waiter expires a suggestion today: skipping a course
 (`waiter_brain/waiter.py:614`), asking for the bill (`waiter_brain/waiter.py:649`), paying
 (`waiter_brain/waiter.py:655`) and the proactive engine's quiet time (`waiter_brain/proactive.py:152`). Rejected and
-lapsed are different signals for learning (`waiter_brain/consolidation.py:36` counts only accepted and rejected), so an HTTP use
+lapsed are different signals for learning (`waiter_brain/consolidation.py:36` counts only accepted and rejected), so an
+HTTP use
 case learns exactly what the in-process waiter learns.
 
 **`commit`** records an action the episode commits to. Python: `brain.commit(ep, item, qty=1, depends_on=())`. The
@@ -294,7 +298,8 @@ Do instead: /v1/ path version with an additive-only rule, a format key in the sn
 | `413` | Body over 64 KB, or more than 200 candidates |
 | `422` | Candidates or `mentions` naming neurons that do not exist, or a `prior` that is not a number |
 
-**Idempotency.** `record`, `commit`, `settle` and `close` accept an `Idempotency-Key` header (any string up to 128 characters,
+**Idempotency.** `record`, `commit`, `settle` and `close` accept an `Idempotency-Key` header (any string up to 128
+characters,
 chosen by the client per logical action). The brain keeps the keys of the last 24 hours per episode as a property of
 the episode; a repeated key returns the first result again with `"replayed": true` and writes nothing. `open` is not
 idempotent by key (two opens are two episodes) but is cheap to undo: an episode with no records can be closed with
@@ -386,7 +391,8 @@ inside it, not its end: `declined` (the record), `lapsed` (a lapse by `settle` o
 
 - a `commit` of an item **of the requested need**: the step `accepted` if it is the pending suggestion, `rejected`
   if `commit` settles the pending suggestion as rejected (same declared kind properties), `lapsed` if a suggestion
-  of another kind was pending, nothing if none was; then `commit`, outcome `committed`. A commit of another need (a dessert while a drink is pending) is not part of the request and does not
+  of another kind was pending, nothing if none was; then `commit`, outcome `committed`. A commit of another need (a
+  dessert while a drink is pending) is not part of the request and does not
   end it;
 - an explicit `settle` of a request-kind record (the staff call answered): outcome `settled`;
 - `advance` or `close`: outcome `moved_on`, with a pending suggestion lapsing first (step `lapsed`);
@@ -408,7 +414,8 @@ Learning happens at `close`, once, with the episode's other learning (`waiter_br
 - the deltas of the **signals attached to the request**. A signal is a record kind the use case declared with a delta
   (a `signal:` neuron, as the review's purpose-as-data proposes, `docs/BRAIN_INDEPENDENCE.md:170`); the settlement
   steps are signals too (the waiter declares `accepted` +0.5 and `rejected` −0.3, today's values,
-  `waiter_brain/consolidation.py:6`, `waiter_brain/consolidation.py:7`, and nothing for `lapsed`). A signal record attaches to the request named in its
+  `waiter_brain/consolidation.py:6`, `waiter_brain/consolidation.py:7`, and nothing for `lapsed`). A signal record
+  attaches to the request named in its
   `data.request`, or, when it names none, to the request that ended most recently in the same task. That is how a
   result arriving after the request ended still reaches it: the tutor's `solved_after_hint` on the next attempt, the
   waiter's praise of a dish at the check-back (`liked`, +0.3, `waiter_brain/consolidation.py:10`).
@@ -448,8 +455,10 @@ beside them.
    veto: it decides which declared way of looking is tried first, nothing else.
 
 For requests that are not suggestions, the memory is **advice**: `GET episode` and the `record` response carry, for
-the open request's pattern, the best-weighted resolution and its weight (`"advice": {"request": "request:task:mains/person/-",
-"resolution": "resolution:record[call_staff]>settled", "weight": 0.42}`). An in-process use case can read it in an agenda rule; an
+the open request's pattern, the best-weighted resolution and its weight (`"advice": {"request":
+"request:task:mains/person/-",
+"resolution": "resolution:record[call_staff]>settled", "weight": 0.42}`). An in-process use case can read it in an
+agenda rule; an
 out-of-process one can read it from the response. The brain never acts on this advice itself.
 
 ### Why a constraint still beats it
@@ -561,7 +570,8 @@ ends as `resolution:record[ask_hint]>suggest[explain_again]>accepted>commit`, an
 `session:0007:q003`). If the student solves the next attempt, the tutor records `solved_after_hint`, a kind it
 declared as a signal of +0.5, with `data.request` set to that id (or omitted: it would attach to the request that
 ended last in `task:practise` anyway); if the student is still wrong, it records `still_wrong`, declared −0.3. The
-tutor declares no settlement deltas, so at `close` the resolution is reinforced by +0.8 in the first case (+0.3 committed, +0.5 solved) and by 0 in the second
+tutor declares no settlement deltas, so at `close` the resolution is reinforced by +0.8 in the first case (+0.3
+committed, +0.5 solved) and by 0 in the second
 (+0.3 −0.3). Over the course's sessions the brain learns, per pattern, whether explaining again or an easier exercise
 unblocks students, without ever holding a student's name or words in the learned layer.
 
