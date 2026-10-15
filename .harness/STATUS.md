@@ -1,5 +1,5 @@
 State: IN_PROGRESS
-Step: 2/5 — Base: main@6ed677b894ac238a9ef639f83207ede9f2966bac
+Step: 3/5 — Base: main@6ed677b894ac238a9ef639f83207ede9f2966bac
 Task: brain-server task 1 — neurons package with brain-only tests (review changes 1–2), plus the design of the
   episode API and the resolution memory (docs/BRAIN_SERVER_DESIGN.md + docs/adr/0001-episode-api-contract.md).
 Previous task (brain-independence review) COMPLETE; its harness files are in git history at 15c2a2b.
@@ -59,4 +59,29 @@ Reviewer (step 2): APPROVE — rejections 0/3 — wording-only hunks confirmed, 
   imports them); pyproject's readme points at the waiter README until the brain has its own (a later task);
   neurons/*.py are CRLF in the working tree, LF in the index, like the originals.
 Step 2 committed.
-Next action: step 3 — design document, part 1: the episode API.
+Last verify (step 3): docs/BRAIN_SERVER_DESIGN.md written with the Jira line, Summary, Context and Episode API
+  (concepts, six operations, what the use case supplies in-process vs over HTTP, constraints as data in three rule
+  shapes, HTTP mapping with resource shapes, bearer auth on every route, /v1/ additive-only versioning plus a
+  snapshot format key, error table, Idempotency-Key, timeouts/retries, SLO and health; guardrail notices SEC-01,
+  SEC-03, BND-05, RES-01, RES-02, OPS-01, OPS-03 inline). 45 distinct path:line citations, every one printed and
+  checked by hand (5 corrected to the exact line); 3,515 words. `bash .harness/dod.sh` → "DOD FAIL: missing section:
+  ## Resolution memory" (step 4), every code check before it passes.
+Reviewer (step 3, round 1): REJECT — rejections 1/3 — blocking: (1) the allergen rule used one path, but
+  safety.py:6 walks [contains, has_allergen] AND [has_allergen] (wines carry sulphites directly, restaurant.py:126):
+  rule shape now takes a list of paths; (2) no way over HTTP to settle a suggestion as rejected (plain "no thanks",
+  waiter.py:598) or lapsed (skip/bill/pay/quiet time): added the reserved record kind "declined", lapsing on
+  advance/suggest/close, and a settle route POST .../suggestions/{sid}. Minor, all applied: lapsed = today's
+  "ignored" (waiter.py:340) said; "same kind" = the use case's declared kind properties (waiter.py:541); episode
+  props written through a props field on every writing operation (waiter.py:650); reply constraint evaluated on
+  record(kind=said, speaker=assistant); suggest excludes committed and rejected items (waiter.py:365); list filters by
+  props (scan, waiter.py:86); seeding over HTTP through the per-brain admin API; health probe carries the token and a
+  token-less server is unhealthy on purpose.
+Last verify (step 3, round 2): 56 distinct citations, the 13 new ones printed and checked; 3,863 words; dod.sh still
+  fails only at "missing section: ## Resolution memory".
+Reviewer (step 3, round 2): APPROVE — rejections 1/3 — all round-1 fixes confirmed, 13 new citations checked, the
+  operations, routes, idempotency and settling text agree. Minor, applied before commit: settle added to the Summary
+  and the RES-02 notice; 404/409 rows mention suggestions; brain.settle in the Python contract; "declined" with
+  nothing pending settles nothing (waiter.py:594); the automatic advance after an order now lapsing a suggestion is
+  noted as a deliberate change (waiter.py:353); learning gate cited at consolidation.py:36.
+Step 3 committed.
+Next action: step 4 — design document, part 2: the resolution memory.
