@@ -2,7 +2,7 @@ import unittest
 
 from neurons.graph import (EPISODIC, FACT, LEARNED, LEARNED_MAX, LEARNED_MIN, Graph, ProtectedError, ReferencedError,
                            edge_key)
-from neurons.store import compact
+from neurons.store import ColdStorage, compact
 
 from brain.fakes import DAY, BrainDir, Clock, memory_graph, open_episode, seed
 
@@ -195,9 +195,34 @@ class EvidenceTest(unittest.TestCase):
         self.g._apply({"op": "weight", "src": "tool:saw", "rel": "goes_with", "dst": "material:oak", "layer": LEARNED,
                        "weight": 2.0, "peak": 2.0, "ts": self.clock(), "seq": self.g.seq + 1})  # no counts
         self.teach(0.1, "job:1")
-        self.assertGreaterEqual(self.evidence()["+"], 5)  # grandfathered: it was long-term already
+        self.assertEqual(self.evidence(), {"+": 1, "-": 0})  # only what was seen is counted ...
         self.clock.now += 365 * DAY
-        self.assertAlmostEqual(self.w(), 0.25 * 2.1, places=6)
+        self.assertAlmostEqual(self.w(), 0.25 * 2.1, places=6)  # ... and it stays long-term: it was already
+
+    def test_interleaved_episodes_count_once_each(self):
+        self.teach(0.5, "job:1", "job:2", "job:1", "job:2", "job:1")
+        self.assertEqual(self.evidence(), {"+": 2, "-": 0})
+        self.clock.now += 365 * DAY
+        self.assertLess(self.w(), 0.01)
+
+    def test_counts_survive_cold_storage_on_disk_and_a_restart(self):
+        brain = BrainDir()
+        try:
+            g = seed(brain.wake())
+            self.teach(0.5, "job:1", "job:2", "job:3", "job:4", "job:5", g=g)
+            cold = ColdStorage(brain.dir)
+            cold.put("oak", g.subgraph(["material:oak"]))
+            g.archive(["material:oak"])
+            back = cold.get("oak")
+            g.restore(back["nodes"], back["edges"])
+            g = brain.wake()
+            self.assertEqual(self.evidence(g), {"+": 5, "-": 0})
+            self.teach(0.5, "job:5", g=g)  # still remembered: not counted again (the weight still grows, to 3.0)
+            self.assertEqual(self.evidence(g), {"+": 5, "-": 0})
+            brain.clock.now += 365 * DAY
+            self.assertAlmostEqual(self.w(g), 0.25 * 3.0, places=4)
+        finally:
+            brain.close()
 
     def test_counts_survive_restart_compaction_and_cold_storage(self):
         brain = BrainDir()

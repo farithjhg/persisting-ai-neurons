@@ -1,5 +1,5 @@
 State: IN_PROGRESS
-Step: 1/3 — Base: brain-server-task-1@b112d9d413f910c0609f4a197e446bcffe383dba
+Step: 2/3 — Base: brain-server-task-1@b112d9d413f910c0609f4a197e446bcffe383dba
 Previous task (one guess by Claude never has a lasting effect) COMPLETE; its harness files are in git history at
   b112d9d. PR #4 (brain-server-task-1 -> main) is open.
 Task type: bug fix (finding 4 of the deterministic-vs-probabilistic review: long-term memory ignores how much
@@ -39,4 +39,25 @@ Reviewer (step 1): APPROVE — rejections 0/3 — repros red without the fix (fa
 Step 1 committed.
 Plan update (from the step 1 review): step 2 also makes counting exact for interleaved episodes (bounded recent
   window per direction) and turns grandfathering into a flag, in neurons/graph.py.
-Next action: step 2 — the waiter passes the visit as the episode, plus the two brain fixes (repros first).
+Last verify (step 2): repro tests before the fix: "FAILED (failures=5)": tests/test_evidence.py
+  "None != {'+': 3, '-': 0}" (x2: the waiter passes no episode, so three guests' pairing and three praised visits
+  stay uncounted and long-term); tests/brain/test_graph.py "{'+': 5, '-': 0} != {'+': 2, '-': 0}" (interleaved
+  A,B,A,B,A) and "{'+': 6, '-': 0} != {'+': 1, '-': 0}" (grandfathering invented counts; this step-1 test was
+  tightened from >= 5 to the exact value, as the reviewer asked); one more failure was my own arithmetic in the new
+  cold-storage test (a repeated episode isn't counted but still adds weight: floor 0.25 x 3.0, not 2.5), corrected
+  before the fix. The five-guest test passed already (guard). After: full suite "Ran 307 tests ... OK"; dod.sh only
+  "README.md doesn't document that long-term memory needs 5 distinct visits" (step 3). Fix: consolidation passes
+  episode=visit_id to all four reinforce calls; Edge.last_episode replaced by Edge.recent (the last
+  LONG_TERM_EPISODES episodes counted per direction: exact distinct counting up to the threshold, bounded memory)
+  and Edge.grandfathered ("+"/"-" when counting starts on a synapse already long-term; the floor holds in that
+  direction; evidence() reports only episodes seen). New test: counts survive ColdStorage put/get on disk + restart.
+Reviewer (step 2): APPROVE — rejections 0/3 — repros red without the fix (failures=4, plus the waiter repros fail on
+  the real symptom "0.37463925 is not None" / "0.2997115 is not None" with their evidence asserts removed), green
+  with it; suite 307 OK; 20-guest scenarios green; exactness fuzzed (3000 random sequences, 0 mismatches of
+  min(count,5) vs min(distinct,5)); grandfathering probed (flip, negative feedback, JSON round trips). Minor, applied
+  before commit (mechanical, covered by the final review): subgraph() copies evidence/recent like props (snapshots
+  no longer share live dicts/lists); the long consolidation line wrapped. Minor, for the README known limits
+  (step 3): the grandfathered flag is never cleared (a flip and a flip back reuses it); episode ids must survive
+  JSON (strings; a tuple reloads as a list and wouldn't match).
+Step 2 committed.
+Next action: step 3 — README.

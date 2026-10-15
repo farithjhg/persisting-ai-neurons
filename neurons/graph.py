@@ -43,6 +43,7 @@ LEARNED_MAX = 5.0
 LONG_TERM_AT = 1.0      # |weight| a synapse must reach once to become long-term memory
 LONG_TERM_SHARE = 0.25  # share of its peak a long-term synapse keeps however long it goes unused
 LONG_TERM_EPISODES = 5  # distinct episodes, in the peak's direction, a counted synapse needs to become long-term
+DIRECTIONS = ("+", "-")
 
 
 class ReferencedError(Exception):
@@ -55,6 +56,10 @@ class ProtectedError(Exception):
 
 def _copy(d):
     return None if d is None else dict(d)
+
+
+def _lists(d):
+    return None if d is None else {k: list(v) for k, v in d.items()}
 
 
 def edge_key(src, rel, dst, layer):
@@ -81,8 +86,9 @@ class Edge:
     updated_at: float = 0.0
     count: int = 0  # how many times this synapse was written / reinforced
     peak: float = 0.0  # LEARNED: the weight furthest from zero it ever had (sign kept)
-    evidence: dict = None      # LEARNED: distinct episodes that taught it, {"+": n, "-": m}; None = never counted
-    last_episode: dict = None  # LEARNED: the last episode counted in each direction, so one episode counts once
+    evidence: dict = None   # LEARNED: distinct episodes that taught it, {"+": n, "-": m}; None = never counted
+    recent: dict = None     # LEARNED: the last LONG_TERM_EPISODES episodes counted per direction, so one counts once
+    grandfathered: str = None  # LEARNED: "+"/"-" if it was long-term before its episodes were counted
 
 
 class Graph:
@@ -195,16 +201,16 @@ class Graph:
             event = {"op": "weight", "src": src, "rel": rel, "dst": dst, "layer": LEARNED, "weight": new, "peak": peak}
             if episode is not None:
                 if e is not None and e.evidence is not None:
-                    evidence, last = dict(e.evidence), dict(e.last_episode)
+                    evidence, recent, grandfathered = dict(e.evidence), _lists(e.recent), e.grandfathered
                 else:  # counting starts now; a synapse already long-term (an older log) keeps its standing
-                    evidence, last = {"+": 0, "-": 0}, {"+": None, "-": None}
-                    if e is not None and abs(e.peak) >= LONG_TERM_AT:
-                        evidence["+" if e.peak > 0 else "-"] = LONG_TERM_EPISODES
+                    evidence, recent = {d: 0 for d in DIRECTIONS}, {d: [] for d in DIRECTIONS}
+                    long_term = e is not None and abs(e.peak) >= LONG_TERM_AT
+                    grandfathered = ("+" if e.peak > 0 else "-") if long_term else None
                 way = "+" if delta > 0 else "-" if delta < 0 else None
-                if way and last[way] != episode:
+                if way and episode not in recent[way]:
                     evidence[way] += 1
-                    last[way] = episode
-                event.update(evidence=evidence, last_episode=last)
+                    recent[way] = (recent[way] + [episode])[-LONG_TERM_EPISODES:]  # exact up to the threshold
+                event.update(evidence=evidence, recent=recent, grandfathered=grandfathered)
             self._emit(event)
             self.activate(edge_key(src, rel, dst, LEARNED))
             return new
@@ -268,7 +274,8 @@ class Graph:
                     key = (e["src"], e["rel"], e["dst"], e["layer"])
                     self.edges[key] = Edge(e["src"], e["rel"], e["dst"], e["layer"], e["weight"],
                                            dict(e["props"]), e["updated_at"], e["count"], e.get("peak", 0.0),
-                                           _copy(e.get("evidence")), _copy(e.get("last_episode")))
+                                           _copy(e.get("evidence")), _lists(e.get("recent")),
+                                           e.get("grandfathered"))
                     self._out[key[0]].add(key)
                     self._in[key[2]].add(key)
         elif op == "activity":
@@ -288,7 +295,8 @@ class Graph:
             edge.count += 1
             edge.peak = ev.get("peak", edge.peak)  # logs written before long-term memory carry no peak
             if "evidence" in ev:  # older logs, and reinforcements without an episode, carry no counts
-                edge.evidence, edge.last_episode = dict(ev["evidence"]), dict(ev["last_episode"])
+                edge.evidence, edge.recent = dict(ev["evidence"]), _lists(ev["recent"])
+                edge.grandfathered = ev.get("grandfathered")
         else:
             raise ValueError(f"unknown event op {op!r}")
 
@@ -331,7 +339,8 @@ class Graph:
         if abs(e.peak) < LONG_TERM_AT:
             return decayed
         sign = 1.0 if e.peak > 0 else -1.0
-        if e.evidence is not None and e.evidence["+" if sign > 0 else "-"] < LONG_TERM_EPISODES:
+        way = "+" if sign > 0 else "-"
+        if e.evidence is not None and e.grandfathered != way and e.evidence[way] < LONG_TERM_EPISODES:
             return decayed  # strong, but taught by too few episodes to be long-term
         if sign * e.weight <= 0:
             return decayed
@@ -355,7 +364,8 @@ class Graph:
         ids = set(ids)
         nodes = [vars(self.nodes[i]) | {"props": dict(self.nodes[i].props)} for i in sorted(ids)]
         keys = {k for i in ids for k in self._out.get(i, set()) | self._in.get(i, set())}
-        edges = [vars(self.edges[k]) | {"props": dict(self.edges[k].props)} for k in sorted(keys)]
+        edges = [vars(e) | {"props": dict(e.props), "evidence": _copy(e.evidence), "recent": _lists(e.recent)}
+                 for e in (self.edges[k] for k in sorted(keys))]
         return {"nodes": nodes, "edges": edges}
 
     def to_snapshot(self):
