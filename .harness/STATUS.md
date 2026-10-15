@@ -1,5 +1,5 @@
-State: IN_PROGRESS
-Step: 2/3 — Base: brain-server-task-1@b112d9d413f910c0609f4a197e446bcffe383dba
+State: COMPLETE
+Step: 3/3 — Base: brain-server-task-1@b112d9d413f910c0609f4a197e446bcffe383dba
 Previous task (one guess by Claude never has a lasting effect) COMPLETE; its harness files are in git history at
   b112d9d. PR #4 (brain-server-task-1 -> main) is open.
 Task type: bug fix (finding 4 of the deterministic-vs-probabilistic review: long-term memory ignores how much
@@ -60,4 +60,22 @@ Reviewer (step 2): APPROVE — rejections 0/3 — repros red without the fix (fa
   (step 3): the grandfathered flag is never cleared (a flip and a flip back reuses it); episode ids must survive
   JSON (strings; a tuple reloads as a list and wouldn't match).
 Step 2 committed.
-Next action: step 3 — README.
+Last verify (step 3): before: dod.sh "README.md doesn't document that long-term memory needs 5 distinct visits".
+  After: README "Long-term memory" paragraph (1.0 and 5 distinct visits in that direction; a visit counts once per
+  synapse; directions apart; counts persisted; visit ids from the use case; no ids or an older log keep the earlier
+  rule; an already long-term synapse stays so), validated scenarios (new section for tests/test_evidence.py and
+  EvidenceTest), known limits ("Evidence limits": ranking still ignores evidence; grandfathered synapses stay
+  long-term for good; visit ids must be strings; exact up to 5), test counts 307 / 79. `bash .harness/dod.sh` ->
+  "DOD PASS", exit 0.
+Reviewer (step 3): APPROVE — rejections 0/3 — README claims checked against the code (20 guests keep 1.25 after a
+  year; counting exact up to 5, a visit coming back after five others re-counted); cited tests exist; counts 307 /
+  79. Minor, applied: the Long-term memory paragraph reflowed; the stale "47 brain-only" in Quick start is 79; "keeps
+  the earlier rule ... until a counted visit reaches it".
+Reviewer (final, full diff vs Base b112d9d): "FINAL: APPROVE" — repros red at Base (EvidenceTest failures=1,
+  errors=10; test_evidence fails on the real symptom 0.37463925 / 0.2997115 is not None) and at step 1 (interleaved,
+  grandfathering), green now; root cause fixed (floor gated on distinct-episode evidence; consolidation passes
+  visit_id); no base test removed; protected files untouched; brain standard-library only; post-approval mechanical
+  changes correct; AC1-AC4 met; suite 293 -> 307 "OK". For the human (logged): grandfathered synapses (already at
+  1.0 in an older log, even three-guest ones) stay long-term for good in that direction.
+Final verify: `bash .harness/dod.sh` -> "DOD PASS", exit 0.
+Next action: none for this task.

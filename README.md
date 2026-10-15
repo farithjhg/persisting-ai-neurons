@@ -19,8 +19,8 @@ It's a design-validation prototype: the aim is to prove the design covers everyt
 ## Quick start
 
 ```
-python3 -m unittest discover -s tests -t tests    # 293 tests
-python3 -m unittest discover -s tests/brain -t tests  # the 47 brain-only tests, no waiter involved
+python3 -m unittest discover -s tests -t tests    # 307 tests
+python3 -m unittest discover -s tests/brain -t tests  # the 79 brain-only tests, no waiter involved
 python3 simulate.py                               # four customer agents dine, then the brain sleeps on it
 python3 demo.py                                   # five nights of service with restarts and learning
 ```
@@ -167,14 +167,20 @@ Only what was ordered *at or after* a dish counts as going with it: an aperitif 
 Learning follows what guests did, not only what they said: "No thanks" followed by ordering that very wine is a
 yes, credited once (the co-ordering rule doesn't add to it).
 
-**Long-term memory.** Once a learned synapse has reached a weight of 1.0 (`LONG_TERM_AT`, in either direction), it
-is long-term memory: decay never takes it below a quarter (`LONG_TERM_SHARE`) of the strongest weight it ever had,
-in the same direction. A pairing 20 guests took keeps 1.25 after a quiet year and is still offered first, so a
-season with the restaurant closed doesn't erase what it learned. Feedback can still move it: a decline lowers it,
-and decay then stops at whichever is lower, what the decline left or a quarter of the peak; feedback that flips its
-sign fades as usual. The peak is kept in the
-event log, snapshots and cold storage, so the floor survives restarts and compaction (older logs without it replay
-as before). A synapse that never reached 1.0, such as a single visit's, fades and is pruned as before.
+**Long-term memory.** Once a learned synapse has reached a weight of 1.0 (`LONG_TERM_AT`, in either direction)
+**and** at least 5 distinct visits (`LONG_TERM_EPISODES`) taught it in that direction, it is long-term memory: decay
+never takes it below a quarter (`LONG_TERM_SHARE`) of the strongest weight it ever had, in the same direction.
+Weight alone isn't evidence: three guests can push a pairing past 1.0, but a pattern three guests showed fades like
+any other. Each visit counts once per synapse, however often it reinforced it (ordering a dish and praising it is
+one visit); positive and negative visits are counted apart. A pairing 20 guests took keeps 1.25 after a quiet year
+and is still offered first, so a season with the restaurant closed doesn't erase what it learned. Feedback can still
+move it: a decline lowers it, and decay then stops at whichever is lower, what the decline left or a quarter of the
+peak; feedback that flips its sign fades as usual. The peak and the visit counts are kept in the event log,
+snapshots and cold storage, so the floor survives restarts and compaction. The brain counts visits only when the use
+case says which visit taught a synapse (`reinforce(..., episode=visit_id)`, as consolidation does); a synapse taught
+without visit ids, or written by an older log, keeps the earlier rule (1.0 is enough) until a counted visit reaches
+it; from then on only counted visits count, and one that was already long-term when counting started stays long-term
+in that direction. A synapse that never reached 1.0, such as a single visit's, fades and is pruned as before.
 
 ### 5. Memory orchestration (the brain's sleep)
 
@@ -325,7 +331,7 @@ and an allergy named in the same message is always declared.
 
 ## Validated scenarios
 
-Every scenario below is checked by an automated test (`python3 -m unittest discover -s tests -t tests`, 293 tests). Important rules were also checked by deliberately breaking them: the suite fails each time.
+Every scenario below is checked by an automated test (`python3 -m unittest discover -s tests -t tests`, 307 tests). Important rules were also checked by deliberately breaking them: the suite fails each time.
 
 ### End-to-end: customer agents dining (`tests/test_customer.py`, `simulate.py`)
 
@@ -460,6 +466,15 @@ Four customer agents scan the QR code and dine from arrival to payment. Latest `
 | One decline after a quiet year doesn't erase it; a single visit's synapse still fades and is pruned | `test_one_decline_after_a_quiet_year_doesnt_erase_it`, `test_a_single_visit_synapse_still_fades_and_is_pruned` |
 | The floor on the brain alone (fake domain): thresholds, both directions, decay above it, feedback, old logs, restart and compaction | `LongTermMemoryTest` in `tests/brain/test_graph.py` |
 
+### Long-term memory needs 5 distinct visits (`tests/test_evidence.py`, `tests/brain/test_graph.py`)
+
+| Scenario | Test |
+|---|---|
+| A pairing three guests accepted (weight about 1.5) fades over a quiet year | `test_a_pairing_three_guests_accepted_fades_over_a_quiet_year` |
+| A visit that orders and praises a dish counts once; three such visits fade over a quiet year | `test_each_visit_counts_once_even_when_it_reinforces_twice` |
+| A pairing five guests accepted is long-term: survives a quiet year, compaction and a restart, offered first | `test_a_pairing_five_guests_accepted_is_long_term` |
+| On the brain alone: the same or interleaved episodes count once; four leave no floor, five keep it; directions counted apart; no episodes or an old log keep the old rule; an already long-term synapse stays so; counts survive restart, compaction and cold storage | `EvidenceTest` in `tests/brain/test_graph.py` |
+
 ### Persistence, restarts and crashes (`tests/test_graph.py`, `tests/test_waiter.py`, `tests/test_crud.py`, `tests/test_allergy_greeting.py`)
 
 | Scenario | Test |
@@ -586,6 +601,11 @@ Four customer agents scan the QR code and dine from arrival to payment. Latest `
   synapse past 1.0 the other way gets no floor in the new direction. Feedback that leaves a long-term synapse at a
   small weight of the same sign (0.05 or more) keeps it there for good; it is never pruned. The admin view of an
   edge doesn't show the peak, and setting a learned weight by hand keeps the old peak (deleting the edge resets it).
+- **Evidence limits.** Ranking still ignores how much evidence a weight has: one guest's accepted pairing (+0.5)
+  can outrank the sommelier's choice the next evening; only long-term memory needs 5 visits. A synapse that was
+  already long-term when visits started being counted (an older log) stays long-term in that direction for good,
+  even if only three guests built it. Visit ids are compared after a round trip through JSON, so a use case must use
+  strings. Counting is exact up to 5; beyond that, a visit that comes back after five others is counted again.
 - **Still open for the restaurant to decide:**
   - Learning signal quality: why a guest declined a suggestion, and occasionally exploring beyond the favourite.
   - Learning from questions, kitchen times and misunderstood phrases.
@@ -627,7 +647,7 @@ waiter_brain/       the virtual waiter: one use case of the brain
   staff.py          staff API: kitchen tickets and alerts
 simulate.py         seat customer agents and print a service report
 demo.py             five nights of service with restarts
-tests/              293 tests; tests/brain/ are the 68 brain-only ones on a fake domain
+tests/              307 tests; tests/brain/ are the 79 brain-only ones on a fake domain
 docs/DESIGN_VALIDATION.md
 docs/DESIGN_AUDIT.md
 docs/BRAIN_INDEPENDENCE.md
