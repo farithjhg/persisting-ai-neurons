@@ -1,68 +1,58 @@
 # Goal
 
-Review the codebase against one requirement: the AI-neurons brain is an independent module, reusable in other
-projects, with its own goal; the virtual waiter is one use case of it (a goal kept active around a role and a group
-of tasks). Write down in `docs/BRAIN_INDEPENDENCE.md` what already meets it, what is coupled to the restaurant,
-what is missing, and the code changes needed.
+Fix three places where the brain doesn't follow its own idea ("every interaction becomes knowledge that persists and
+makes the next guest's service better"), found by running the code: unpaid visits that never close, learning that
+follows a guest's words instead of what they did, and long-term memory that a quiet period erases.
 
 ## Scope
 
 May change:
-- `docs/BRAIN_INDEPENDENCE.md` (new)
-- `README.md`: only to add a link to the review
+- `waiter_brain/waiter.py`, `waiter_brain/orchestrator.py`, `waiter_brain/consolidation.py`, `waiter_brain/graph.py`,
+  `waiter_brain/store.py` (only if persistence of the new edge data needs it), `waiter_brain/server.py` (only to pass
+  the policy through)
+- New tests in `tests/` (e.g. `tests/test_learning_signals.py`); existing tests only to add cases
+- `README.md` (main flow, exceptions, scenarios, known limits)
 
 Must not change:
-- Any code or test: `waiter_brain/`, `tests/`, `simulate.py`, `demo.py`, `requirements.txt`, `.claude/`
+- The allergen guarantees: `waiter_brain/safety.py`, `waiter_brain/recommender.py`, and every existing test (none
+  removed, renamed or weakened)
+- `.claude/`, `requirements.txt` (no new dependencies)
 
 ## Non-goals
 
-- Doing the split. The review proposes the changes with files, effort and risk; a follow-up task implements the ones
-  you choose.
-- Re-auditing the waiter's behaviour (that is `docs/DESIGN_AUDIT.md`), except where it shows coupling.
+- The brain-independence refactor in `docs/BRAIN_INDEPENDENCE.md`
+- Learning from questions, kitchen times or misunderstood phrases (noted as opportunities, a later task)
+- Returning-customer memory
 
-## The requirement, broken down (frozen reference)
+## Interfaces (frozen, so the Definition of Done can test them)
 
-Source: the human's request in this session ("AI neurons brain should be an independent module so we can use it in
-other projects; the brain should have its own goal; the virtual waiter is just a use case that matches keeping a goal
-active around a role and a group of tasks"). Each item is reviewed as **B01–B19**.
-
-An independent module
-- B01 The brain is its own package, importable without any use-case module
-- B02 The graph core (neurons, synapses, layers, CRUD, activity) holds no domain rules
-- B03 Persistence (event log, snapshot, compaction, cold storage, wake-up) is domain-free
-- B04 Learning primitives (reinforce, decay, clamp) are generic, and what to learn from an episode is supplied by the use case
-- B05 Memory orchestration (consolidate, store away, recall, prune, forget, compact, awareness) works for any kind of episode
-- B06 The management API (CRUD over neurons and synapses) is generic
-- B07 The understanding seam (keywords or an LLM) takes its vocabulary and intents from the use case
-- B08 Hard constraints are a brain-level hook ("facts are never learned; a constraint always beats learning"); the allergen guard is the waiter's constraint
-- B09 The brain has no third-party dependency and no import from a use case; it can be packaged and used elsewhere
-
-Its own goal
-- B10 The brain holds an explicit goal, as data (a neuron), not implied by code
-- B11 The role the brain plays is declared, as data
-- B12 The group of tasks (and their order) is declared per use case, as data the brain reads
-- B13 The episode (a visit) is a generic unit: opened, moved through the tasks, closed with an outcome, consolidated
-- B14 The outcome signals that drive learning are defined by the use case in terms of its goal
-- B15 Keeping the goal active (acting when idle, moving towards the next task) is a generic engine with use-case rules
-
-The waiter as a use case
-- B16 The virtual waiter is expressed as a use case (configuration and handlers) on top of the brain
-- B17 A second use case can be built without changing the brain
-- B18 The brain has its own tests, separate from the waiter's
-- B19 The documentation presents the brain as a reusable module, and the waiter as one use case
+- `Policy.abandon_after_minutes` (default `240`) in `waiter_brain/orchestrator.py`, and the same default on the waiter as
+  `Waiter.abandon_after_minutes`.
+- `Waiter.abandon_visit(vid)`: closes an open visit with `status="closed"`, `outcome="abandoned"` and `closed_at`, and
+  learns from it (consolidation) exactly once. Raises `VisitClosed` if the visit is already closed. A paid visit gets
+  `outcome="paid"`.
+- `Orchestrator.cycle()` abandons every open visit quiet for at least `abandon_after_minutes` and reports them under
+  the new key `"abandoned"`; they are then stored away and forgotten like paid visits.
+- `Waiter.scan(token)`: if the table's open visit has been quiet for at least `abandon_after_minutes`, it is abandoned
+  and the guest gets a new visit; a quieter gap joins the party as today.
+- Consolidation: a suggestion recorded as declined whose item was nevertheless ordered (not cancelled) in the same
+  visit counts as accepted.
+- Long-term memory: once a learned synapse's weight reaches `LONG_TERM_AT = 1.0` in absolute value
+  (`waiter_brain/graph.py`), it never decays below `LONG_TERM_SHARE = 0.25` of its peak absolute value, in the same
+  direction, and the orchestrator doesn't prune it. The floor survives restarts and compaction. Synapses that never
+  reached `LONG_TERM_AT` fade and are pruned as today.
 
 ## Acceptance criteria
 
-1. **Complete.** `docs/BRAIN_INDEPENDENCE.md` has the sections Summary, Method, Module inventory,
-   Requirement-by-requirement, Target architecture, A second use case and Changes needed; no placeholder text;
-   2,000–7,000 words.
-2. **Every requirement judged.** Exactly one table row per B01–B19 with exactly one verdict: IMPLEMENTED, PARTIAL,
-   COUPLED (exists but tied to the restaurant) or MISSING. Every IMPLEMENTED, PARTIAL or COUPLED verdict cites
-   evidence as `path:line`, and every cited file and line exists.
-3. **Every module classified, accurately.** One inventory row per `waiter_brain/*.py` module (except `__init__.py`)
-   with exactly one class: BRAIN, USE-CASE or MIXED, and the package modules it imports, which must match the real
-   imports in the code.
-4. **Every gap has a change.** Every PARTIAL, COUPLED or MISSING requirement has an entry under "Changes needed"
-   naming it, with the files it touches, an effort and a risk estimate.
-5. **Nothing else changed.** No code or test changed since Base; the suite is green (193 tests); README.md links
-   the review.
+1. **Abandoned visits close and teach.** A visit with an order, an accepted suggestion and praise, left quiet for 5
+   hours, is closed as `abandoned` by the orchestrator, its accepted pairing is learned, and it is stored away after
+   a day and forgotten after 90 days like a paid visit. A guest scanning that table after 5 hours gets a new visit; one
+   scanning after 30 minutes joins the party.
+2. **Learning follows what guests do.** Three guests who decline the Rioja suggestion and then order the Rioja leave a
+   positive ribeye → Rioja synapse, and the next ribeye guest is offered the Rioja first. A guest who declines the
+   Malbec and orders something else still leaves a negative ribeye → Malbec synapse.
+3. **Long-term memory survives a quiet year.** A pairing accepted by 20 guests still has an effective weight of at
+   least 0.5 after 365 days with no visits, survives an orchestrator cycle, a compaction and a restart, and is still
+   offered first. A synapse from a single visit still fades and is pruned.
+4. **Nothing weakened.** Every test that existed at the base commit still exists and passes; the suite grows; no new
+   third-party import; `simulate.py` and `demo.py` still run; README.md documents abandoned visits and long-term memory.
