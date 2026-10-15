@@ -1,31 +1,37 @@
 # Plan
 
-Task type: **document** (see the protocol's table). The reviewer judges audience fit, accuracy and that every
-acceptance criterion is addressed; it re-checks a sample of citations and import claims against the code.
+Task type: **bug fix** (see the protocol's table). Each fix starts with a repro test seen failing against the current
+code, then the root-cause fix, then the full suite.
 
-## Step 1: module inventory
-- What: classify every `waiter_brain/*.py` module as BRAIN, USE-CASE or MIXED, with its package imports and what
-  ties it to the restaurant (names, ids, rules), with `path:line` evidence.
-- Files: `docs/BRAIN_INDEPENDENCE.md` (new: Summary placeholder-free stub, Method, Module inventory)
-- Verify: dod.sh check 3 passes (imports match the code); reviewer spot-checks 5 rows.
+## Step 1: abandoned visits
+- What: `Waiter.abandon_visit`, `outcome` on closed visits (`paid` / `abandoned`), `Policy.abandon_after_minutes`,
+  `Orchestrator.cycle` abandoning quiet open visits (key `"abandoned"`), and `Waiter.scan` starting a fresh visit after
+  the same quiet time.
+- Files: `waiter_brain/waiter.py`, `waiter_brain/orchestrator.py`, `tests/test_learning_signals.py` (new)
+- Verify: repro tests (visit stays open forever; next guest joins a 10-day-old visit; nothing learned) fail first,
+  then pass; full suite green.
 
-## Step 2: requirement-by-requirement
-- What: one row per B01–B19 with one verdict and `path:line` evidence.
-- Files: `docs/BRAIN_INDEPENDENCE.md`
-- Verify: dod.sh check 2 passes; reviewer re-checks 5 random citations and every IMPLEMENTED verdict.
+## Step 2: learn from what guests did
+- What: in consolidation, a declined suggestion whose item was ordered (not cancelled) in the same visit counts as
+  accepted; genuine declines stay negative.
+- Files: `waiter_brain/consolidation.py`, `tests/test_learning_signals.py`
+- Verify: the decline-then-order repro (Rioja ends up negative and loses to the House IPA) fails first, then passes;
+  the genuine-decline test stays negative.
 
-## Step 3: target architecture and a second use case
-- What: the proposed split (a `neurons` brain package with goal, role, tasks, episodes, constraint and learning
-  hooks; `waiter` as a use case), the public API it would expose, and a worked sketch of a second use case mapped
-  onto goal / role / tasks to show the requirement holds.
-- Files: `docs/BRAIN_INDEPENDENCE.md`
-- Verify: reviewer checks the sketch needs no brain change and that the design keeps the allergen guarantees.
+## Step 3: long-term memory
+- What: a per-synapse floor (`LONG_TERM_AT`, `LONG_TERM_SHARE`) in the graph: `reinforce` records the peak, `effective_weight`
+  never drops below the floor, the orchestrator's prune respects it; the peak is persisted in the event log and the
+  snapshot, and old logs without it replay as today.
+- Files: `waiter_brain/graph.py`, `waiter_brain/orchestrator.py` (only if pruning needs it), `tests/test_learning_signals.py`
+- Verify: the quiet-year repro (every learned synapse gone after 220 days) fails first, then passes; single-visit
+  synapses still pruned; restart and compaction keep the floor; existing decay tests unchanged and green.
 
-## Step 4: changes needed, summary, link
-- What: a prioritised change list (files, effort, risk) covering every gap; the summary with verdict counts;
-  link from README.md.
-- Files: `docs/BRAIN_INDEPENDENCE.md`, `README.md`
+## Step 4: documentation
+- What: README main flow (abandoned visits, what learning counts, long-term memory), exceptions, validated scenarios,
+  known limits.
+- Files: `README.md`
 - Verify: `bash .harness/dod.sh` fully green.
 
 ## Final
-Reviewer on the full diff against Base: accuracy, every AC, no code change; `bash .harness/dod.sh` green.
+Reviewer on the full diff against Base: each repro failed before its fix, root causes fixed (not symptoms), no test
+weakened, allergen guarantees untouched; `bash .harness/dod.sh` green.
