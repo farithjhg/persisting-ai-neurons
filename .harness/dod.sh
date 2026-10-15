@@ -22,6 +22,7 @@ std = set(sys.stdlib_module_names)
 allowed = {("anthropic", f) for f in ("waiter_brain/llm.py", "waiter_brain/customer.py", "tests/test_llm.py")}
 bad = []
 for f in glob.glob("waiter_brain/*.py") + glob.glob("neurons/*.py") + glob.glob("tests/*.py") + glob.glob("tests/brain/*.py") + ["simulate.py", "demo.py"]:
+    f = f.replace("\\", "/")  # glob gives backslashes on Windows; the allowed set uses slashes
     for n in ast.walk(ast.parse(open(f, encoding="utf-8").read())):
         mods = [a.name for a in n.names] if isinstance(n, ast.Import) else \
                [n.module] if isinstance(n, ast.ImportFrom) and n.level == 0 and n.module else []
