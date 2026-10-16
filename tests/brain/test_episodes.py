@@ -6,10 +6,11 @@ that a record of the declared kind mentions. Learned weights never decide a veto
 
 import unittest
 
-from neurons.episodes import constraint_record_kinds, constraints, declare_constraint, declare_signal, signals, violations
+from neurons.episodes import (AlreadySettled, EpisodeBrain, Vetoed, constraint_record_kinds, constraints,
+                              declare_constraint, declare_signal, signals, violations)
 from neurons.graph import EPISODIC, FACT
 
-from brain.fakes import BrainDir, memory_graph
+from brain.fakes import BrainDir, Clock, memory_graph
 
 
 def workshop():
@@ -206,6 +207,401 @@ class DeclarationsPersistTest(unittest.TestCase):
         self.assertEqual([c["id"] for c in constraints(g)], ["constraint:safe_air"])
         self.assertEqual([s["id"] for s in signals(g)], ["signal:shop_uses"])
         self.assertEqual(len(violations(g, "material:resin", sensitive_to("hazard:fumes"))), 1)
+
+
+
+# ------------------------------------------------------------------ episodes
+
+MATERIALS = [{"item": "material:resin", "prior": 1.0}, {"item": "material:oak", "prior": 0.8},
+             {"item": "material:pine", "prior": 0.5}]
+
+
+def shop(clock=None):
+    """The workshop as a use case: resin is off limits to anyone sensitive to fumes; what a job accepts for a tool
+    teaches `goes_with`, what it turns down teaches against it, and what it uses makes a material `popular`."""
+    g = memory_graph(clock or Clock())
+    g.add_node("material:pine", "material", FACT, name="Pine")
+    declare_constraint(g, "safe_air", paths=[["carries"]], record="sensitivity")
+    declare_signal(g, "fits", on="accepted", relation="goes_with", delta=0.5)
+    declare_signal(g, "misfits", on="rejected", relation="goes_with", delta=-0.3)
+    declare_signal(g, "stocked", on="committed", relation="popular", delta=0.1, src="shop:main")
+    return g
+
+
+def brain(clock=None):
+    g = shop(clock)
+    return g, EpisodeBrain(g)
+
+
+def winner(s):
+    return (s["winner"] or {}).get("item")
+
+
+class OpenEpisodeTest(unittest.TestCase):
+    def test_ids_count_per_kind_and_start_open(self):
+        g, b = brain()
+        self.assertEqual([b.open_episode("job"), b.open_episode("job"), b.open_episode("visit")],
+                         ["job:0001", "job:0002", "visit:0001"])
+        e = b.episode("job:0001")
+        self.assertEqual((e["id"], e["kind"], e["status"], e["outcome"], e["closed_at"], e["pending_suggestion"]),
+                         ("job:0001", "job", "open", None, None, None))
+        self.assertEqual((e["suggestions"], e["commitments"], e["records"]), ([], [], []))
+        self.assertEqual(e["opened_at"], g.clock())
+
+    def test_an_id_never_lands_on_an_existing_neuron(self):
+        g, b = brain()
+        g.add_node("job:0001", "job", FACT)
+        self.assertEqual(b.open_episode("job"), "job:0002")
+        self.assertEqual(g.node("job:0001").layer, FACT)
+
+    def test_the_counter_never_lands_on_a_domain_neuron(self):
+        g, b = brain()
+        g.add_node("episodes:counter", "note", FACT)
+        seq = g.seq
+        with self.assertRaises(ValueError):
+            b.open_episode("job")
+        self.assertEqual(g.seq, seq)
+
+    def test_context_strings_are_masked_and_the_subject_kept(self):
+        g, b = brain()
+        ep = b.open_episode("job", context={"bench": "4", "note": "call +34 612 345 678",
+                                            "who": {"mail": ["ana@example.com"]}}, subject="customer:ana")
+        e = b.episode(ep)
+        self.assertEqual(e["props"], {"bench": "4", "note": "call [phone]", "who": {"mail": ["[email]"]}})
+        self.assertEqual(e["subject"], "customer:ana")
+        self.assertNotIn("612", repr(g.to_snapshot()))
+
+    def test_bad_kinds_and_contexts_are_refused_and_write_nothing(self):
+        g, b = brain()
+        seq = g.seq
+        for kind, context in (("", None), ("a:b", None), (None, None), ("job", ["not", "a", "dict"]), ("job", "x")):
+            with self.subTest(kind=kind, context=context), self.assertRaises(ValueError):
+                b.open_episode(kind, context=context)
+        self.assertEqual(g.seq, seq)
+
+    def test_an_unknown_episode_is_a_key_error(self):
+        g, b = brain()
+        for call in (lambda: b.episode("job:0009"), lambda: b.record("job:0009", "said"),
+                     lambda: b.suggest("job:0009", "material", MATERIALS), lambda: b.commit("job:0009", "material:oak"),
+                     lambda: b.episode("material:oak")):
+            with self.assertRaises(KeyError):
+                call()
+
+    def test_the_episode_read_is_a_copy(self):
+        g, b = brain()
+        ep = b.open_episode("job", context={"bench": "4"})
+        b.record(ep, "said", data={"text": "hello"})
+        e = b.episode(ep)
+        e["props"]["bench"] = "9"
+        e["records"][0]["data"]["text"] = "changed"
+        self.assertEqual(b.episode(ep)["props"], {"bench": "4"})
+        self.assertEqual(b.episode(ep)["records"][0]["data"], {"text": "hello"})
+
+
+class RecordTest(unittest.TestCase):
+    def test_a_record_is_kept_masked_with_its_mentions(self):
+        g, b = brain()
+        ep = b.open_episode("job")
+        out = b.record(ep, "said", data={"text": "mail me at ana@example.com", "n": 3}, mentions=["tool:saw"])
+        self.assertEqual(out, {"record": f"{ep}:r001", "conflicts": []})
+        r = b.episode(ep)["records"][0]
+        self.assertEqual((r["id"], r["kind"], r["data"], r["mentions"]),
+                         (f"{ep}:r001", "said", {"text": "mail me at [email]", "n": 3}, ["tool:saw"]))
+        self.assertEqual(b.record(ep, "said")["record"], f"{ep}:r002")
+
+    def test_a_record_a_constraint_reads_rechecks_the_commitments(self):
+        g, b = brain()
+        ep = b.open_episode("job")
+        resin = b.commit(ep, "material:resin")["commitment"]
+        oak = b.commit(ep, "material:oak")["commitment"]
+        out = b.record(ep, "sensitivity", mentions=["hazard:fumes"])
+        self.assertEqual(len(out["conflicts"]), 1)
+        c = out["conflicts"][0]
+        self.assertEqual((c["commitment"], c["item"]), (resin["id"], "material:resin"))
+        self.assertIn("hazard:fumes", c["reason"])
+        self.assertNotEqual(oak["id"], c["commitment"])
+        self.assertEqual([x["status"] for x in b.episode(ep)["commitments"]], ["committed", "committed"])
+
+    def test_a_withdrawn_commitment_is_not_a_conflict(self):
+        g, b = brain()
+        ep = b.open_episode("job")
+        b.withdraw(ep, b.commit(ep, "material:resin")["commitment"]["id"])
+        self.assertEqual(b.record(ep, "sensitivity", mentions=["hazard:fumes"])["conflicts"], [])
+
+    def test_a_record_no_constraint_reads_checks_nothing(self):
+        g, b = brain()
+        ep = b.open_episode("job")
+        b.commit(ep, "material:resin")
+        self.assertEqual(b.record(ep, "note", mentions=["hazard:fumes"])["conflicts"], [])
+
+    def test_declined_rejects_the_pending_suggestion(self):
+        g, b = brain()
+        ep = b.open_episode("job")
+        s = b.suggest(ep, "material", MATERIALS)
+        b.record(ep, "declined")
+        e = b.episode(ep)
+        self.assertIsNone(e["pending_suggestion"])
+        self.assertEqual([(x["id"], x["outcome"]) for x in e["suggestions"]], [(s["suggestion"], "rejected")])
+        b.record(ep, "declined")  # nothing pending: only the record
+        self.assertEqual(len(b.episode(ep)["records"]), 2)
+
+    def test_a_repeated_key_replays_and_writes_nothing(self):
+        g, b = brain()
+        ep = b.open_episode("job")
+        first = b.record(ep, "said", data={"text": "hi"}, idempotency_key="r-1")
+        seq = g.seq
+        again = b.record(ep, "said", data={"text": "something else"}, idempotency_key="r-1")
+        self.assertEqual(again, dict(first, replayed=True))
+        self.assertNotIn("replayed", first)
+        self.assertEqual(g.seq, seq)
+        self.assertEqual(len(b.episode(ep)["records"]), 1)
+
+    def test_bad_records_are_refused_and_write_nothing(self):
+        g, b = brain()
+        ep = b.open_episode("job")
+        seq = g.seq
+        for kw in (dict(kind=""), dict(kind="said", data="text"), dict(kind="said", mentions="tool:saw"),
+                   dict(kind="said", mentions=[3])):
+            with self.subTest(**{k: repr(v) for k, v in kw.items()}), self.assertRaises(ValueError):
+                b.record(ep, **kw)
+        self.assertEqual(g.seq, seq)
+
+
+class SuggestTest(unittest.TestCase):
+    def test_vetoed_candidates_are_listed_with_a_reason_and_never_win(self):
+        g, b = brain()
+        ep = b.open_episode("job")
+        b.record(ep, "sensitivity", mentions=["hazard:fumes"])
+        s = b.suggest(ep, "material", MATERIALS)
+        self.assertEqual(winner(s), "material:oak")
+        self.assertEqual([v["item"] for v in s["vetoed"]], ["material:resin"])
+        self.assertIn("safe_air", s["vetoed"][0]["reason"])
+        self.assertEqual([r["item"] for r in s["ranked"]], ["material:oak", "material:pine"])
+
+    def test_without_learning_the_prior_decides(self):
+        g, b = brain()
+        s = b.suggest(b.open_episode("job"), "material", MATERIALS, for_item="tool:saw")
+        self.assertEqual([(r["item"], r["prior"], r["learned"], r["score"]) for r in s["ranked"]],
+                         [("material:resin", 1.0, 0.0, 1.0), ("material:oak", 0.8, 0.0, 0.8),
+                          ("material:pine", 0.5, 0.0, 0.5)])
+        self.assertEqual(s["vetoed"], [])
+
+    def test_learned_weights_from_for_item_add_to_the_prior(self):
+        g, b = brain()
+        g.reinforce("tool:saw", "goes_with", "material:pine", 0.9)
+        s = b.suggest(b.open_episode("job"), "material", MATERIALS, for_item="tool:saw")
+        self.assertEqual(winner(s), "material:pine")
+        self.assertAlmostEqual(s["ranked"][0]["score"], 1.4)
+        other = b.suggest(b.open_episode("job"), "material", MATERIALS, for_item="tool:drill")
+        self.assertEqual(winner(other), "material:resin")
+
+    def test_without_for_item_only_committed_signals_count(self):
+        g, b = brain()
+        g.reinforce("tool:saw", "goes_with", "material:pine", 0.9)
+        g.reinforce("shop:main", "popular", "material:oak", 0.3)
+        s = b.suggest(b.open_episode("job"), "material", MATERIALS)
+        self.assertEqual(winner(s), "material:oak")
+        self.assertAlmostEqual(s["ranked"][0]["learned"], 0.3)
+
+    def test_a_relation_two_signals_share_counts_once(self):
+        g, b = brain()  # `fits` and `misfits` both read tool -goes_with-> material
+        g.reinforce("tool:saw", "goes_with", "material:oak", 0.4)
+        s = b.suggest(b.open_episode("job"), "material", MATERIALS, for_item="tool:saw")
+        oak = next(r for r in s["ranked"] if r["item"] == "material:oak")
+        self.assertAlmostEqual(oak["learned"], 0.4)
+
+    def test_committed_and_rejected_items_are_dropped_withdrawn_ones_come_back(self):
+        g, b = brain()
+        ep = b.open_episode("job")
+        s = b.suggest(ep, "material", MATERIALS)
+        b.record(ep, "declined")                        # resin rejected
+        c = b.commit(ep, "material:oak")["commitment"]  # oak committed
+        self.assertEqual([r["item"] for r in b.suggest(ep, "material", MATERIALS)["ranked"]], ["material:pine"])
+        b.withdraw(ep, c["id"])
+        self.assertEqual([r["item"] for r in b.suggest(ep, "material", MATERIALS)["ranked"]],
+                         ["material:oak", "material:pine"])
+        self.assertEqual(winner(s), "material:resin")
+
+    def test_duplicate_candidates_count_once(self):
+        g, b = brain()
+        s = b.suggest(b.open_episode("job"), "material", MATERIALS + [{"item": "material:oak", "prior": 9.0}])
+        self.assertEqual([r["item"] for r in s["ranked"]], ["material:resin", "material:oak", "material:pine"])
+
+    def test_ties_keep_the_candidates_order(self):
+        g, b = brain()
+        s = b.suggest(b.open_episode("job"), "material", [{"item": "material:pine", "prior": 0.5},
+                                                          {"item": "material:oak", "prior": 0.5}])
+        self.assertEqual(winner(s), "material:pine")
+
+    def test_the_winner_becomes_pending_and_the_previous_pending_lapses(self):
+        g, b = brain()
+        ep = b.open_episode("job")
+        first = b.suggest(ep, "material", MATERIALS, for_item="tool:saw")
+        second = b.suggest(ep, "material", MATERIALS, for_item="tool:saw")
+        e = b.episode(ep)
+        self.assertEqual(e["pending_suggestion"], second["suggestion"])
+        self.assertEqual([(x["id"], x["item"], x["for"], x["need"], x["outcome"]) for x in e["suggestions"]],
+                         [(first["suggestion"], "material:resin", "tool:saw", "material", "lapsed"),
+                          (second["suggestion"], "material:resin", "tool:saw", "material", None)])
+        self.assertEqual(first["suggestion"], f"{ep}:s001")
+
+    def test_with_no_candidate_left_nothing_is_suggested_and_the_pending_one_lapses(self):
+        g, b = brain()
+        ep = b.open_episode("job")
+        first = b.suggest(ep, "material", MATERIALS)
+        b.record(ep, "sensitivity", mentions=["hazard:fumes"])
+        s = b.suggest(ep, "material", [{"item": "material:resin", "prior": 1.0}])
+        self.assertEqual((s["winner"], s["suggestion"], s["ranked"]), (None, None, []))
+        self.assertEqual([v["item"] for v in s["vetoed"]], ["material:resin"])
+        e = b.episode(ep)
+        self.assertIsNone(e["pending_suggestion"])
+        self.assertEqual([x["outcome"] for x in e["suggestions"]], ["lapsed"])
+        self.assertEqual(first["suggestion"], e["suggestions"][0]["id"])
+
+    def test_bad_suggestions_are_refused_and_write_nothing(self):
+        g, b = brain()
+        ep = b.open_episode("job")
+        seq = g.seq
+        for kw in (dict(need="", candidates=MATERIALS), dict(need="material", candidates="material:oak"),
+                   dict(need="material", candidates=[{"prior": 1.0}]),
+                   dict(need="material", candidates=[{"item": "material:ghost", "prior": 1.0}]),
+                   dict(need="material", candidates=[{"item": "material:oak", "prior": "high"}]),
+                   dict(need="material", candidates=[{"item": "material:oak", "prior": float("nan")}]),
+                   dict(need="material", candidates=MATERIALS, for_item="tool:ghost")):
+            with self.subTest(**{k: repr(v) for k, v in kw.items()}), self.assertRaises(ValueError):
+                b.suggest(ep, **kw)
+        self.assertEqual(g.seq, seq)
+
+    def test_a_missing_prior_is_zero(self):
+        g, b = brain()
+        s = b.suggest(b.open_episode("job"), "material", [{"item": "material:oak"}])
+        self.assertEqual(s["ranked"][0]["prior"], 0.0)
+
+
+class CommitTest(unittest.TestCase):
+    def test_a_vetoed_commit_raises_with_a_reason_and_writes_nothing(self):
+        g, b = brain()
+        ep = b.open_episode("job")
+        b.record(ep, "sensitivity", mentions=["hazard:fumes"])
+        seq = g.seq
+        with self.assertRaises(Vetoed) as caught:
+            b.commit(ep, "material:resin", idempotency_key="c-1")
+        self.assertIn("hazard:fumes", caught.exception.reason)
+        self.assertEqual(g.seq, seq)
+        self.assertEqual(b.episode(ep)["commitments"], [])
+        with self.assertRaises(Vetoed):  # a vetoed call stored no key, so it is vetoed again
+            b.commit(ep, "material:resin", idempotency_key="c-1")
+
+    def test_a_commitment_is_kept(self):
+        g, b = brain()
+        ep = b.open_episode("job")
+        c = b.commit(ep, "material:oak", qty=2)
+        self.assertEqual(set(c), {"commitment"})
+        self.assertEqual({k: c["commitment"][k] for k in ("id", "item", "qty", "status", "suggestion")},
+                         {"id": f"{ep}:c001", "item": "material:oak", "qty": 2, "status": "committed",
+                          "suggestion": None})
+        self.assertEqual(b.episode(ep)["commitments"], [c["commitment"]])
+
+    def test_committing_the_pending_item_accepts_it_another_item_leaves_it_pending(self):
+        g, b = brain()
+        ep = b.open_episode("job")
+        s = b.suggest(ep, "material", MATERIALS)
+        b.commit(ep, "material:oak")
+        self.assertEqual(b.episode(ep)["pending_suggestion"], s["suggestion"])
+        c = b.commit(ep, "material:resin")["commitment"]
+        e = b.episode(ep)
+        self.assertEqual((e["pending_suggestion"], e["suggestions"][0]["outcome"]), (None, "accepted"))
+        self.assertEqual(c["suggestion"], s["suggestion"])
+
+    def test_a_repeated_key_replays_and_writes_nothing(self):
+        g, b = brain()
+        ep = b.open_episode("job")
+        first = b.commit(ep, "material:oak", idempotency_key="c-1")
+        seq = g.seq
+        again = b.commit(ep, "material:pine", idempotency_key="c-1")
+        self.assertEqual(again, dict(first, replayed=True))
+        self.assertEqual(g.seq, seq)
+        self.assertEqual([c["item"] for c in b.episode(ep)["commitments"]], ["material:oak"])
+
+    def test_keys_belong_to_their_episode(self):
+        g, b = brain()
+        one, two = b.open_episode("job"), b.open_episode("job")
+        b.commit(one, "material:oak", idempotency_key="k")
+        self.assertNotIn("replayed", b.commit(two, "material:oak", idempotency_key="k"))
+
+    def test_bad_commits_are_refused_and_write_nothing(self):
+        g, b = brain()
+        ep = b.open_episode("job")
+        seq = g.seq
+        for item, qty in (("material:ghost", 1), ("", 1), ("material:oak", 0), ("material:oak", 1.5),
+                          ("material:oak", True), ("material:oak", "2")):
+            with self.subTest(item=item, qty=qty), self.assertRaises(ValueError):
+                b.commit(ep, item, qty=qty)
+        self.assertEqual(g.seq, seq)
+
+
+class WithdrawAndSettleTest(unittest.TestCase):
+    def test_withdraw_marks_the_commitment_once(self):
+        g, b = brain()
+        ep = b.open_episode("job")
+        c = b.commit(ep, "material:oak")["commitment"]
+        b.withdraw(ep, c["id"])
+        seq = g.seq
+        b.withdraw(ep, c["id"])
+        self.assertEqual(g.seq, seq)
+        self.assertEqual([x["status"] for x in b.episode(ep)["commitments"]], ["withdrawn"])
+        with self.assertRaises(KeyError):
+            b.withdraw(ep, f"{ep}:c009")
+
+    def test_settle_each_outcome_and_never_twice(self):
+        for outcome in ("accepted", "rejected", "lapsed"):
+            with self.subTest(outcome=outcome):
+                g, b = brain()
+                ep = b.open_episode("job")
+                s = b.suggest(ep, "material", MATERIALS)
+                b.settle(ep, s["suggestion"], outcome)
+                e = b.episode(ep)
+                self.assertEqual((e["pending_suggestion"], e["suggestions"][0]["outcome"]), (None, outcome))
+                seq = g.seq
+                for again in ("accepted", "rejected", "lapsed"):
+                    with self.assertRaises(AlreadySettled):
+                        b.settle(ep, s["suggestion"], again)
+                self.assertEqual(g.seq, seq)
+
+    def test_settle_replays_a_key_and_refuses_bad_input(self):
+        g, b = brain()
+        ep = b.open_episode("job")
+        s = b.suggest(ep, "material", MATERIALS)
+        first = b.settle(ep, s["suggestion"], "accepted", idempotency_key="s-1")
+        self.assertEqual(b.settle(ep, s["suggestion"], "accepted", idempotency_key="s-1"),
+                         dict(first, replayed=True))
+        with self.assertRaises(KeyError):
+            b.settle(ep, f"{ep}:s009", "accepted")
+        t = b.suggest(ep, "material", MATERIALS)
+        with self.assertRaises(ValueError):
+            b.settle(ep, t["suggestion"], "loved")
+
+
+class EpisodesListTest(unittest.TestCase):
+    def test_filters_by_status_kind_and_props_oldest_first(self):
+        clock = Clock()
+        g, b = brain(clock)
+        ids = []
+        for kind, bench in (("job", "4"), ("visit", "4"), ("job", "5"), ("job", "4")):
+            ids.append(b.open_episode(kind, context={"bench": bench, "shift": "am"}))
+            clock.now += 60
+        self.assertEqual([e["id"] for e in b.episodes()], ids)
+        self.assertEqual([e["id"] for e in b.episodes(kind="job")], [ids[0], ids[2], ids[3]])
+        self.assertEqual([e["id"] for e in b.episodes(kind="job", props={"bench": "4"})], [ids[0], ids[3]])
+        self.assertEqual([e["id"] for e in b.episodes(status="open", props={"bench": "4", "shift": "am"})],
+                         [ids[0], ids[1], ids[3]])
+        self.assertEqual(b.episodes(status="closed"), [])
+        self.assertEqual(b.episodes()[0], b.episode(ids[0]))
+
+    def test_at_most_two_hundred(self):
+        g, b = brain()
+        ids = [b.open_episode("job") for _ in range(205)]
+        self.assertEqual([e["id"] for e in b.episodes()], ids[:200])
 
 
 if __name__ == "__main__":

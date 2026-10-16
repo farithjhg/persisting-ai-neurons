@@ -13,15 +13,21 @@ A constraint and a signal are FACT neurons, so they are curated data, logged, sn
 Standard library only; the brain knows nothing about the use case.
 """
 
+import copy
 import math
 from numbers import Real
 
-from .graph import FACT
+from .graph import EPISODIC, FACT, LEARNED
+from .privacy import mask
 
 CONSTRAINT = "constraint"
 SIGNAL = "signal"
 PATH_HITS_RECORD = "path_hits_record"
 SIGNAL_ON = ("accepted", "rejected", "committed")
+EPISODE = "episode"
+COUNTER = "episodes:counter"  # an EPISODIC neuron holding the next number per kind, so ids are never reused
+OUTCOMES = ("accepted", "rejected", "lapsed")
+LIST_LIMIT = 200
 
 
 def _name(value, what):
@@ -129,3 +135,278 @@ def violations(graph, item, records):
                               "reason": f"{c['id']}: {item}{route}, mentioned by a {c['record']!r} record"})
                 break
     return found
+
+
+
+class Vetoed(Exception):
+    """A commitment a declared constraint forbids; nothing was written."""
+
+    def __init__(self, item, reason):
+        super().__init__(reason)
+        self.item = item
+        self.reason = reason
+
+
+class EpisodeClosed(Exception):
+    """A write to a closed episode, or closing it again with another outcome."""
+
+
+class AlreadySettled(Exception):
+    """Settling a suggestion that already has an outcome."""
+
+
+def _masked(value):
+    if isinstance(value, str):
+        return mask(value)
+    if isinstance(value, dict):
+        return {str(k): _masked(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_masked(v) for v in value]
+    return value
+
+
+def _number(value, what):
+    if isinstance(value, bool) or not isinstance(value, Real) or not math.isfinite(value):
+        raise ValueError(f"{what} must be a finite number, got {value!r}")
+    return float(value)
+
+
+class EpisodeBrain:
+    """The episode API over a brain: open, record, suggest, commit, withdraw, settle, read and list.
+
+    An episode is one EPISODIC neuron; every operation is one logged write to it, so an episode, its idempotency keys
+    and its commitments survive a restart with the brain. Each operation holds the graph's lock."""
+
+    def __init__(self, graph):
+        self.graph = graph
+
+    # ------------------------------------------------------------------ helpers
+
+    def _node(self, ep):
+        n = self.graph.node(ep) if isinstance(ep, str) else None
+        if n is None or n.type != EPISODE or n.layer != EPISODIC:
+            raise KeyError(f"no episode {ep!r}")
+        return n
+
+    def _open(self, ep):
+        n = self._node(ep)
+        if n.props["status"] != "open":
+            raise EpisodeClosed(f"episode {ep} is closed")
+        return n
+
+    def _replay(self, n, key):
+        if key is None:
+            return None
+        if not isinstance(key, str) or not key:
+            raise ValueError(f"idempotency_key must be a non-empty string, got {key!r}")
+        found = n.props["keys"].get(key)
+        return None if found is None else dict(copy.deepcopy(found), replayed=True)
+
+    def _write(self, n, key, result, **changes):
+        if key is not None:
+            changes["keys"] = dict(n.props["keys"], **{key: copy.deepcopy(result)})
+        self.graph.set_props(n.id, **copy.deepcopy(changes))
+        return result
+
+    def _item(self, item, what="item"):
+        if not isinstance(item, str) or not item or self.graph.node(item) is None:
+            raise ValueError(f"{what} must be an existing neuron id, got {item!r}")
+        return item
+
+    @staticmethod
+    def _vetoes(found):
+        return "; ".join(v["reason"] for v in found)
+
+    def _learned(self, candidate, for_item):
+        """Sum of effective LEARNED weights of the declared signals' relations into ``candidate``, each distinct
+        (source, relation) once."""
+        sources = set()
+        for sig in signals(self.graph):
+            src = for_item if sig["on"] in ("accepted", "rejected") else sig["src"]
+            if src is not None:
+                sources.add((src, sig["relation"]))
+        return sum(self.graph.effective_weight(src, rel, candidate, LEARNED) for src, rel in sorted(sources))
+
+    # ------------------------------------------------------------------ writes
+
+    def open_episode(self, kind, context=None, subject=None):
+        _name(kind, "kind")
+        if ":" in kind:
+            raise ValueError(f"kind must not contain ':', got {kind!r}")
+        if context is not None and not isinstance(context, dict):
+            raise ValueError(f"context must be a dict, got {context!r}")
+        if subject is not None:
+            _name(subject, "subject")
+        with self.graph.lock:
+            counter = self.graph.node(COUNTER)
+            if counter is None:
+                counter = self.graph.add_node(COUNTER, "episode_counter", EPISODIC, next={}, opened=0)
+            elif (counter.type, counter.layer) != ("episode_counter", EPISODIC):
+                raise ValueError(f"{COUNTER!r} is a {counter.layer} {counter.type!r} neuron, not the episode counter")
+            n = counter.props["next"].get(kind, 1)
+            while self.graph.node(f"{kind}:{n:04d}") is not None:
+                n += 1
+            ep = f"{kind}:{n:04d}"
+            order = counter.props["opened"] + 1
+            self.graph.set_props(COUNTER, next=dict(counter.props["next"], **{kind: n + 1}), opened=order)
+            self.graph.add_node(ep, EPISODE, EPISODIC, kind=kind, status="open", outcome=None,
+                                opened_at=self.graph.clock(), closed_at=None, subject=subject,
+                                context=_masked(context or {}), order=order, pending_suggestion=None,
+                                suggestions=[], commitments=[], records=[], keys={})
+            return ep
+
+    def record(self, ep, kind, data=None, mentions=(), idempotency_key=None):
+        with self.graph.lock:
+            n = self._open(ep)
+            replayed = self._replay(n, idempotency_key)
+            if replayed is not None:
+                return replayed
+            _name(kind, "record kind")
+            if data is not None and not isinstance(data, dict):
+                raise ValueError(f"data must be a dict, got {data!r}")
+            if isinstance(mentions, (str, bytes)) or not isinstance(mentions, (list, tuple)):
+                raise ValueError(f"mentions must be a list of neuron ids, got {mentions!r}")
+            mentions = [_name(m, "mention") for m in mentions]
+            p = n.props
+            rid = f"{ep}:r{len(p['records']) + 1:03d}"
+            records = p["records"] + [{"id": rid, "kind": kind, "data": _masked(data or {}), "mentions": mentions,
+                                       "at": self.graph.clock()}]
+            changes = {"records": records}
+            conflicts = []
+            if kind in constraint_record_kinds(self.graph):
+                for c in p["commitments"]:
+                    if c["status"] == "committed":
+                        found = violations(self.graph, c["item"], records)
+                        if found:
+                            conflicts.append({"commitment": c["id"], "item": c["item"], "reason": self._vetoes(found)})
+            if kind == "declined" and p["pending_suggestion"] is not None:
+                changes.update(self._settled(p, p["pending_suggestion"], "rejected"))
+            return self._write(n, idempotency_key, {"record": rid, "conflicts": conflicts}, **changes)
+
+    def _settled(self, p, sid, outcome):
+        suggestions = [dict(s, outcome=outcome, settled_at=self.graph.clock()) if s["id"] == sid else s
+                       for s in p["suggestions"]]
+        pending = None if p["pending_suggestion"] == sid else p["pending_suggestion"]
+        return {"suggestions": suggestions, "pending_suggestion": pending}
+
+    def suggest(self, ep, need, candidates, for_item=None):
+        with self.graph.lock:
+            n = self._open(ep)
+            _name(need, "need")
+            if for_item is not None:
+                self._item(for_item, "for_item")
+            if isinstance(candidates, (str, bytes, dict)) or not isinstance(candidates, (list, tuple)):
+                raise ValueError(f"candidates must be a list of {{'item', 'prior'}}, got {candidates!r}")
+            seen, unique = set(), []
+            for cand in candidates:
+                if not isinstance(cand, dict):
+                    raise ValueError(f"a candidate must be a dict, got {cand!r}")
+                item = self._item(cand.get("item"), "candidate item")
+                prior = _number(cand.get("prior", 0.0), "prior")
+                if item not in seen:
+                    seen.add(item)
+                    unique.append((item, prior))
+            p = n.props
+            committed = {c["item"] for c in p["commitments"] if c["status"] == "committed"}
+            rejected = {s["item"] for s in p["suggestions"] if s["outcome"] == "rejected"}
+            ranked, vetoed = [], []
+            for item, prior in unique:
+                if item in committed or item in rejected:
+                    continue
+                found = violations(self.graph, item, p["records"])
+                if found:
+                    vetoed.append({"item": item, "reason": self._vetoes(found)})
+                    continue
+                learned = round(self._learned(item, for_item), 6)
+                ranked.append({"item": item, "prior": prior, "learned": learned, "score": round(prior + learned, 6)})
+            ranked.sort(key=lambda r: -r["score"])  # stable: ties keep the candidates' order
+            changes = {}
+            if p["pending_suggestion"] is not None:
+                changes.update(self._settled(p, p["pending_suggestion"], "lapsed"))
+            suggestions = changes.get("suggestions", p["suggestions"])
+            sid, win = None, None
+            if ranked:
+                win = dict(ranked[0])
+                sid = f"{ep}:s{len(suggestions) + 1:03d}"
+                suggestions = suggestions + [{"id": sid, "need": need, "for": for_item, "item": win["item"],
+                                              "score": win["score"], "outcome": None, "at": self.graph.clock(),
+                                              "settled_at": None}]
+                changes.update(suggestions=suggestions, pending_suggestion=sid)
+            if changes:
+                self._write(n, None, None, **changes)
+            return {"suggestion": sid, "winner": win, "ranked": ranked, "vetoed": vetoed}
+
+    def commit(self, ep, item, qty=1, idempotency_key=None):
+        with self.graph.lock:
+            n = self._open(ep)
+            replayed = self._replay(n, idempotency_key)
+            if replayed is not None:
+                return replayed
+            self._item(item)
+            if isinstance(qty, bool) or not isinstance(qty, int) or qty < 1:
+                raise ValueError(f"qty must be a positive integer, got {qty!r}")
+            p = n.props
+            found = violations(self.graph, item, p["records"])
+            if found:
+                raise Vetoed(item, self._vetoes(found))
+            changes = {}
+            pending = p["pending_suggestion"]
+            accepts = pending is not None and next(s for s in p["suggestions"] if s["id"] == pending)["item"] == item
+            if accepts:
+                changes.update(self._settled(p, pending, "accepted"))
+            commitment = {"id": f"{ep}:c{len(p['commitments']) + 1:03d}", "item": item, "qty": qty,
+                          "status": "committed", "suggestion": pending if accepts else None,
+                          "at": self.graph.clock()}
+            changes["commitments"] = p["commitments"] + [commitment]
+            return self._write(n, idempotency_key, {"commitment": dict(commitment)}, **changes)
+
+    def withdraw(self, ep, commitment_id):
+        with self.graph.lock:
+            n = self._open(ep)
+            commitments = n.props["commitments"]
+            if not any(c["id"] == commitment_id for c in commitments):
+                raise KeyError(f"no commitment {commitment_id!r} in {ep}")
+            if all(c["status"] == "withdrawn" for c in commitments if c["id"] == commitment_id):
+                return None
+            self._write(n, None, None, commitments=[dict(c, status="withdrawn") if c["id"] == commitment_id else c
+                                                     for c in commitments])
+            return None
+
+    def settle(self, ep, suggestion_id, outcome, idempotency_key=None):
+        with self.graph.lock:
+            n = self._open(ep)
+            replayed = self._replay(n, idempotency_key)
+            if replayed is not None:
+                return replayed
+            if outcome not in OUTCOMES:
+                raise ValueError(f"outcome must be one of {OUTCOMES}, got {outcome!r}")
+            s = next((s for s in n.props["suggestions"] if s["id"] == suggestion_id), None)
+            if s is None:
+                raise KeyError(f"no suggestion {suggestion_id!r} in {ep}")
+            if s["outcome"] is not None:
+                raise AlreadySettled(f"{suggestion_id} is already {s['outcome']}")
+            result = {"suggestion": suggestion_id, "outcome": outcome}
+            return self._write(n, idempotency_key, result, **self._settled(n.props, suggestion_id, outcome))
+
+    # ------------------------------------------------------------------- reads
+
+    def _view(self, n):
+        p = copy.deepcopy(n.props)
+        return {"id": n.id, "kind": p["kind"], "status": p["status"], "outcome": p["outcome"],
+                "opened_at": p["opened_at"], "closed_at": p["closed_at"], "subject": p["subject"],
+                "props": p["context"], "pending_suggestion": p["pending_suggestion"],
+                "suggestions": p["suggestions"], "commitments": p["commitments"], "records": p["records"]}
+
+    def episode(self, ep):
+        with self.graph.lock:
+            return self._view(self._node(ep))
+
+    def episodes(self, status=None, kind=None, props=None):
+        """At most LIST_LIMIT episodes in memory, oldest first, filtered by status, kind and context values."""
+        with self.graph.lock:
+            found = [n for n in self.graph.find(type=EPISODE, layer=EPISODIC)
+                     if (status is None or n.props["status"] == status)
+                     and (kind is None or n.props["kind"] == kind)
+                     and all(n.props["context"].get(k) == v for k, v in (props or {}).items())]
+            found.sort(key=lambda n: n.props["order"])
+            return [self._view(n) for n in found[:LIST_LIMIT]]

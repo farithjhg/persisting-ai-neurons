@@ -1,5 +1,5 @@
 State: IN_PROGRESS
-Step: 1/6 — Base: brain-server-task-1@8de3d596eb44c9da05e983a30e78abed4237b621
+Step: 2/6 — Base: brain-server-task-1@8de3d596eb44c9da05e983a30e78abed4237b621
 Previous task (long-term memory needs 5 distinct visits) COMPLETE; its harness files are in git history at 8de3d59.
   PR #4 (brain-server-task-1 -> main) is open.
 Task type: feature. Re-planned on the human's direction ("let's build the brain as a library that could be installed
@@ -48,4 +48,14 @@ Reviewer (step 1): APPROVE (rejections 0/3) with eight minors; applied before co
   states that accepted/rejected signals take no src and that constraints/signals/violations are internal.
 Reviewer (step 1, re-check of the minors): APPROVE; its one minor (signal ids "signal:" and None untested) applied
   in a follow-up commit.
-Next action: step 2 — episodes (tests first).
+Last verify (step 2): 37 new tests in tests/brain/test_episodes.py first failed against an EpisodeBrain stub
+  ("Ran 55 tests ... FAILED (errors=38)", the 19 step-1 tests passing); after the code "Ran 56 tests ... OK" (one more
+  added for the counter neuron guard); full suite "Ran 363 tests ... OK". dod.sh: AC1 clean; it fails only on
+  close_episode ("AC2/AC4 probe crashed: ... no attribute 'close_episode'"), steps 3-4.
+Design notes (step 2): an episode is one EPISODIC neuron (records, suggestions, commitments and idempotency keys in its
+  props), each operation one logged write; ids come from an EPISODIC counter neuron `episodes:counter` and skip ids
+  already taken; learned = sum over distinct (source, relation) pairs of the declared signals; ties keep the
+  candidates' order; a suggest with no candidate left still lapses the pending suggestion.
+Reviewer (step 2): APPROVE (rejections 0/3) with four minors: JSON-safety checked before any write, keys per operation
+  (follow-up commit); close_episode replays its key before the closed check (step 3); quadratic log growth (step 4 note).
+Next action: review step 2, then step 3 — close and learning.
