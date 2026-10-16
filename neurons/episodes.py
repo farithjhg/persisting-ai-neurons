@@ -138,7 +138,6 @@ def violations(graph, item, records):
     return found
 
 
-
 class Vetoed(Exception):
     """A commitment a declared constraint forbids; nothing was written."""
 

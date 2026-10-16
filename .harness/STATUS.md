@@ -1,4 +1,4 @@
-State: IN_PROGRESS
+State: COMPLETE
 Step: 6/6 — Base: brain-server-task-1@8de3d596eb44c9da05e983a30e78abed4237b621
 Previous task (long-term memory needs 5 distinct visits) COMPLETE; its harness files are in git history at 8de3d59.
   PR #4 (brain-server-task-1 -> main) is open.
@@ -102,4 +102,16 @@ Last verify (step 6): dod.sh failed first on "DOD FAIL: ADR-0001 isn't accepted"
   "Built so far" and the README link: "DOD PASS"; full suite "Ran 390 tests ... OK".
 Reviewer (step 6): APPROVE (rejections 0/3) with four minors (ADR wording on what the human accepted, the exact
   error mapping, the suggestion id format, a stale "T8 waits for the ADR"), applied in a follow-up commit.
-Next action: review step 6, then the final review on the full diff vs Base.
+Step 6 follow-up (staged for the final review): the ADR no longer says the amendment was accepted with the record
+  (it records the approved plan's direction; the owner confirms its text in the PR review), the error mapping follows
+  the design's table and leaves the ValueError split to T8, ids written <episode>:s<nnn>, the stale "T8 waits for
+  the ADR" reworded.
+Final review (full diff vs Base 8de3d59): "VERDICT: APPROVE". AC1-AC5 met; nothing from Base weakened (one import
+  line in tests/brain/test_store.py re-added with EventLog); the waiter untouched; stdlib only; "Ran 390 tests ... OK",
+  brain-only "Ran 162 tests ... OK"; dod.sh "DOD PASS". Its minors applied before this commit: the README says ids
+  stay unique only while the episodes:counter neuron is kept; the top-level README says the amendment awaits the
+  owner's PR review; blank lines. Left as is: the ADR's Deciders line still names the EA (the Approved line says no
+  EA sign-off is recorded).
+Last verify (final): `bash .harness/dod.sh` -> "DOD PASS".
+Next action: none in this task. For the human: review the PR, including the ADR amendment's text; tag v0.1.0 after
+  it merges. Next task: the HTTP wrapper over the library (T8).

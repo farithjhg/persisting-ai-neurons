@@ -663,5 +663,5 @@ to `docs/BRAIN_INDEPENDENCE.md`; effort is in working days for one developer who
 | T10 | The study tutor over HTTP (change 12), with subjects and `summarize` | T4, T5, T8 | 2–3 | `tests/tutor/` passes with no brain change in the same commit |
 | T11 | **`neurons/README.md` built in 0.1.0.** Documentation (change 13): `neurons/README.md`, the top-level README brain-first, the design validation note | T10 | 0.5–1 | `neurons/README.md` builds the fake use case of `tests/brain/` end to end and the top-level README's quick start runs as written |
 
-About 21–30 days in total. T6 and T7 can run alongside T2–T5; T8 waits for the ADR. The first user-visible outcome
+About 21–30 days in total. T6 and T7 can run alongside T2–T5. T8 no longer waits for the ADR, which is accepted; it is the next task, a thin wrapper over the library. The first user-visible outcome
 comes with T4: the waiter choosing pairing or popularity from experience rather than by a fixed rule.

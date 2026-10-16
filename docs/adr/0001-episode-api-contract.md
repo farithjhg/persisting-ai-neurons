@@ -3,8 +3,9 @@
 - Date: 2026-10-15
 - Status: accepted
 - Deciders: Farith Heras (project owner, acting tech lead), Nextlane EA
-- Approved: 2026-10-16, by Farith Heras, project owner ("I accept ADR-0001"), with the library-first amendment
-  below. No separate EA sign-off is recorded.
+- Approved: 2026-10-16, by Farith Heras, project owner ("I accept ADR-0001"), given when approving the plan of the
+  library task. No separate EA sign-off is recorded. The library-first amendment below records the direction of that
+  approved plan; the owner reviews its final text in the pull request before it merges.
 - Guardrail rule: ARCH-DEC-01 (BLOCK)
 
 ## Context
@@ -97,8 +98,9 @@ HTTP behind a TLS terminator, no horizontal scaling.
 
 ## Library-first amendment
 
-- Date: 2026-10-16. Accepted together with this record, on the project owner's direction: "let's build the brain as a
-  library that could be installed in any project from GitHub".
+- Date: 2026-10-16. It records the direction the project owner gave ("let's build the brain as a library that could
+  be installed in any project from GitHub") and the plan they approved for it (`.harness/PLAN.md`, step 6, in the
+  library task). Its final text is confirmed by the owner's review of the pull request, not yet given.
 
 **What changes.** The decision above stands, apart from the order and the primary form:
 
@@ -107,10 +109,12 @@ HTTP behind a TLS terminator, no horizontal scaling.
   changelog and stability policy (`neurons/README.md`).
 - The **HTTP mapping becomes a thin wrapper over the library**, built as the next task, for non-Python clients. The
   first of these is the ai-waiter-pro backend, written in Node.js. The wrapper maps the library's operations to the
-  routes in `docs/BRAIN_SERVER_DESIGN.md` and its errors to status codes:
-  - `ValueError` maps to 400 or 422;
-  - `KeyError` maps to 404;
-  - `Vetoed`, `EpisodeClosed` and `AlreadySettled` map to 409.
+  routes in `docs/BRAIN_SERVER_DESIGN.md` and its errors to the status codes of the design's error table:
+  - `KeyError` (an unknown episode, suggestion or commitment) maps to 404;
+  - `Vetoed`, `EpisodeClosed` and `AlreadySettled` map to 409;
+  - `ValueError` covers several rows of that table: a malformed field maps to 400, and a candidate, `for_item` or
+    item naming a neuron that doesn't exist maps to 422. An idempotency key reused for another operation has no
+    row yet. The wrapper task (T8) fixes the exact mapping, telling the cases apart before it calls the library.
 
   It adds the brain token, the request limits and the logging. It adds no behaviour the library lacks. An MCP server
   (`docs/PLATFORM.md`, roadmap item 6) is another wrapper of the same kind.
@@ -130,7 +134,7 @@ It does not implement tasks and `advance` (T2), the resolution memory (T4), the 
 Where it differs from the design document:
 
 - **Episode storage.** Records, suggestions and commitments are kept on the episode neuron rather than as neurons of
-  their own, and a suggestion's id is `<episode>:s<n>`.
+  their own, and a suggestion's id is `<episode>:s<nnn>` (a record's `<episode>:r<nnn>`, a commitment's `<episode>:c<nnn>`).
 - **Withdrawal.** `withdraw` is an operation of its own.
 - **Idempotency keys** are kept for the episode's lifetime rather than 24 hours. A key belongs to one operation.
 - **Closed episodes.** A write to a closed episode raises `EpisodeClosed` even when it repeats a key; only
