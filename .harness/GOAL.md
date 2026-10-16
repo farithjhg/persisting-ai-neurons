@@ -1,19 +1,22 @@
 # Goal
 
-Build the first usable slice of the brain server's episode API (`docs/BRAIN_SERVER_DESIGN.md`, T1/T3/T8 subset):
-any use case, in-process or over HTTP, opens an episode, records what happens, asks for suggestions that the brain's
-declared constraints have already filtered, commits to actions the brain can veto, and closes with an outcome the
-brain learns from once. Built transport-independent, so a later task can run the same handler on AWS Lambda.
+Make the brain a library any Python project can install from GitHub
+(`pip install "neurons @ git+https://github.com/farithjhg/persisting-ai-neurons@v0.1.0"`). It carries the first usable
+slice of the episode API (`docs/BRAIN_SERVER_DESIGN.md`, the T1/T3 subset, in-process). A use case opens an episode,
+records what happens, asks for suggestions the brain's declared constraints have already filtered, commits to actions
+the brain can veto, and closes with an outcome the brain learns from once.
 
 ## Scope
 
 May change:
-- New `neurons/episodes.py` (declared constraints and signals, episodes, the Python contract), new `neurons/server.py`
-  (transport-independent HTTP handler plus a standard-library server), `neurons/store.py` (snapshot `format` key),
-  `neurons/graph.py` and `neurons/__init__.py` only if the contract needs it
+- New `neurons/episodes.py` (declared constraints and signals, episodes, the Python contract); `neurons/store.py`
+  (the snapshot `format` key); `neurons/__init__.py` (exports, `__version__`); `neurons/graph.py` only if the contract
+  needs it
+- `pyproject.toml` (packaging metadata); new `neurons/README.md` (the library's own README: install, quick start,
+  API, stability policy); new `neurons/CHANGELOG.md`; a `LICENSE` only with the human's choice of license
 - New tests under `tests/brain/` (fake domains only, no waiter import)
-- `docs/EPISODE_API.md` (new: how to use it, with curl examples), `docs/adr/0001-episode-api-contract.md` (status and
-  a deployment amendment), `docs/BRAIN_SERVER_DESIGN.md` (mark what this task built), `README.md` (a link)
+- `docs/adr/0001-episode-api-contract.md` (status and a library-first amendment), `docs/BRAIN_SERVER_DESIGN.md`
+  (mark what this task built), `README.md` (a link)
 
 Must not change:
 - The waiter: everything under `waiter_brain/`, `simulate.py`, `demo.py`; every existing test (none removed, renamed or
@@ -23,8 +26,10 @@ Must not change:
 
 - Tasks and `advance` (T2), the resolution memory and `advice` (T4), agenda rules, the waiter moved onto the contract
   (T9), the tutor over HTTP (T10), the admin API over a brain (T7)
-- Deployment: a Lambda adapter, a DynamoDB/S3 store, Bedrock, AgentCore (follow-up tasks; the ADR amendment records the
-  direction and its preconditions)
+- The HTTP episode API (T8): the next task, a thin wrapper over this library (what the Node.js backend will call)
+- Deployment: a Lambda adapter, a DynamoDB/S3 store, Bedrock, AgentCore (follow-up tasks; the ADR amendment records
+  the direction and its preconditions)
+- Publishing to PyPI; creating the `v0.1.0` tag (the human tags after the PR merges)
 - The `path_misses_fact` and `reply_omits_fact` constraint shapes; the "rejected when another item of the same kind is
   committed" rule (a `declined` record rejects)
 
@@ -68,26 +73,14 @@ Python contract, `neurons.episodes`:
   - A repeated `idempotency_key` returns the first result with `"replayed": True` and writes nothing. Keys are stored
     with the episode, so they survive restarts.
 
-HTTP, `neurons.server`:
-- `make_app(brains, lock_timeout=2.0)`, with `brains = {name: (graph, token)}`, and
-  `handle(app, method, path, headers, body)` → `(status, headers, body_bytes)`: the transport-independent seam.
-  `serve(app, host, port)` runs it on the standard library.
-- Routes: those of `docs/BRAIN_SERVER_DESIGN.md` "HTTP mapping" minus `advance`, plus
-  `POST /v1/brains/{brain}/episodes/{id}/commitments/{cid}/withdraw`.
-- Every route, `/v1/health` included, needs `Authorization: Bearer <token>`, compared in constant time. The status
-  codes:
-
-| Status | When |
-|---|---|
-| 401 | missing or wrong token |
-| 403 | the brain has no token configured |
-| 404 | unknown brain or episode |
-| 409 | closed episode, vetoed commit, settled suggestion, close with another outcome |
-| 413 | body over 64 KB, or more than 200 candidates |
-| 422 | candidates or mentions naming missing neurons |
-| 503 | lock not acquired within `lock_timeout`; sends `Retry-After` |
-
-  Errors are `{"error", "code"}`. The `Idempotency-Key` header maps to `idempotency_key`.
+Library, `neurons`:
+- Distribution `neurons`, version `0.1.0`, `neurons.__version__ == "0.1.0"`, no runtime dependencies,
+  `requires-python >= 3.10`, the package's readme `neurons/README.md`.
+- The wheel contains only `neurons/`: no waiter, no tests, no harness files.
+- `from neurons import ...` exports `EpisodeBrain`, `Vetoed`, `EpisodeClosed`, `AlreadySettled`,
+  `declare_constraint`, `declare_signal`, plus what it exports today.
+- Every ```python block of `neurons/README.md` runs, in order, with exit code 0 in a fresh virtual environment that
+  installed the package from the repository path, from a directory outside the repository.
 - The snapshot carries `"format": 1`. `open_brain` treats an absent format as 1 and refuses any other value.
 
 ## Acceptance criteria
@@ -99,17 +92,15 @@ HTTP, `neurons.server`:
    next winner over the Malbec's higher prior, and the evidence counts three episodes. A declined-then-committed item
    learns as accepted, and a lapsed suggestion teaches nothing. Close is idempotent with the same outcome and refused
    with another.
-3. **HTTP is safe to call from another system.** Through `handle`, with no socket:
-   - A visit runs end to end.
-   - A missing token gives 401, a brain without a token 403, and an unknown brain 404.
-   - A vetoed commit gives 409, too many candidates or too big a body 413, and an unknown mention 422.
-   - A busy lock gives 503 with `Retry-After`.
-   - A repeated `Idempotency-Key` commit is replayed once.
+3. **Installable and usable from another project.** The package installs into a fresh virtual environment from the
+   repository path (what `pip install git+https://...` builds). Its wheel holds only `neurons/`, it has no dependencies,
+   its version is 0.1.0 everywhere, and the README's quick start runs as written outside the repository: it builds a
+   small use case with a constraint and a signal, runs two episodes, and shows the veto and the learning.
 4. **It survives restarts.** An episode continues after a restart, and its idempotency keys still replay. Ids are
    never reused. The snapshot says `"format": 1`, and an unknown format is refused.
 5. **Nothing weakened, documented.**
    - Every test from the base commit still exists and passes, and the suite grows.
    - `waiter_brain/`, `simulate.py` and `demo.py` are unchanged and still run.
    - The brain stays standard-library only.
-   - `docs/EPISODE_API.md` documents the routes.
-   - ADR-0001 says `Status: accepted` (only with the human's explicit acceptance) and has a deployment amendment.
+   - `neurons/README.md` documents installing from GitHub and the public API with its stability policy.
+   - ADR-0001 says `Status: accepted` (only with the human's explicit acceptance) and has a library-first amendment.

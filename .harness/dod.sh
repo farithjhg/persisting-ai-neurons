@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Definition of Done: the first usable slice of the episode API (in-process contract + HTTP), transport-independent.
+# Definition of Done: the brain as a library installable from GitHub, with the first usable slice of the episode API.
 set -uo pipefail
 cd "${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel)}"
 BASE=8de3d596eb44c9da05e983a30e78abed4237b621
@@ -46,7 +46,6 @@ try:
     from neurons import FACT, LEARNED, Graph, compact, open_brain
     from neurons.episodes import (AlreadySettled, EpisodeBrain, EpisodeClosed, Vetoed, declare_constraint,
                                   declare_signal)
-    from neurons.server import handle, make_app
 except Exception as exc:
     print(f"DOD FAIL: import: {exc!r}"); sys.exit(1)
 DAY = 86400.0
@@ -162,63 +161,6 @@ def ac2():
     check(g2.edge("item:ribeye", "pairs_with", s2["winner"]["item"], LEARNED) is None, "a lapsed suggestion taught something")
 probe("AC2", ac2)
 
-# AC3: HTTP through handle(), no socket
-def call(app, method, path, body=None, token="secret", key=None, raw=None):
-    headers = {"Authorization": f"Bearer {token}"} if token else {}
-    if key:
-        headers["Idempotency-Key"] = key
-    data = raw if raw is not None else (json.dumps(body).encode() if body is not None else b"")
-    status, hdrs, out = handle(app, method, path, headers, data)
-    return status, hdrs, (json.loads(out) if out else None)
-def ac3():
-    c = Clock(); g = seed(Graph(clock=c))
-    app = make_app({"main": (g, "secret")}, lock_timeout=0.05)
-    check(call(app, "GET", "/v1/health", token=None)[0] == 401, "health answered without a token")
-    check(call(app, "GET", "/v1/health", token="wrong")[0] == 401, "a wrong token was accepted")
-    st, _, body = call(app, "GET", "/v1/health")
-    check(st == 200 and body == {"ok": True}, f"health with the token: {st} {body}")
-    noauth = make_app({"main": (seed(Graph(clock=c)), None)})
-    check(call(noauth, "GET", "/v1/brains/main")[0] == 403, "a brain without a token didn't answer 403")
-    check(call(app, "GET", "/v1/brains/nope")[0] == 404, "an unknown brain didn't answer 404")
-    st, _, ep = call(app, "POST", "/v1/brains/main/episodes", {"kind": "visit", "context": {"table": "7"}})
-    check(st == 201 and ep and ep.get("id"), f"open over HTTP: {st} {ep}")
-    eid = (ep or {}).get("id", "visit:0001")
-    base = f"/v1/brains/main/episodes/{eid}"
-    check(call(app, "POST", f"{base}/record", {"kind": "declares_allergy", "mentions": ["allergen:nuts"]})[0] == 200, "record over HTTP")
-    st, _, err = call(app, "POST", f"{base}/commit", {"item": "item:brownie"})
-    check(st == 409 and err and err.get("error") and err.get("code"), f"a vetoed commit over HTTP: {st} {err}")
-    st1, _, b1 = call(app, "POST", f"{base}/commit", {"item": "item:sorbet"}, key="idem-1")
-    st2, _, b2 = call(app, "POST", f"{base}/commit", {"item": "item:sorbet"}, key="idem-1")
-    check(st1 == 200 and st2 == 200 and (b2 or {}).get("replayed") is True, f"Idempotency-Key not replayed: {st2} {b2}")
-    st, _, e = call(app, "GET", base)
-    check(st == 200 and len(e["commitments"]) == 1, f"GET episode after an idempotent commit: {st} {e}")
-    many = [{"item": "item:sorbet", "prior": 0.1}] * 201
-    check(call(app, "POST", f"{base}/suggest", {"need": "dessert", "candidates": many})[0] == 413, "201 candidates didn't answer 413")
-    check(call(app, "POST", f"{base}/record", raw=b'{"kind": "said", "data": {"text": "' + b"x" * 70000 + b'"}}')[0] == 413,
-          "a 70 KB body didn't answer 413")
-    check(call(app, "POST", f"{base}/record", {"kind": "said", "mentions": ["item:unicorn"]})[0] == 422, "an unknown mention didn't answer 422")
-    st, _, lst = call(app, "GET", "/v1/brains/main/episodes?status=open&props.table=7")
-    check(st == 200 and [x["id"] for x in lst["episodes"]] == [eid], f"list with filters: {st} {lst}")
-    st, _, s = call(app, "POST", f"{base}/suggest", {"need": "drink", "for": "item:ribeye", "candidates": WINES})
-    check(st == 200 and s["winner"] and s["suggestion"], f"suggest over HTTP: {st} {s}")
-    st, _, _ = call(app, "POST", f"{base}/suggestions/{s['suggestion']}", {"outcome": "lapsed"})
-    check(st == 200, f"settle over HTTP: {st}")
-    check(call(app, "POST", f"{base}/suggestions/{s['suggestion']}", {"outcome": "lapsed"})[0] == 409, "settling twice didn't answer 409")
-    st, _, out = call(app, "POST", f"{base}/close", {"outcome": "paid"})
-    check(st == 200 and "learned" in out, f"close over HTTP: {st} {out}")
-    check(call(app, "POST", f"{base}/close", {"outcome": "abandoned"})[0] == 409, "closing with another outcome didn't answer 409")
-    held = threading.Event(); release = threading.Event()
-    def hold():
-        with g.lock:
-            held.set(); release.wait(2)
-    t = threading.Thread(target=hold); t.start(); held.wait(2)
-    try:
-        st, hdrs, _ = call(app, "GET", base)
-        check(st == 503 and any(k.lower() == "retry-after" for k in hdrs), f"a busy lock answered {st} {hdrs}")
-    finally:
-        release.set(); t.join()
-probe("AC3", ac3)
-
 # AC4: restarts and the snapshot format
 def ac4():
     d = tempfile.mkdtemp(prefix="dod-"); c = Clock()
@@ -256,16 +198,61 @@ if problems:
     print("DOD FAIL:\n  " + "\n  ".join(problems)); sys.exit(1)
 PY
 
-# 4. Suite green and grown; the waiter's scripts still run; documentation and the ADR.
+# 4. AC3: the package installs into a fresh virtual environment and its README's examples run outside the repository.
+REPO=$(pwd)
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
+python3 -m venv "$WORK/venv" || fail "can't create a virtual environment"
+"$WORK/venv/bin/pip" install -q "$REPO" >"$WORK/pip.log" 2>&1 || fail "pip install from the repository failed: $(tail -3 "$WORK/pip.log")"
+( cd "$WORK" && "$WORK/venv/bin/python" -I - "$REPO" ) <<'PY' || exit 1
+import importlib.metadata as md, os, re, subprocess, sys
+repo = sys.argv[1]
+problems = []
+import neurons
+here = os.path.dirname(neurons.__file__)
+if here.startswith(repo):
+    problems.append(f"neurons was imported from the repository ({here}), not the installed package")
+dist = md.distribution("neurons")
+if dist.version != "0.1.0" or getattr(neurons, "__version__", None) != "0.1.0":
+    problems.append(f"version: dist {dist.version}, neurons.__version__ {getattr(neurons, '__version__', None)}")
+if dist.requires:
+    problems.append(f"runtime dependencies: {dist.requires}")
+tops = {f.parts[0] for f in dist.files}
+if tops - {"neurons", f"neurons-{dist.version}.dist-info"}:
+    problems.append(f"the wheel holds more than neurons/: {sorted(tops)}")
+for name in ("EpisodeBrain", "Vetoed", "EpisodeClosed", "AlreadySettled", "declare_constraint", "declare_signal",
+             "Graph", "open_brain", "compact", "mask"):
+    if not hasattr(neurons, name):
+        problems.append(f"`from neurons import {name}` fails")
+readme = os.path.join(repo, "neurons", "README.md")
+if not os.path.exists(readme):
+    problems.append("neurons/README.md doesn't exist")
+else:
+    text = open(readme, encoding="utf-8").read()
+    for needed in ("git+https://github.com/farithjhg/persisting-ai-neurons", "EpisodeBrain", "Semantic Versioning"):
+        if needed not in text:
+            problems.append(f"neurons/README.md doesn't mention {needed!r}")
+    blocks = re.findall(r"```python\n(.*?)```", text, re.S)
+    if not blocks:
+        problems.append("neurons/README.md has no ```python example")
+    else:
+        run = subprocess.run([sys.executable, "-I", "-c", "\n".join(blocks)], capture_output=True, text=True,
+                             cwd=os.getcwd(), timeout=120)
+        if run.returncode != 0:
+            problems.append(f"the README's examples fail outside the repository: {run.stderr.strip()[-400:]}")
+if problems:
+    print("DOD FAIL (package):\n  " + "\n  ".join(problems)); sys.exit(1)
+PY
+
+# 5. Suite green and grown; the waiter's scripts still run; documentation and the ADR.
 out=$(python3 -m unittest discover -s tests -t tests 2>&1 | tail -3)
 echo "$out" | grep -q "^OK" || fail "tests are not green: $out"
 n=$(echo "$out" | grep -oE "Ran [0-9]+" | grep -oE "[0-9]+")
 [ "${n:-0}" -gt 307 ] || fail "the suite didn't grow: ${n:-0} tests (base 307)"
 python3 simulate.py >/dev/null 2>&1 || fail "simulate.py fails"
 python3 demo.py >/dev/null 2>&1 || fail "demo.py fails"
-[ -f docs/EPISODE_API.md ] && grep -q "/v1/brains/" docs/EPISODE_API.md || fail "docs/EPISODE_API.md doesn't document the routes"
 grep -q "^- Status: accepted" docs/adr/0001-episode-api-contract.md || fail "ADR-0001 isn't accepted"
-grep -qi "deployment amendment" docs/adr/0001-episode-api-contract.md || fail "ADR-0001 has no deployment amendment"
-grep -q "EPISODE_API.md" README.md || fail "README.md doesn't link docs/EPISODE_API.md"
+grep -qi "library-first amendment" docs/adr/0001-episode-api-contract.md || fail "ADR-0001 has no library-first amendment"
+grep -q "neurons/README.md" README.md || fail "README.md doesn't link neurons/README.md"
 
 echo "DOD PASS"
