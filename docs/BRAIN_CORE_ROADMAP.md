@@ -1,177 +1,164 @@
-# Memory core roadmap
+# Brain core roadmap
 
-A memory core for AI coding agents: it keeps the reasoning behind a project (decisions, rationale, alternatives
-rejected, open questions, conventions), links it to the code it explains, and serves it to any agent over MCP.
+One brain core that gives customer-facing AI agents a memory that persists, learns from every conversation, and
+never lets learning break a hard rule. It serves two products:
 
-## The goal, and what it isn't
+1. **AI Waiter Pro** (`farithjhg/ai-waiter-pro`, `farithjhg/ai-waiter-pro-backend-api`): the restaurant SaaS.
+2. **An e-commerce customer support chatbot.**
 
-The README's opening problem: code is saved with Git, but the thinking that produced it is lost when the agent's
-session ends. The memory core keeps that thinking, so the next session (or the next agent, or the next person)
-starts from it.
+This repository's virtual waiter is the prototype that proved the brain's design (193 tests). It stays as the
+brain's reference use case and regression suite.
 
-It is a memory, not an intelligence. Claude (or any agent) does the reasoning; the core remembers, links, ranks,
-forgets and can always say where a memory came from. It does not train a language model of its own.
+## What the brain adds to each product
+
+The products keep their own LLM (AI Waiter Pro uses Genkit with Gemini), their own UI and their own database
+(Firestore). The brain sits beside them and does what an LLM call can't do on its own:
+
+| Brain capability | AI Waiter Pro | E-commerce support chatbot |
+|---|---|---|
+| **Facts** (source of truth, never changed by learning) | Menu, ingredients, allergens, pairings, per restaurant | Catalogue, stock rules, return, shipping and warranty policies, per store |
+| **Hard rules that beat learning** (checked before every suggestion and action) | Never suggest or accept a dish with a declared allergen; cancel conflicting dishes when an allergy comes late | Never promise a refund or discount outside policy; never reveal another customer's order; hand over to a person when the rules say so |
+| **Episodes** (one conversation, with its outcome) | A table's visit, from QR scan to payment | A support conversation, from first message to resolved, escalated or abandoned |
+| **Learning from outcomes** (Hebbian weights with decay) | What sells, what pairs, what guests accept or decline. Today `popularity` is `Math.random() * 100` (`src/ai/conversation-manager.ts:179` in ai-waiter-pro) | Which answers resolve which issues, which products cause which problems, which questions have no good answer yet |
+| **Memory across episodes** (with consent and forgetting) | A returning guest's allergies and favourites | A customer's previous orders, tickets and how they were resolved |
+| **Proactive moves** (the agenda) | Check back, refill, offer dessert, offer the bill | Follow up an unresolved ticket, confirm a fix worked |
+| **Audit and forgetting** | Why the waiter suggested a dish; forget a guest on request | Why the bot answered as it did; forget a customer on request |
+
+## The shape: a brain service with a typed client
+
+Both products are TypeScript (Next.js, Node/Express) on Firebase; the brain is Python. So the brain is a
+**service with an HTTP API**, not a library the products import:
+
+```
+ AI Waiter Pro (Next.js, Genkit)      E-commerce chatbot
+        │  TypeScript client                │
+        └───────────────┬───────────────────┘
+                        ▼
+            Brain service (HTTP API, one brain per tenant:
+            a restaurant or a store; API keys per tenant)
+                        │
+            neurons/ core library (Python): graph, event log,
+            constraints, episodes, learning, agenda, orchestrator
+                        │
+            usecases/waiter/      usecases/support/
+```
+
+The core stays a Python library inside the service, so this repository's tests keep running against it directly.
+The products call the service at four moments: **sync facts** (menu or catalogue changes), **check** (may I
+suggest or do this?), **record** (what happened in the conversation), **close** (the outcome, which drives
+learning). The products' LLM still does the understanding; the brain receives structured events, so it needs no
+language understanding of its own.
 
 ## Where it stands
 
-The engine from the waiter prototype carries over: neurons and synapses in three layers (fact, episodic,
-learned), an append-only event log with snapshots and replay, cold storage, decay, pruning, forgetting, masking of
-personal data and an awareness report. 193 tests cover it.
+From `docs/BRAIN_INDEPENDENCE.md`: of 19 requirements for an independent brain, 1 is implemented, 7 partial, 8
+coupled to the waiter and 3 missing. The engine (graph, layers, event log, snapshots, decay, cold storage,
+forgetting, masking) is reusable; importing it loads the waiter, learning and proactive moves are the waiter's,
+episodes must be visits, and the allergen rule lives in the graph core.
 
-What's missing for this goal:
+That review's 13 changes are the backbone of this roadmap, with three adjustments for these two products:
 
-- **It can't be used without the waiter.** Importing the graph loads the waiter (`docs/BRAIN_INDEPENDENCE.md`).
-- **No model of a project's thinking.** There are no decision, rationale, alternative, open-question or
-  convention neurons, no link from a memory to the code it explains, and no lifecycle (proposed, accepted,
-  superseded).
-- **No way for an agent to reach it.** There is an HTTP admin API, but no MCP server and no capture from commits,
-  pull requests or agent sessions.
-- **Exact lookups only.** `graph.find` matches properties exactly (`waiter_brain/graph.py:265`). There is no search
-  by meaning and no fitting of context to a token budget.
-- **Nothing measures whether memory helps.**
-
-## Where AI-NEURON fits
-
-[AI-NEURON](https://ai-neuron.org/) (AGPLv3, v1.3.0 per its site, Rust) is a local index of a codebase's
-*structure* for coding agents: filesystem watching, AST parsing, content hashing, SQLite with FTS5, context files
-(`CLAUDE.md`, `.cursorrules`) and five MCP tools (`get_project_context`, `search_symbols`, `get_impact_graph`,
-`get_symbol_info`, `get_file_content`), plus a loop guard and an activity digest.
-
-It does **not** solve this goal on its own. Its site describes what the code *is* (symbols, impact of a change),
-not *why* it is that way: there is no way described to record a decision, its rationale or the alternatives
-rejected, and nothing on learning, provenance, lifecycle or forgetting. On 2026-10-15 its GitHub link
-(`github.com/vishalkudmethe/ai-neuron`) returned 404, so none of this could be checked against its code, and its
-performance claims have no published benchmarks.
-
-So the two are complementary: AI-NEURON (or any symbol index) answers "what is this code and what does it touch";
-the memory core answers "why is it like this, what was tried, what is still open". The core only needs a stable
-*code anchor* (file, symbol, commit, content hash) to link a memory to code. Phase 1 builds a minimal anchor with
-Python's `ast` and Git, so there's no dependency on AI-NEURON; an adapter to it, or to another index, can come later.
-Check the AGPLv3 terms before linking its code into the core rather than calling it as a separate MCP server.
-
-## Rules that hold in every phase
-
-- **What a person accepted beats what was inferred.** An accepted decision is a fact; a summary or a learned
-  weight never overrides it. Inferred memories enter as candidates and are reviewed.
-- **Every memory says where it came from:** agent, session, commit, pull request or person, and when.
-- **Superseded, not overwritten.** A changed decision links to the one it replaces, so the history of the thinking
-  survives.
-- **Secrets and personal data never enter.** Captured text is masked before it is stored, as guest messages are
-  today, and forgetting removes a memory everywhere.
-- **The core stays small.** Standard library plus SQLite; embeddings are an optional plug-in with a fallback.
-- **Measure before changing ranking or learning.** Every such change runs against the evaluation set first.
+- **The second use case is the e-commerce support chatbot,** not the study tutor (change 12).
+- **Generic language understanding (change 9) is dropped.** Both products already classify intent with their own
+  LLM and send the brain structured events.
+- **A service API and a TypeScript client are added,** because the products can't import Python.
 
 ## Phases
 
 | Phase | Name | Starts after | Effort (days) |
 |---|---|---|---|
 | 0 | Split out the core | — | 2–3 (reviewed) |
-| 1 | The project memory model | 0 | 10–14 |
-| 2 | MCP server and capture | 1 | 8–12 |
-| 3 | Evaluation | 2 | 5–8 |
-| 4 | Search by meaning and context budget | 3 | 6–9 |
-| 5 | Learning from use | 4 | 7–11 |
-| 6 | Team service | 2 | 10–14 |
-| | **Total, one developer** | | **48–71** |
+| 1 | Hard rules at brain level | 0 | 3–4 (reviewed) |
+| 2 | Purpose, episodes and learning as the use case's data | 1 | 6–7 (reviewed) |
+| 3 | Brain service API and TypeScript client | 2 | 6–9 |
+| 4 | AI Waiter Pro on the brain | 3 | 6–10 |
+| 5 | E-commerce support on the brain | 3 | 6–10 |
+| 6 | Proactive moves, customer memory and measured learning | 4 | 7–11 |
+| | **Total, one developer** | | **36–54** |
 
-- **First version an agent can use:** after phase 2, 20–29 days.
-- **Measured first version:** after phase 3, 25–37 days.
-- **With two developers,** phase 6 runs beside phases 3–5: about 38–57 days.
-
-Phase 0's estimate is changes 1 and 2 of the reviewed plan in `docs/BRAIN_INDEPENDENCE.md`. Phases 1–6 are first
-estimates and each gets a code-level review before it starts.
+- **AI Waiter Pro gets the brain after phase 4:** 23–33 days.
+- **Both products on the brain after phase 5:** 29–43 days.
+- Phases 0–2 come from the reviewed plan in `docs/BRAIN_INDEPENDENCE.md`; phases 3–6 are first estimates and each
+  gets a code-level review before it starts. Phase 5 can't be reviewed until the chatbot's repository is known.
 
 ### Phase 0. Split out the core
 
-Changes 1 and 2 of `docs/BRAIN_INDEPENDENCE.md`: brain tests on a fake domain, and a `neurons/` package (graph,
-store, privacy) that imports nothing from the waiter, with re-export shims so the waiter and its 193 tests run
-unchanged.
-
-The other changes from that review are no longer done up front. Each is pulled in when the memory core needs it:
-generic episodes (change 5) in phase 1, learning from outcome signals and the generic orchestrator (changes 6, 7) in
-phase 5, constraints at brain level, the admin API over a brain and the waiter on the contract (changes 3, 10, 11)
-in phase 6. Dropped: the agenda engine, generic natural-language understanding and the study tutor (changes 8, 9,
-12). Agents write structured records over MCP, and the coding-agent memory is the real second use case.
+Changes 1 and 2 of the independence review: brain tests on a fake domain, and a `neurons/` package (graph, store,
+privacy) that imports nothing from the waiter, with re-export shims so the 193 tests run unchanged.
 
 - **Done when:** `neurons/` imports no waiter module (checked by a test); the full suite passes unchanged.
 - **Risk:** low.
 
-### Phase 1. The project memory model
+### Phase 1. Hard rules at brain level
 
-The coding-agent use case, in `usecases/project_memory/`.
+Change 3: constraints checked at four moments (suggesting, acting, something changed, replying), one guarded way
+to record a suggestion, and protected relations stored as facts. The allergen guard becomes the waiter's
+constraint, unchanged. This is the brain's main promise to both products, so it comes first.
 
-- **Neuron types:** decision, rationale, alternative (considered and rejected, with why), open question,
-  convention, and session (an agent's working session, as a generic episode).
-- **Lifecycle:** proposed, accepted, superseded (linked to its replacement), dropped.
-- **Code anchors:** file, symbol, commit and content hash, built with Python's `ast` and Git. When an anchor's
-  content changes, the memories linked to it are flagged for review.
-- **Provenance:** author (agent or person), session, commit or pull request, time.
-- **Done when:** the history of this repository's own design decisions (`docs/DESIGN_VALIDATION.md`, the reviews)
-  is recorded as memories anchored to the code, and a code change flags the right memories as possibly stale.
-- **Risk:** medium. The model is the product; getting the types wrong is costly later. Validate it on this
-  repository before building on it.
+- **Done when:** the safety, allergy-greeting and kitchen tests pass unchanged, and breaking each constraint
+  moment on purpose makes a safety test fail.
+- **Risk:** high (allergy safety). The unchanged safety suite is the acceptance test.
 
-### Phase 2. MCP server and capture
+### Phase 2. Purpose, episodes and learning as the use case's data
 
-- **MCP tools:** `record_decision`, `record_question`, `supersede`, `search_memory`, `context_for` (the memories
-  relevant to the files or task at hand), `explain` (why a symbol is as it is), `open_questions`.
-- **Capture:** commits, pull request descriptions, `CLAUDE.md` and agent session transcripts become *candidate*
-  memories; a person accepts, edits or drops them.
-- **Claude Code hooks:** at session end, propose candidate decisions from the session; at session start, inject
-  the accepted decisions and open questions for the files in play.
-- **Done when:** a Claude Code session on this repository records a decision over MCP, and a fresh session gets it
-  back unprompted when it touches the same code.
-- **Risk:** medium. Capture can flood the memory with noise; the review queue and phase 3 keep it in check.
+Changes 4, 5, 6 and 7: goal, role, tasks and outcome signals as neurons; generic episodes (open, record, commit,
+close, pending suggestions that lapse); learning that asks the use case what an episode's outcome teaches; the
+orchestrator over any episode kind. Change 10 (admin API over a brain) folds into phase 3, change 11 (the waiter on
+the contract) into phase 4.
 
-### Phase 3. Evaluation
+- **Done when:** a fake use case with two tasks, one constraint and one signal runs on the brain with no waiter
+  code; `demo.py`'s five nights give identical learned weights before and after.
+- **Risk:** medium; the persistence, crash and customer-agent tests cover it.
 
-- **An evaluation set from this repository:** questions about past decisions ("why is consolidation once per
-  visit?") with the expected memories.
-- **Metrics:** retrieval precision and recall, tokens of context injected, how often an agent repeats an approach
-  that was already rejected, how often a stale memory is served.
-- **Versioned learned layer** with rollback, and replay of recorded sessions against a candidate ranking.
-- **Done when:** a metrics report runs in CI, and a deliberately worse ranking is caught.
-- **Risk:** low.
+### Phase 3. Brain service API and TypeScript client
 
-### Phase 4. Search by meaning and context budget
+- **Tenants:** one brain per restaurant or store, isolated on disk, with API keys per tenant (the products already
+  scope integrations by restaurant).
+- **Endpoints:** sync facts; check a suggestion or action; open, record and close an episode; ranked suggestions;
+  explain a decision; forget a customer; the existing admin and awareness routes.
+- **TypeScript client** published for the products, with types generated from the API schema.
+- **Hosting:** a container next to the products (Cloud Run fits their Google/Firebase setup); decided in the
+  phase's review.
+- **Done when:** a TypeScript test opens an episode, is refused an unsafe suggestion, closes the episode, and sees
+  the learned weights change; two tenants can't see each other's data.
+- **Risk:** medium. Tenant isolation and keys are security work; covered by tests that try to cross tenants.
 
-- **Search:** TF-IDF in the standard library, and an optional embedding plug-in.
-- **Ranking:** relevance to the task, link to the code in play, lifecycle (accepted first), freshness, and
-  provenance.
-- **Context budget:** pick the memories that fit a token budget, as summaries with links to the full record.
-- **Done when:** the evaluation set improves on phase 3's baseline within the same token budget.
-- **Risk:** low to medium.
+### Phase 4. AI Waiter Pro on the brain
 
-### Phase 5. Learning from use
+- **Fact sync:** menu, ingredients and allergens from Firestore into the restaurant's brain on every change.
+- **Hard rules:** Genkit's order and suggestion tools ask the brain before suggesting or accepting a dish.
+- **Learning:** episodes recorded from the conversation; popularity and pairings come from the brain's learned
+  layer instead of `Math.random()`.
+- **Done when:** ai-waiter-pro's own tests pass, an allergen-unsafe suggestion is refused end to end, and
+  recommendations change after simulated visits.
+- **Risk:** medium. It touches the live product's ordering path; behind a per-restaurant feature flag.
 
-- **Usage signals:** a memory that is served and used is reinforced; one served and ignored fades (the Hebbian
-  weights and decay the core already has, via changes 6 and 7 of the independence review).
-- **Confidence:** counts behind every learned weight; ranking uses the uncertainty.
-- **Lessons:** recurring patterns across sessions (for example "this kind of change keeps breaking the crash tests")
-  proposed as candidate conventions.
-- **Contradictions:** a new decision that conflicts with an accepted one is flagged before it is accepted.
-- **Done when:** the evaluation set improves again, and nothing learned overrides an accepted decision.
-- **Risk:** medium. Shadow mode first.
+### Phase 5. E-commerce support on the brain
 
-### Phase 6. Team service
+`usecases/support/`: catalogue and policies as facts; constraints for refunds, discounts, privacy and handover;
+support conversations as episodes; outcome signals (resolved, escalated, reopened, abandoned); then the chatbot's
+integration through the TypeScript client.
 
-- **SQLite backend** behind the same event-log contract; the crash and replay tests are its acceptance test.
-- **Many projects and people:** one brain per project, linked projects, access control, a shared memory that
-  syncs.
-- **Forgetting and redaction on request,** for a memory, a session or a person.
-- **The rest of the independence work:** constraints at brain level, the admin API over a brain, and the waiter on
-  the contract (changes 3, 10, 11), so the waiter stays a working second use case.
-- **Done when:** two people's agents share one project memory with access control, and the waiter suite passes on
-  the new backend.
-- **Risk:** medium.
+- **Done when:** the support use case runs with no brain change (the proof the brain is generic), an out-of-policy
+  refund is refused, and answers that resolve issues rank higher after simulated conversations.
+- **Risk:** medium; depends on the chatbot's codebase.
+
+### Phase 6. Proactive moves, customer memory and measured learning
+
+- **Agenda engine** (change 8): the waiter's proactive moves and the chatbot's follow-ups as use-case rules.
+- **Customer memory across episodes,** with consent, masking and forgetting on request.
+- **Measured learning:** acceptance and resolution rates per cycle; counts and confidence behind learned weights;
+  exploration over safe candidates so new dishes and answers get a fair chance; rollback of a bad learning cycle.
+- **Done when:** both products show their metrics in the awareness report, and a deliberately bad learning rule is
+  caught and rolled back.
+- **Risk:** medium; shadow mode before switching.
 
 ## Not planned
 
-- **Training a language model of its own.** Claude does the understanding; a local model only makes sense for
-  offline use, cost or latency, and none of those is a requirement now.
-- **A code-structure index of our own beyond anchors.** That is AI-NEURON's ground (or another index's); the core
-  links to it.
-- **More waiter features.** The waiter is frozen as the second use case and regression suite.
+- **A language model of the brain's own.** The products' LLMs understand; the brain remembers, checks and learns.
+- **Generic language understanding in the brain** (change 9 of the independence review).
+- **The study tutor** (change 12); the support chatbot is the second use case.
+- **A memory product for coding agents.** Explored on this branch and set aside: it isn't what the two products need.
 
 ## How each phase runs
 
