@@ -1,9 +1,10 @@
 # ADR-0001: The episode API contract and the event schema of the brain server
 
 - Date: 2026-10-15
-- Status: proposed
+- Status: accepted
 - Deciders: Farith Heras (project owner, acting tech lead), Nextlane EA
-- Approved: pending
+- Approved: 2026-10-16, by Farith Heras, project owner ("I accept ADR-0001"), with the library-first amendment
+  below. No separate EA sign-off is recorded.
 - Guardrail rule: ARCH-DEC-01 (BLOCK)
 
 ## Context
@@ -93,3 +94,67 @@ HTTP behind a TLS terminator, no horizontal scaling.
 - T10 (the tutor over HTTP) needing a brain change: the contract is wrong; reopen before T8 ships to anyone else.
 - A `/v2/` being proposed: this record is superseded by the ADR that introduces it.
 - Date: 2027-04-15 at the latest, six months after this record, whatever has happened.
+
+## Library-first amendment
+
+- Date: 2026-10-16. Accepted together with this record, on the project owner's direction: "let's build the brain as a
+  library that could be installed in any project from GitHub".
+
+**What changes.** The decision above stands, apart from the order and the primary form:
+
+- The **Python library is the primary form** of the episode API: the `neurons` package, installed from a git tag
+  (`pip install "neurons @ git+https://github.com/farithjhg/persisting-ai-neurons@v0.1.0"`), with its own README,
+  changelog and stability policy (`neurons/README.md`).
+- The **HTTP mapping becomes a thin wrapper over the library**, built as the next task, for non-Python clients. The
+  first of these is the ai-waiter-pro backend, written in Node.js. The wrapper maps the library's operations to the
+  routes in `docs/BRAIN_SERVER_DESIGN.md` and its errors to status codes:
+  - `ValueError` maps to 400 or 422;
+  - `KeyError` maps to 404;
+  - `Vetoed`, `EpisodeClosed` and `AlreadySettled` map to 409.
+
+  It adds the brain token, the request limits and the logging. It adds no behaviour the library lacks. An MCP server
+  (`docs/PLATFORM.md`, roadmap item 6) is another wrapper of the same kind.
+- Alternative 1 ("library only, no server") was rejected as the *only* form. The amendment makes the library the
+  *first* form; it is still not the only one.
+
+**What 0.1.0 implements.** The first usable slice of T1 and T3, in-process:
+
+- `declare_constraint` with the `path_hits_record` shape only, and `declare_signal`.
+- `open_episode`, `record`, `suggest`, `commit`, `withdraw`, `settle`, `close_episode`, `episode` and `episodes`.
+- Idempotency keys that persist with the episode.
+- The snapshot's `"format": 1`, which the design had placed in T8.
+
+It does not implement tasks and `advance` (T2), the resolution memory (T4), the `path_misses_fact` and
+`reply_omits_fact` shapes, or `props` on writing operations.
+
+Where it differs from the design document:
+
+- **Episode storage.** Records, suggestions and commitments are kept on the episode neuron rather than as neurons of
+  their own, and a suggestion's id is `<episode>:s<n>`.
+- **Withdrawal.** `withdraw` is an operation of its own.
+- **Idempotency keys** are kept for the episode's lifetime rather than 24 hours. A key belongs to one operation.
+- **Closed episodes.** A write to a closed episode raises `EpisodeClosed` even when it repeats a key; only
+  `close_episode` replays after the close.
+
+Each difference is documented in `neurons/README.md`. A change to any of them is a breaking change under the
+library's stability policy.
+
+**Deployment direction.** Each item is a follow-up task, not part of this record's scope:
+
+- **A container per brain first.** One process owns one brain directory, which keeps the one-writer rule the store
+  relies on.
+- **AWS Lambda only after a store built for it.** That means a DynamoDB (or S3) store with conditional writes on the
+  event `seq` and one writer per brain. Lambda's concurrent instances and its ephemeral disk break both assumptions of
+  today's file store.
+- **Amazon Bedrock** for the use cases' own LLM calls (understanding, replies). The brain makes none.
+- **AgentCore Runtime and Gateway** for a conversational agent built on a use case:
+  - The agent may call the brain's read and suggest operations through the gateway.
+  - A `commit` goes only through the use case's backend, so a model can never commit past a veto.
+  - AgentCore Memory may hold conversation recall. It does not replace the brain's facts, constraints or learned
+    weights.
+
+**Revisit triggers added.** Any of these reopens this amendment:
+
+- a request to run the brain on Lambda or with more than one writer;
+- a second non-Python client needing an operation the library lacks;
+- the first 1.0 release of the library.

@@ -216,6 +216,7 @@ class DeclarationsPersistTest(unittest.TestCase):
 MATERIALS = [{"item": "material:resin", "prior": 1.0}, {"item": "material:oak", "prior": 0.8},
              {"item": "material:pine", "prior": 0.5}]
 
+
 def shop_on(g):
     """The workshop use case seeded into a brain on disk (``shop`` builds one in memory)."""
     seed(g)
@@ -225,7 +226,6 @@ def shop_on(g):
     declare_signal(g, "misfits", on="rejected", relation="goes_with", delta=-0.3)
     declare_signal(g, "stocked", on="committed", relation="popular", delta=0.1, src="shop:main")
     return g
-
 
 
 def shop(clock=None):

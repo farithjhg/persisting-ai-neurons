@@ -33,15 +33,20 @@ The repository is private, so pip needs credentials for GitHub. Use either of th
   pip install "neurons @ git+ssh://git@github.com/farithjhg/persisting-ai-neurons.git@v0.1.0"
   ```
 
-- **HTTPS with a token**: a fine-grained personal access token with read access to this repository's contents, given
-  to git rather than written into the URL. In CI, put the token in a secret and configure git with it for the job:
+- **HTTPS with a token**: a fine-grained personal access token with read access to this repository's contents. (The
+  `GITHUB_TOKEN` that GitHub Actions provides can't read another private repository.) Keep it in a CI secret, for
+  example `NEURONS_TOKEN`, and hand it to git for the one command only (git 2.31 or later), so it is never written to
+  `~/.gitconfig`:
 
   ```
-  git config --global url."https://x-access-token:${GITHUB_TOKEN}@github.com/".insteadOf "https://github.com/"
-  pip install "neurons @ git+https://github.com/farithjhg/persisting-ai-neurons@v0.1.0"
+  GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.https://x-access-token:${NEURONS_TOKEN}@github.com/.insteadOf" \
+      GIT_CONFIG_VALUE_0="https://github.com/" \
+      pip install "neurons @ git+https://github.com/farithjhg/persisting-ai-neurons@v0.1.0"
   ```
 
-  Never commit a token in `requirements.txt` or a Dockerfile. A token in a URL ends up in logs and image layers.
+  In a Docker build, pass the token as a BuildKit secret (`RUN --mount=type=secret,id=neurons_token ...`) rather than
+  as a build argument or an `ENV`. Never commit a token in `requirements.txt` or a Dockerfile: a token in a URL or a
+  layer ends up in logs and images.
 
 From a local checkout: `pip install /path/to/persisting-ai-neurons`.
 
@@ -110,7 +115,7 @@ disk.add_node("drink:tea", "drink", FACT)
 brain = EpisodeBrain(disk)
 ep = brain.open_episode("visit")
 first = brain.commit(ep, "drink:tea", idempotency_key="order-1")
-disk.log.close()
+disk.log.close()                                           # close a brain before another process opens it
 
 disk = open_brain(directory)                               # a restart
 brain = EpisodeBrain(disk)
@@ -144,8 +149,8 @@ Everything below is importable from `neurons`.
 | `declare_constraint(graph, id, paths, record)` | the neuron id | `paths` is a list of relation lists, e.g. `[["contains", "has_allergen"]]`. `id` is the neuron id; `constraint:` is prefixed when missing. Declaring again replaces the rule. |
 | `declare_signal(graph, id, on, relation, delta, src=None)` | the neuron id | `on` is `accepted`, `rejected` or `committed`. `delta` is a finite non-zero number. A `committed` signal needs an existing `src`; an `accepted`/`rejected` one takes none (it learns from the suggestion's `for`). `signal:` is prefixed when missing. |
 | `EpisodeBrain(graph)` | | The episode API over a brain. |
-| `open_episode(kind, context=None, subject=None)` | `"<kind>:<nnnn>"` | Ids are never reused, even after restarts or archiving. Strings in `context` are masked (card numbers, phone numbers, email addresses). |
-| `record(ep, kind, data=None, mentions=(), idempotency_key=None)` | `{"record", "conflicts"}` | Strings in `data` are masked. When a constraint reads `kind`, every open commitment is re-checked, and each conflict is returned as `{"commitment", "item", "reason"}`. `kind="declined"` settles the pending suggestion as rejected. |
+| `open_episode(kind, context=None, subject=None)` | `"<kind>:<nnnn>"` | Ids are never reused, even after restarts or archiving. String values in `context` are masked (card numbers, phone numbers, email addresses); keys are kept as given. |
+| `record(ep, kind, data=None, mentions=(), idempotency_key=None)` | `{"record", "conflicts"}` | String values in `data` are masked. When a constraint reads `kind`, every open commitment is re-checked, and each conflict is returned as `{"commitment", "item", "reason"}`. `kind="declined"` settles the pending suggestion as rejected. |
 | `suggest(ep, need, candidates, for_item=None)` | `{"suggestion", "winner", "ranked", "vetoed"}` | `candidates` is `[{"item", "prior"}]`. Drops items already committed or rejected in the episode. Lists the vetoed ones as `{"item", "reason"}`. Ranks the rest by prior + learned (ties keep the candidates' order). The winner becomes the pending suggestion and the previous one lapses. With no candidate left, `winner` and `suggestion` are `None`. |
 | `commit(ep, item, qty=1, idempotency_key=None)` | `{"commitment"}` | Raises `Vetoed` (with `.reason`) and writes nothing. Accepts the pending suggestion when it names the same item. |
 | `withdraw(ep, commitment_id)` | `None` | The commitment's status becomes `withdrawn`. |
@@ -183,7 +188,8 @@ for `committed` ones.
   fresh snapshot and empties the log.
 - The snapshot carries `"format": 1`. A snapshot without one is read as format 1, and any other value is refused with
   `ValueError` rather than misread.
-- One process writes to a brain directory at a time.
+- One process writes to a brain directory at a time. Close a brain with `graph.log.close()` before another process
+  opens the directory; `graph.log` is part of the public API for that.
 
 **Known limits in 0.1.0.**
 - A close is at most once: it writes the outcome and its plan, then applies the reinforcements. A crash between the

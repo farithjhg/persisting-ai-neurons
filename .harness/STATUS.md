@@ -1,5 +1,5 @@
 State: IN_PROGRESS
-Step: 5/6 — Base: brain-server-task-1@8de3d596eb44c9da05e983a30e78abed4237b621
+Step: 6/6 — Base: brain-server-task-1@8de3d596eb44c9da05e983a30e78abed4237b621
 Previous task (long-term memory needs 5 distinct visits) COMPLETE; its harness files are in git history at 8de3d59.
   PR #4 (brain-server-task-1 -> main) is open.
 Task type: feature. Re-planned on the human's direction ("let's build the brain as a library that could be installed
@@ -97,4 +97,9 @@ Last verify (step 5): tests/brain/test_packaging.py (a fresh venv builds the whe
 Reviewer (step 5): APPROVE (rejections 0/3) with six minors, applied in the step 6 diff: the skip needs a connection
   error, the token recipe (a PAT secret, no token left in ~/.gitconfig or an image layer), closing a brain documented,
   "string values" are masked, the CHANGELOG names neurons/README.md, blank lines in test_episodes.py.
-Next action: review step 5, then step 6 — the ADR amendment and docs.
+Last verify (step 6): dod.sh failed first on "DOD FAIL: ADR-0001 isn't accepted" (after steps 1-5); after the ADR's
+  status (accepted on the human's word, 2026-10-16: "I accept ADR-0001"), its library-first amendment, the design's
+  "Built so far" and the README link: "DOD PASS"; full suite "Ran 390 tests ... OK".
+Reviewer (step 6): APPROVE (rejections 0/3) with four minors (ADR wording on what the human accepted, the exact
+  error mapping, the suggestion id format, a stale "T8 waits for the ADR"), applied in a follow-up commit.
+Next action: review step 6, then the final review on the full diff vs Base.

@@ -43,8 +43,8 @@ class PackagingTest(unittest.TestCase):
                                capture_output=True, text=True, timeout=300)
         if built.returncode != 0:
             shutil.rmtree(cls.work, ignore_errors=True)
-            if re.search(r"No matching distribution found for setuptools|Could not find a version that satisfies|"
-                         r"NewConnectionError|ProxyError|Temporary failure in name resolution", built.stderr):
+            if re.search(r"NewConnectionError|ProxyError|Temporary failure in name resolution|Network is unreachable|"
+                         r"Connection refused|ConnectTimeoutError", built.stderr):
                 raise unittest.SkipTest(f"no network to fetch the build backend: {built.stderr.strip()[-300:]}")
             raise AssertionError(f"building the wheel failed: {built.stderr[-800:]}")
         cls.wheel = os.path.join(cls.dist, os.listdir(cls.dist)[0])

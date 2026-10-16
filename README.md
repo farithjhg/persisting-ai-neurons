@@ -19,8 +19,8 @@ It's a design-validation prototype: the aim is to prove the design covers everyt
 ## Quick start
 
 ```
-python3 -m unittest discover -s tests -t tests    # 307 tests
-python3 -m unittest discover -s tests/brain -t tests  # the 79 brain-only tests, no waiter involved
+python3 -m unittest discover -s tests -t tests    # 390 tests
+python3 -m unittest discover -s tests/brain -t tests  # the 162 brain-only tests, no waiter involved
 python3 simulate.py                               # four customer agents dine, then the brain sleeps on it
 python3 demo.py                                   # five nights of service with restarts and learning
 ```
@@ -331,7 +331,7 @@ and an allergy named in the same message is always declared.
 
 ## Validated scenarios
 
-Every scenario below is checked by an automated test (`python3 -m unittest discover -s tests -t tests`, 307 tests). Important rules were also checked by deliberately breaking them: the suite fails each time.
+Every scenario below is checked by an automated test (`python3 -m unittest discover -s tests -t tests`, 390 tests). Important rules were also checked by deliberately breaking them: the suite fails each time.
 
 ### End-to-end: customer agents dining (`tests/test_customer.py`, `simulate.py`)
 
@@ -613,13 +613,15 @@ Four customer agents scan the QR code and dine from arrival to payment. Latest `
   - Tables with several diners: seats, per-person allergies, split bills.
   - Returning-customer memory, which needs consent.
 
+The brain is an installable library: see [neurons/README.md](neurons/README.md) to install `neurons` from GitHub and use its episode API (declared constraints and signals, episodes the brain vetoes and learns from) in any Python project.
+
 See [docs/DESIGN_VALIDATION.md](docs/DESIGN_VALIDATION.md) for the design rationale, the decisions taken and every bug the prototype caught.
 
 See [docs/PLATFORM.md](docs/PLATFORM.md) for the goal and scope of the brain platform: what it is (and is not), the six-part brain definition, the rule types, the three reference use cases and the roadmap.
 
 See [docs/BRAIN_INDEPENDENCE.md](docs/BRAIN_INDEPENDENCE.md) for a review of whether the brain is an independent module with its own goal, and the changes needed to reuse it beyond the waiter. Its first two changes are done: the brain is the `neurons` package, importable and tested on its own.
 
-See [docs/BRAIN_SERVER_DESIGN.md](docs/BRAIN_SERVER_DESIGN.md) for the design of the brain server: the episode API through which any use case, in-process or over HTTP, opens an episode, records what happens, asks for suggestions, commits and closes; and the resolution memory, what the brain learns from how a request was solved. The API contract is a one-way door recorded in [docs/adr/0001-episode-api-contract.md](docs/adr/0001-episode-api-contract.md) (status: proposed).
+See [docs/BRAIN_SERVER_DESIGN.md](docs/BRAIN_SERVER_DESIGN.md) for the design of the brain server: the episode API through which any use case, in-process or over HTTP, opens an episode, records what happens, asks for suggestions, commits and closes; and the resolution memory, what the brain learns from how a request was solved. The API contract is a one-way door recorded in [docs/adr/0001-episode-api-contract.md](docs/adr/0001-episode-api-contract.md) (status: accepted, with a library-first amendment).
 
 See [docs/DESIGN_AUDIT.md](docs/DESIGN_AUDIT.md) for a requirement-by-requirement audit of the code against the original design proposal, and the prioritised list of changes it recommends. Changes 1 (masking personal data) and 2 (the staff channel with kitchen tickets) are implemented.
 
@@ -630,6 +632,9 @@ neurons/            the brain: standard library only, no use-case imports (pypro
   graph.py          neurons, synapses, layers, CRUD, activity, snapshots
   store.py          event log, snapshot, compaction, cold storage, wake-up
   privacy.py        masking of card numbers, phone numbers and email addresses
+  episodes.py       declared constraints and signals; the episode API (EpisodeBrain)
+  README.md         the library's own README: install, quick start, API, stability policy
+  CHANGELOG.md      what each release changed
 waiter_brain/       the virtual waiter: one use case of the brain
   graph.py          } re-exports of the neurons modules, kept so existing imports work
   store.py          }
@@ -649,7 +654,7 @@ waiter_brain/       the virtual waiter: one use case of the brain
   staff.py          staff API: kitchen tickets and alerts
 simulate.py         seat customer agents and print a service report
 demo.py             five nights of service with restarts
-tests/              307 tests; tests/brain/ are the 79 brain-only ones on a fake domain
+tests/              390 tests; tests/brain/ are the 162 brain-only ones on a fake domain
 docs/DESIGN_VALIDATION.md
 docs/DESIGN_AUDIT.md
 docs/BRAIN_INDEPENDENCE.md

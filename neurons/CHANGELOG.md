@@ -16,7 +16,7 @@ First release as an installable library.
   - The errors `Vetoed`, `EpisodeClosed` and `AlreadySettled`.
 - `neurons.__version__`.
 - The snapshot's `"format": 1`. `open_brain` reads a snapshot without a format as format 1 and refuses any other value.
-- This README, with install instructions, a quick start, the API and the stability policy, as the package's long
+- `neurons/README.md`, with install instructions, a quick start, the API and the stability policy, as the package's long
   description.
 
 ### Already present before this release

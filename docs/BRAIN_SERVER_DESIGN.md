@@ -38,8 +38,33 @@ design that later tasks implement.
   `request -solved_by-> resolution`, reinforced from the request's outcome and the use case's signals and decayed
   like every learned weight. `suggest` consults it only to pick the strategy; constraints run after it and never read
   it; it holds ids and types only.
-- **The one-way door** is the public shape of the episode API and the on-disk event schema. The ADR records it with
-  `Status: proposed`; the HTTP implementation starts only once the ADR is accepted.
+- **The one-way door** is the public shape of the episode API and the on-disk event schema. The ADR records it, now
+  `Status: accepted` with a library-first amendment: the Python library is the primary form and the HTTP mapping a
+  thin wrapper over it, built next.
+
+## Built so far
+
+`neurons` 0.1.0 (`neurons/README.md`, `neurons/episodes.py`) implements the first usable slice of T1 and T3,
+in-process. It covers:
+
+- `declare_constraint` (the `path_hits_record` shape) and `declare_signal`, as FACT neurons;
+- `open_episode`, `record`, `suggest`, `commit`, `withdraw`, `settle`, `close_episode`, `episode` and `episodes`;
+- idempotency keys that persist with the episode;
+- learning once per episode from the declared signals, with evidence counting;
+- the snapshot's `"format": 1`.
+
+Not built yet: tasks and `advance` (T2), the resolution memory (T4), the other two constraint shapes, `props` on
+writing operations, the waiter on the contract (T9) and the HTTP mapping (T8, next).
+
+Where the library differs from this document:
+
+- **Episode storage.** Records, suggestions and commitments live on the episode neuron, not as neurons of their own.
+- **Withdrawal.** `withdraw` is an operation of its own.
+- **Idempotency keys** last for the episode's lifetime, not 24 hours, and a key belongs to one operation.
+- **Closed episodes.** A write to a closed episode raises even when it repeats a key.
+
+The ADR's amendment lists these differences, and they are documented in `neurons/README.md`. Sections below describe
+the full design; where they disagree with the library, the library and its README are what is built.
 
 ## Context
 
@@ -587,7 +612,7 @@ summarised here with where they are handled; the two not shown above are given i
 
 | Rule | Tier | Handled |
 |---|---|---|
-| ARCH-DEC-01, one-way door (public API shape, event schema) | BLOCK | `docs/adr/0001-episode-api-contract.md`, `Status: proposed`; the HTTP implementation (T8) waits for acceptance |
+| ARCH-DEC-01, one-way door (public API shape, event schema) | BLOCK | `docs/adr/0001-episode-api-contract.md`, `Status: accepted` (2026-10-16) with the library-first amendment; T8 becomes a thin wrapper over the library |
 | ARCH-SEC-01, unauthenticated endpoint | BLOCK | per-brain bearer token on every route including health; 403 when none is configured (Episode API, "Authentication") |
 | ARCH-SEC-03, plaintext sensitive data | BLOCK | localhost or a TLS terminator; encrypted disk (Episode API, "Authentication") |
 | ARCH-SEC-04, PII in a new store without purpose and retention | BLOCK | ids and types only; purpose, decay, pruning and deletion stated (Resolution memory, "Decay, pruning and forgetting") |
@@ -626,17 +651,17 @@ to `docs/BRAIN_INDEPENDENCE.md`; effort is in working days for one developer who
 
 | # | Task | Builds on | Effort | Done when |
 |---|---|---|---|---|
-| T1 | Constraints as data (change 3): `neurons/constraints.py` with the three rule shapes, `neurons/suggest.py` with the reserved suggestion type, the allergen rule seeded by the waiter with both paths, protections as data | this task | 3–4 | `tests/test_safety.py` and the kitchen and allergy-greeting tests pass unchanged; breaking each rule shape on purpose fails a safety test; a test seeds a LEARNED edge on a fact relation and shows the evaluator never follows it |
+| T1 | **Partly built in `neurons` 0.1.0: the `path_hits_record` shape and the evaluator.** Constraints as data (change 3): `neurons/constraints.py` with the three rule shapes, `neurons/suggest.py` with the reserved suggestion type, the allergen rule seeded by the waiter with both paths, protections as data | this task | 3–4 | `tests/test_safety.py` and the kitchen and allergy-greeting tests pass unchanged; breaking each rule shape on purpose fails a safety test; a test seeds a LEARNED edge on a fact relation and shows the evaluator never follows it |
 | T2 | Purpose as data (change 4): goal, role, task and signal neurons; `advance` through `next` edges; a knowledge upgrade turning `stage:*` into tasks | T1 | 2–3 | the customer-agent simulations give the same transcripts |
-| T3 | Generic episodes (change 5) with `open`, `advance`, `record`, `commit`, `close`, `settle`, `props`, reserved record kinds, idempotency keys | T2 | 2–3 | restarts mid-episode and replayed logs behave as today; the persistence and crash tests pass |
+| T3 | **Partly built in `neurons` 0.1.0: episodes without tasks or `advance`.** Generic episodes (change 5) with `open`, `advance`, `record`, `commit`, `close`, `settle`, `props`, reserved record kinds, idempotency keys | T2 | 2–3 | restarts mid-episode and replayed logs behave as today; the persistence and crash tests pass |
 | T4 | Learning from declared signals (change 6) and the resolution memory: request, strategy and resolution neurons, `solved_by`, strategy choice in `suggest`, advice in responses | T3 | 3–4 | learned `pairs_with`/`popular` weights after `demo.py`'s five nights are identical to today's; a new test shows a strategy overtaking another after rejections, and `tests/test_safety.py:36` still passes with a saturated memory |
 | T5 | Orchestrator and agenda for any episode (changes 7, 8), including request neurons in pruning and awareness | T4 | 2–2.5 | the orchestrator and proactive tests pass; awareness reports request patterns |
 | T6 | Generic understanding (change 9) | T1 | 2–3 | zero changes in the before/after intent diff over every test string |
 | T7 | Admin API over a brain, per brain (change 10) | T1 | 0.5–1 | admin tests pass with `/v1/brains/{brain}/admin/...` and the old routes as aliases |
-| T8 | The HTTP episode API: routes, brain token, errors, idempotency store, limits, health, logging, `format` key in the snapshot | T3, T7, ADR accepted | 3–4 | a test client runs a visit end to end over HTTP with a declined and a lapsed suggestion, replays an idempotent commit, and is refused without the token |
+| T8 | **Next, as a thin wrapper over the library (the snapshot `format` key is already built).** The HTTP episode API: routes, brain token, errors, idempotency store, limits, health, logging, `format` key in the snapshot | T3, T7, ADR accepted | 3–4 | a test client runs a visit end to end over HTTP with a declined and a lapsed suggestion, replays an idempotent commit, and is refused without the token |
 | T9 | The waiter on the contract (change 11), in-process | T1–T7 | 1–2 | full suite, `simulate.py` and `demo.py` give the same results |
 | T10 | The study tutor over HTTP (change 12), with subjects and `summarize` | T4, T5, T8 | 2–3 | `tests/tutor/` passes with no brain change in the same commit |
-| T11 | Documentation (change 13): `neurons/README.md`, the top-level README brain-first, the design validation note | T10 | 0.5–1 | `neurons/README.md` builds the fake use case of `tests/brain/` end to end and the top-level README's quick start runs as written |
+| T11 | **`neurons/README.md` built in 0.1.0.** Documentation (change 13): `neurons/README.md`, the top-level README brain-first, the design validation note | T10 | 0.5–1 | `neurons/README.md` builds the fake use case of `tests/brain/` end to end and the top-level README's quick start runs as written |
 
 About 21–30 days in total. T6 and T7 can run alongside T2–T5; T8 waits for the ADR. The first user-visible outcome
 comes with T4: the waiter choosing pairing or popularity from experience rather than by a fixed rule.
