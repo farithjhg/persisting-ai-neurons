@@ -46,4 +46,6 @@ Reviewer (step 1): APPROVE (rejections 0/3) with eight minors; applied before co
   controls beside the negative tests. The new tests fail against the approved version ("FAILED (failures=14,
   errors=3)") and pass after: "Ran 19 tests ... OK"; full suite "Ran 326 tests ... OK". Left for step 5: the README
   states that accepted/rejected signals take no src and that constraints/signals/violations are internal.
-Next action: review step 1, then step 2 — episodes.
+Reviewer (step 1, re-check of the minors): APPROVE; its one minor (signal ids "signal:" and None untested) applied
+  in a follow-up commit.
+Next action: step 2 — episodes (tests first).

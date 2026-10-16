@@ -184,8 +184,9 @@ class DeclareSignalTest(unittest.TestCase):
         for kw in bad:
             with self.subTest(**{k: repr(v) for k, v in kw.items()}), self.assertRaises(ValueError):
                 declare_signal(g, "bad", **kw)
-        with self.assertRaises(ValueError):
-            declare_signal(g, "", on="accepted", relation="goes_with", delta=0.3)
+        for bad_id in ("", "signal:", None):
+            with self.subTest(id=bad_id), self.assertRaises(ValueError):
+                declare_signal(g, bad_id, on="accepted", relation="goes_with", delta=0.3)
         self.assertEqual(g.seq, seq)
         self.assertEqual(signals(g), [])
 
