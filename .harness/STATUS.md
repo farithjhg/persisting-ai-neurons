@@ -1,5 +1,5 @@
 State: IN_PROGRESS
-Step: 0/6 — Base: brain-server-task-1@8de3d596eb44c9da05e983a30e78abed4237b621
+Step: 1/6 — Base: brain-server-task-1@8de3d596eb44c9da05e983a30e78abed4237b621
 Previous task (long-term memory needs 5 distinct visits) COMPLETE; its harness files are in git history at 8de3d59.
   PR #4 (brain-server-task-1 -> main) is open.
 Task type: feature. Re-planned on the human's direction ("let's build the brain as a library that could be installed
@@ -37,4 +37,13 @@ Prior art (2026-10-16): on the human's "go", docs/PLATFORM.md gained a "Prior ar
   Documentation only, outside this task's GOAL. Reviewer: round 1 REJECT (procedure-format non-goal contradicted the
   task flow, uniqueness claim too strong, Cognee claims beyond the report), round 2 "DOC: APPROVE" with seven minors,
   all applied.
-Next action: step 1 — declared constraints and signals (tests first).
+Last verify (step 1): tests/brain/test_episodes.py first failed on import ("No module named 'neurons.episodes'"),
+  then against stubs raising NotImplementedError: "Ran 16 tests ... FAILED (errors=30)" (subtests counted). After the
+  code: "Ran 16 tests ... OK"; full suite "Ran 323 tests in 14.137s OK".
+Reviewer (step 1): APPROVE (rejections 0/3) with eight minors; applied before commit: the id is the neuron id
+  (prefix added only when missing, as dod.sh passes "constraint:allergens"), non-finite deltas refused, a declaration
+  never lands on another kind of neuron, look-alike domain neurons ignored, non-list paths raise ValueError, positive
+  controls beside the negative tests. The new tests fail against the approved version ("FAILED (failures=14,
+  errors=3)") and pass after: "Ran 19 tests ... OK"; full suite "Ran 326 tests ... OK". Left for step 5: the README
+  states that accepted/rejected signals take no src and that constraints/signals/violations are internal.
+Next action: review step 1, then step 2 — episodes.
