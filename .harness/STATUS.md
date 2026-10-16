@@ -1,4 +1,4 @@
-State: PLANNING
+State: IN_PROGRESS
 Step: 0/6 — Base: brain-server-task-1@8de3d596eb44c9da05e983a30e78abed4237b621
 Previous task (long-term memory needs 5 distinct visits) COMPLETE; its harness files are in git history at 8de3d59.
   PR #4 (brain-server-task-1 -> main) is open.
@@ -18,5 +18,12 @@ Last verify (step 0): `bash .harness/dod.sh` FAILS as expected: "DOD FAIL: impor
   reports exactly the gaps: "neurons.__version__ None", "`from neurons import EpisodeBrain` fails" (and the other
   five names), "neurons/README.md doesn't exist"; no runtime dependencies and a wheel holding only neurons/ already
   pass. All three embedded probe blocks compile. Suite at Base: "Ran 307 tests ... OK".
-Next action: human approval of .harness/ (GOAL, PLAN, dod.sh), ADR-0001, the license; then step 1 — declared
-  constraints and signals (tests first).
+Approval (2026-10-16): the human ran .claude/harness/approve.sh on their local checkout (the gate is armed there, not
+  in this cloud session, where the protocol is followed manually) and said: "I accept ADR-0001, repo is private for
+  now". License: none for now (no LICENSE file; the README says the package is private). Private repository: the
+  README explains installing with a token or SSH.
+Pending scope question (2026-10-16): the human asked for a mechanism to start the brain from a business definition
+  (the restaurant and its menu). That is new scope; per the protocol it is not added silently. A proposal was given:
+  fold it in as a new step (GOAL, PLAN and dod.sh change, so approve.sh must be re-run) or plan it as the next task.
+  Step 1 waits for the answer.
+Next action: the human's answer on the business definition; then step 1 — declared constraints and signals.
