@@ -8,9 +8,10 @@ import unittest
 
 from neurons.episodes import (AlreadySettled, EpisodeBrain, EpisodeClosed, Vetoed, constraint_record_kinds, constraints,
                               declare_constraint, declare_signal, signals, violations)
-from neurons.graph import EPISODIC, FACT, LEARNED
+from neurons.graph import EPISODIC, FACT, LEARNED, Graph
+from neurons.store import compact
 
-from brain.fakes import BrainDir, Clock, memory_graph
+from brain.fakes import BrainDir, Clock, memory_graph, seed
 
 
 def workshop():
@@ -219,13 +220,7 @@ MATERIALS = [{"item": "material:resin", "prior": 1.0}, {"item": "material:oak", 
 def shop(clock=None):
     """The workshop as a use case: resin is off limits to anyone sensitive to fumes; what a job accepts for a tool
     teaches `goes_with`, what it turns down teaches against it, and what it uses makes a material `popular`."""
-    g = memory_graph(clock or Clock())
-    g.add_node("material:pine", "material", FACT, name="Pine")
-    declare_constraint(g, "safe_air", paths=[["carries"]], record="sensitivity")
-    declare_signal(g, "fits", on="accepted", relation="goes_with", delta=0.5)
-    declare_signal(g, "misfits", on="rejected", relation="goes_with", delta=-0.3)
-    declare_signal(g, "stocked", on="committed", relation="popular", delta=0.1, src="shop:main")
-    return g
+    return shop_on(Graph(clock=clock or Clock()))
 
 
 def brain(clock=None):
@@ -720,6 +715,29 @@ class CloseAndLearnTest(unittest.TestCase):
         self.assertAlmostEqual(g.effective_weight("tool:saw", "goes_with", "material:resin"), 0.5)
         self.assertAlmostEqual(g.effective_weight("shop:main", "popular", "material:oak"), 0.1)
 
+    def test_the_last_settled_suggestion_for_a_pair_decides_its_direction(self):
+        g, b = brain()
+        ep = b.open_episode("job")
+        s = b.suggest(ep, "material", MATERIALS, for_item="tool:saw")
+        b.settle(ep, s["suggestion"], "accepted")      # accepted but not committed: resin is still a candidate
+        self.assertEqual(winner(b.suggest(ep, "material", MATERIALS, for_item="tool:saw")), "material:resin")
+        b.record(ep, "declined")                         # then turned down: the episode's last word
+        learned = b.close_episode(ep, "done")["learned"]
+        self.assertEqual([(x["signal"], x["dst"]) for x in learned], [("signal:misfits", "material:resin")])
+        self.assertEqual(g.evidence("tool:saw", "goes_with", "material:resin"), {"+": 0, "-": 1})
+
+    def test_a_neuron_deleted_before_the_close_teaches_nothing(self):
+        g, b = brain()
+        g.add_node("material:ash", "material", FACT)
+        ep = b.open_episode("job")
+        b.commit(ep, "material:ash")
+        b.commit(ep, "material:oak")
+        g.delete_node("material:ash")
+        out = b.close_episode(ep, "done")
+        self.assertEqual([(x["src"], x["dst"]) for x in out["learned"]], [("shop:main", "material:oak")])
+        self.assertAlmostEqual(g.effective_weight("shop:main", "popular", "material:oak"), 0.1)
+        self.assertEqual(b.close_episode(ep, "done"), dict(out, replayed=True))
+
     def test_closing_again_with_the_same_outcome_replays_without_learning(self):
         clock = Clock()
         g, b = brain(clock)
@@ -765,6 +783,81 @@ class CloseAndLearnTest(unittest.TestCase):
         self.assertEqual(g.seq, seq)
         with self.assertRaises(KeyError):
             b.close_episode("job:0009", "done")
+
+
+
+class EpisodesSurviveRestartsTest(unittest.TestCase):
+    def setUp(self):
+        self.b = BrainDir()
+        self.addCleanup(self.b.close)
+        shop_on(self.b.wake())
+
+    def brain(self):
+        return EpisodeBrain(self.b.wake())
+
+    def test_an_episode_continues_after_a_restart(self):
+        b = self.brain()
+        ep = b.open_episode("job", context={"bench": "2"}, subject="customer:ana")
+        s = b.suggest(ep, "material", MATERIALS, for_item="tool:saw")
+        c = b.commit(ep, "material:resin", idempotency_key="c-1")["commitment"]
+        before = b.episode(ep)
+        b = self.brain()
+        self.assertEqual(b.episode(ep), before)
+        self.assertEqual(before["pending_suggestion"], None)
+        self.assertEqual(before["suggestions"][0]["id"], s["suggestion"])
+        out = b.record(ep, "sensitivity", mentions=["hazard:fumes"])
+        self.assertEqual([x["commitment"] for x in out["conflicts"]], [c["id"]])
+
+    def test_idempotency_keys_still_replay_after_a_restart_and_a_compaction(self):
+        b = self.brain()
+        ep = b.open_episode("job")
+        first = b.commit(ep, "material:oak", idempotency_key="c-1")
+        b = self.brain()
+        self.assertEqual(b.commit(ep, "material:oak", idempotency_key="c-1"), dict(first, replayed=True))
+        compact(b.graph, self.b.dir)
+        b = self.brain()
+        self.assertEqual(b.commit(ep, "material:oak", idempotency_key="c-1"), dict(first, replayed=True))
+        self.assertEqual(len(b.episode(ep)["commitments"]), 1)
+
+    def test_ids_are_never_reused_after_restarts_compaction_or_archiving(self):
+        b = self.brain()
+        first = b.open_episode("job")
+        b = self.brain()
+        second = b.open_episode("job")
+        compact(b.graph, self.b.dir)
+        b = self.brain()
+        b.graph.archive([first, second])
+        b = self.brain()
+        third = b.open_episode("job")
+        self.assertEqual([first, second, third], ["job:0001", "job:0002", "job:0003"])
+
+    def test_a_closed_episode_and_what_it_taught_survive(self):
+        b = self.brain()
+        ep = b.open_episode("job")
+        b.suggest(ep, "material", MATERIALS, for_item="tool:saw")
+        b.commit(ep, "material:resin")
+        out = b.close_episode(ep, "done")
+        weight = b.graph.effective_weight("tool:saw", "goes_with", "material:resin")
+        compact(b.graph, self.b.dir)
+        b = self.brain()
+        e = b.episode(ep)
+        self.assertEqual((e["status"], e["outcome"]), ("closed", "done"))
+        self.assertEqual(b.close_episode(ep, "done"), dict(out, replayed=True))
+        self.assertAlmostEqual(b.graph.effective_weight("tool:saw", "goes_with", "material:resin"), weight)
+        self.assertEqual(b.graph.evidence("tool:saw", "goes_with", "material:resin"), {"+": 1, "-": 0})
+        with self.assertRaises(EpisodeClosed):
+            b.record(ep, "said")
+
+
+def shop_on(g):
+    """The workshop use case seeded into a brain on disk (``shop`` builds one in memory)."""
+    seed(g)
+    g.add_node("material:pine", "material", FACT, name="Pine")
+    declare_constraint(g, "safe_air", paths=[["carries"]], record="sensitivity")
+    declare_signal(g, "fits", on="accepted", relation="goes_with", delta=0.5)
+    declare_signal(g, "misfits", on="rejected", relation="goes_with", delta=-0.3)
+    declare_signal(g, "stocked", on="committed", relation="popular", delta=0.1, src="shop:main")
+    return g
 
 
 if __name__ == "__main__":

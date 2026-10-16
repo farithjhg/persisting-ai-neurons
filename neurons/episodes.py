@@ -385,8 +385,8 @@ class EpisodeBrain:
                 raise KeyError(f"no commitment {commitment_id!r} in {ep}")
             if all(c["status"] == "withdrawn" for c in commitments if c["id"] == commitment_id):
                 return None
-            self._write(n, None, "withdraw", None, commitments=[dict(c, status="withdrawn") if c["id"] == commitment_id else c
-                                                     for c in commitments])
+            commitments = [dict(c, status="withdrawn") if c["id"] == commitment_id else c for c in commitments]
+            self._write(n, None, "withdraw", None, commitments=commitments)
             return None
 
     def settle(self, ep, suggestion_id, outcome, idempotency_key=None):
@@ -414,7 +414,10 @@ class EpisodeBrain:
 
         - ``accepted``/``rejected``: ``for -relation-> item`` of the suggestions with that outcome; a rejected one whose
           item is committed (not withdrawn) counts as accepted; lapsed ones and those without ``for`` teach nothing.
+          When one episode settles the same (for, item) both ways, its last settled suggestion decides.
         - ``committed``: ``src -relation-> item`` for every commitment not withdrawn.
+
+        A neuron deleted since it was suggested or committed teaches nothing, so ``learned`` is exactly what is applied.
 
         The close is written first, with what it will learn, and the reinforcements follow: a crash between the two
         loses that episode's learning rather than ever learning it twice."""
@@ -437,18 +440,22 @@ class EpisodeBrain:
             plan, seen = [], set()
 
             def teach(sig, src, dst):
-                if (sig["id"], src, dst) not in seen:
+                if (sig["id"], src, dst) not in seen and self.graph.node(src) and self.graph.node(dst):
                     seen.add((sig["id"], src, dst))
                     plan.append({"signal": sig["id"], "src": src, "relation": sig["relation"], "dst": dst,
                                  "delta": sig["delta"]})
 
             declared = signals(self.graph)
+            verdicts = {}  # (for, item) -> what the last settled suggestion for that pair teaches
             for sug in suggestions:
                 taught = "accepted" if sug["outcome"] == "rejected" and sug["item"] in kept else sug["outcome"]
                 if taught in ("accepted", "rejected") and sug["for"] is not None:
-                    for sig in declared:
-                        if sig["on"] == taught:
-                            teach(sig, sug["for"], sug["item"])
+                    verdicts.pop((sug["for"], sug["item"]), None)
+                    verdicts[(sug["for"], sug["item"])] = taught
+            for (src, item), taught in verdicts.items():
+                for sig in declared:
+                    if sig["on"] == taught:
+                        teach(sig, src, item)
             for item in kept:
                 for sig in declared:
                     if sig["on"] == "committed":

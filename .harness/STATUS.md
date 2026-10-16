@@ -1,5 +1,5 @@
 State: IN_PROGRESS
-Step: 3/6 — Base: brain-server-task-1@8de3d596eb44c9da05e983a30e78abed4237b621
+Step: 4/6 — Base: brain-server-task-1@8de3d596eb44c9da05e983a30e78abed4237b621
 Previous task (long-term memory needs 5 distinct visits) COMPLETE; its harness files are in git history at 8de3d59.
   PR #4 (brain-server-task-1 -> main) is open.
 Task type: feature. Re-planned on the human's direction ("let's build the brain as a library that could be installed
@@ -72,4 +72,17 @@ Reviewer (step 3): APPROVE (rejections 0/3) with five minors: plan entries with 
   teaching a synapse both ways (fixed in a follow-up commit); for the step 5 README: close is at-most-once (a crash
   between the close write and the reinforcements loses that learning), and a key retried on a closed episode raises
   EpisodeClosed rather than replaying (except close's own).
-Next action: review step 3, then step 4 — persistence.
+Step 3 follow-up (in the step 4 diff): a plan entry whose src or dst no longer exists is dropped before the close
+  write, so `learned` is exactly what is applied; when one episode settles a (for, item) pair both ways, its last
+  settled suggestion decides; withdraw's long line split. Both new tests fail against the step 3 commit
+  ("FAILED (failures=1, errors=1)") and pass after.
+Last verify (step 4): the snapshot-format tests (tests/brain/test_store.py SnapshotFormatTest) first failed
+  ("FAILED (failures=5, errors=1)"). The four episode restart tests (EpisodesSurviveRestartsTest) passed on first
+  run: steps 2-3 already keep episodes, keys and the counter in logged neuron props, so step 4 only pins that down;
+  they were not seen failing. After the format code: "Ran 385 tests ... OK". dod.sh: AC1, AC2 and AC4 clean; it fails
+  only on packaging (no exports, no neurons/README.md), step 5.
+Reviewer (step 4): APPROVE (rejections 0/3). The restart tests not seen failing were accepted: mutants in a scratch
+  copy (keys kept in memory, an unpersisted counter, a counter restarting at 1, the format check disabled or loosened)
+  each fail them. Three minors, applied in the step 5 diff: pin that a refused snapshot closes the log, name the
+  one-unsettled-suggestion invariant behind "the last settled decides", tidy the test module layout.
+Next action: review step 4, then step 5 — the library.

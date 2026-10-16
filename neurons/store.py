@@ -6,7 +6,8 @@ A brain directory holds:
     snapshot.json   the whole active brain at a point in time (sequence number ``seq``)
     archive/        cold storage: neurons moved out of active memory by the orchestrator
 
-Waking up = load the snapshot, then replay the events with a higher sequence
+The snapshot carries ``"format": 1``; a snapshot without one is format 1, and any other value is refused rather
+than misread. Waking up = load the snapshot, then replay the events with a higher sequence
 number. Compaction writes a fresh snapshot and empties the log, which is what
 makes a delete or a forget physically remove the data from disk.
 """
@@ -20,6 +21,7 @@ from .graph import Graph
 EVENTS = "events.jsonl"
 SNAPSHOT = "snapshot.json"
 ARCHIVE = "archive"
+SNAPSHOT_FORMAT = 1
 
 
 def _write_atomic(path, data):
@@ -123,7 +125,7 @@ def compact(graph, directory):
     archived data no longer exists anywhere in the log or snapshot."""
     with graph.lock:
         graph.flush_activity()
-        _write_atomic(os.path.join(directory, SNAPSHOT), graph.to_snapshot())
+        _write_atomic(os.path.join(directory, SNAPSHOT), dict(graph.to_snapshot(), format=SNAPSHOT_FORMAT))
         # A crash right here is safe: the log's events all have seq <= the snapshot's, so they're skipped.
         if graph.log is not None:
             graph.log.truncate()
@@ -138,7 +140,11 @@ def open_brain(directory, clock=time.time, durable=True, half_life_days=30.0):
         snap_path = os.path.join(directory, SNAPSHOT)
         if os.path.exists(snap_path):
             with open(snap_path, encoding="utf-8") as f:
-                graph.load_snapshot(json.load(f))
+                snap = json.load(f)
+            fmt = snap.get("format", SNAPSHOT_FORMAT)
+            if type(fmt) is not int or fmt != SNAPSHOT_FORMAT:
+                raise ValueError(f"{snap_path}: unknown snapshot format {fmt!r} (this version reads {SNAPSHOT_FORMAT})")
+            graph.load_snapshot(snap)
         for event in log.replay():
             if event.get("seq", graph.seq + 1) > graph.seq:
                 graph._apply(event)

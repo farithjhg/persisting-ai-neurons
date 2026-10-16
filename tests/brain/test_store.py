@@ -146,6 +146,47 @@ class PersistenceTest(unittest.TestCase):
         self.assertEqual(state(other), state(self.g))
 
 
+class SnapshotFormatTest(unittest.TestCase):
+    def setUp(self):
+        self.brain = BrainDir()
+        self.g = seed(self.brain.wake())
+        self.path = os.path.join(self.brain.dir, SNAPSHOT)
+
+    def tearDown(self):
+        self.brain.close()
+
+    def rewrite(self, **change):
+        with open(self.path, encoding="utf-8") as f:
+            snap = json.load(f)
+        snap.update(change)
+        for k, v in change.items():
+            if v is None:
+                del snap[k]
+        with open(self.path, "w", encoding="utf-8") as f:
+            json.dump(snap, f)
+
+    def test_the_snapshot_says_format_1(self):
+        compact(self.g, self.brain.dir)
+        with open(self.path, encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["format"], 1)
+
+    def test_a_snapshot_without_a_format_is_format_1(self):
+        compact(self.g, self.brain.dir)
+        before = state(self.g)
+        self.rewrite(format=None)
+        self.assertEqual(state(self.brain.wake()), before)
+
+    def test_an_unknown_format_is_refused(self):
+        compact(self.g, self.brain.dir)
+        self.brain.g.log.close()
+        self.brain.g = None
+        for bad in (2, 0, "1", 1.5, True):
+            with self.subTest(format=bad):
+                self.rewrite(format=bad)
+                with self.assertRaises(ValueError):
+                    open_brain(self.brain.dir, clock=self.brain.clock, durable=False)
+
+
 class ColdStorageTest(unittest.TestCase):
     def setUp(self):
         self.brain = BrainDir()
