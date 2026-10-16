@@ -4,7 +4,8 @@ One brain core that gives customer-facing AI agents a memory that persists, lear
 never lets learning break a hard rule. It serves two products:
 
 1. **AI Waiter Pro** (`farithjhg/ai-waiter-pro`, `farithjhg/ai-waiter-pro-backend-api`): the restaurant SaaS.
-2. **An e-commerce customer support chatbot.**
+2. **An e-commerce customer support chatbot**, kept as a reference use case: no product repository yet, so it is
+   built and tested inside this repository.
 
 This repository's virtual waiter is the prototype that proved the brain's design (193 tests). It stays as the
 brain's reference use case and regression suite.
@@ -79,7 +80,7 @@ That review's 13 changes are the backbone of this roadmap, with three adjustment
 - **AI Waiter Pro gets the brain after phase 4:** 23–33 days.
 - **Both products on the brain after phase 5:** 29–43 days.
 - Phases 0–2 come from the reviewed plan in `docs/BRAIN_INDEPENDENCE.md`; phases 3–6 are first estimates and each
-  gets a code-level review before it starts. Phase 5 can't be reviewed until the chatbot's repository is known.
+  gets a code-level review before it starts.
 
 ### Phase 0. Split out the core
 
@@ -133,15 +134,16 @@ the contract) into phase 4.
   recommendations change after simulated visits.
 - **Risk:** medium. It touches the live product's ordering path; behind a per-restaurant feature flag.
 
-### Phase 5. E-commerce support on the brain
+### Phase 5. E-commerce support on the brain (reference use case)
 
-`usecases/support/`: catalogue and policies as facts; constraints for refunds, discounts, privacy and handover;
-support conversations as episodes; outcome signals (resolved, escalated, reopened, abandoned); then the chatbot's
-integration through the TypeScript client.
+`usecases/support/` in this repository: catalogue and policies as facts; constraints for refunds, discounts, privacy
+and handover; support conversations as episodes; outcome signals (resolved, escalated, reopened, abandoned); and
+simulated customers that test it end to end, as the waiter's customer agents do today. There is no product
+repository yet; when one exists, it connects through the TypeScript client from phase 3.
 
 - **Done when:** the support use case runs with no brain change (the proof the brain is generic), an out-of-policy
   refund is refused, and answers that resolve issues rank higher after simulated conversations.
-- **Risk:** medium; depends on the chatbot's codebase.
+- **Risk:** low to medium; it doesn't touch a live product.
 
 ### Phase 6. Proactive moves, customer memory and measured learning
 
