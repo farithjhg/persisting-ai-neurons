@@ -26,4 +26,10 @@ Pending scope question (2026-10-16): the human asked for a mechanism to start th
   (the restaurant and its menu). That is new scope; per the protocol it is not added silently. A proposal was given:
   fold it in as a new step (GOAL, PLAN and dod.sh change, so approve.sh must be re-run) or plan it as the next task.
   Step 1 waits for the answer.
-Next action: the human's answer on the business definition; then step 1 — declared constraints and signals.
+Scope answers (2026-10-16): the business definition ("brain setup") is NOT folded into this task; the human chose to
+  finish the brain server first and asked for the platform vision to be written down before step 1, as its own
+  documentation-only change outside this task's GOAL ("option b, write docs/PLATFORM.md first"). docs/PLATFORM.md and a
+  README link were reviewed separately: round 1 REJECT (popularity claim, library/HTTP claimed as built, ADR wording,
+  hosting source), round 2 "DOC: APPROVE" with five minors, all applied. They will show in this task's diff vs Base and
+  are not part of its acceptance criteria.
+Next action: step 1 — declared constraints and signals (tests first).

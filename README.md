@@ -615,6 +615,8 @@ Four customer agents scan the QR code and dine from arrival to payment. Latest `
 
 See [docs/DESIGN_VALIDATION.md](docs/DESIGN_VALIDATION.md) for the design rationale, the decisions taken and every bug the prototype caught.
 
+See [docs/PLATFORM.md](docs/PLATFORM.md) for the goal and scope of the brain platform: what it is (and is not), the six-part brain definition, the rule types, the three reference use cases and the roadmap.
+
 See [docs/BRAIN_INDEPENDENCE.md](docs/BRAIN_INDEPENDENCE.md) for a review of whether the brain is an independent module with its own goal, and the changes needed to reuse it beyond the waiter. Its first two changes are done: the brain is the `neurons` package, importable and tested on its own.
 
 See [docs/BRAIN_SERVER_DESIGN.md](docs/BRAIN_SERVER_DESIGN.md) for the design of the brain server: the episode API through which any use case, in-process or over HTTP, opens an episode, records what happens, asks for suggestions, commits and closes; and the resolution memory, what the brain learns from how a request was solved. The API contract is a one-way door recorded in [docs/adr/0001-episode-api-contract.md](docs/adr/0001-episode-api-contract.md) (status: proposed).
