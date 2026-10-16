@@ -1,5 +1,5 @@
 State: IN_PROGRESS
-Step: 2/6 — Base: brain-server-task-1@8de3d596eb44c9da05e983a30e78abed4237b621
+Step: 3/6 — Base: brain-server-task-1@8de3d596eb44c9da05e983a30e78abed4237b621
 Previous task (long-term memory needs 5 distinct visits) COMPLETE; its harness files are in git history at 8de3d59.
   PR #4 (brain-server-task-1 -> main) is open.
 Task type: feature. Re-planned on the human's direction ("let's build the brain as a library that could be installed
@@ -58,4 +58,18 @@ Design notes (step 2): an episode is one EPISODIC neuron (records, suggestions, 
   candidates' order; a suggest with no candidate left still lapses the pending suggestion.
 Reviewer (step 2): APPROVE (rejections 0/3) with four minors: JSON-safety checked before any write, keys per operation
   (follow-up commit); close_episode replays its key before the closed check (step 3); quadratic log growth (step 4 note).
-Next action: review step 2, then step 3 — close and learning.
+Step 2 follow-up (in the step 3 diff): context and record data must be JSON-storable, checked before the counter
+  write; an idempotency key belongs to one operation (stored as {op, result}; reusing it for another raises
+  ValueError). The new tests fail against the step 2 commit ("FAILED (failures=8)" with subtests) and pass after.
+Last verify (step 3): 12 close/learning tests first failed ("FAILED (errors=15)", no close_episode); after the code
+  one failed on my own arithmetic in the test (which materials job 1-3 turn down; corrected to what the scores give,
+  the asserted pine evidence {"+": 3} unchanged); then "Ran 376 tests ... OK". dod.sh: AC1 and AC2 clean; it fails
+  only on the snapshot format ("the snapshot's format is None, not 1"), step 4.
+Design notes (step 3): close replays its key, then a same-outcome close, before the closed check; the close is
+  written first with the plan it will learn, the reinforcements follow (a crash between loses that learning, never
+  doubles it); each (signal, src, dst) teaches once per episode.
+Reviewer (step 3): APPROVE (rejections 0/3) with five minors: plan entries with a missing endpoint and one episode
+  teaching a synapse both ways (fixed in a follow-up commit); for the step 5 README: close is at-most-once (a crash
+  between the close write and the reinforcements loses that learning), and a key retried on a closed episode raises
+  EpisodeClosed rather than replaying (except close's own).
+Next action: review step 3, then step 4 — persistence.

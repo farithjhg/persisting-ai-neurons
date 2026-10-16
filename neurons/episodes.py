@@ -14,6 +14,7 @@ Standard library only; the brain knows nothing about the use case.
 """
 
 import copy
+import json
 import math
 from numbers import Real
 
@@ -165,6 +166,15 @@ def _masked(value):
     return value
 
 
+def _storable(value, what):
+    """``value`` as it will be logged, refusing what JSON can't hold (sets, objects, NaN) before anything is written."""
+    try:
+        json.dumps(value, allow_nan=False)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{what} must hold only JSON values: {exc}") from None
+    return value
+
+
 def _number(value, what):
     if isinstance(value, bool) or not isinstance(value, Real) or not math.isfinite(value):
         raise ValueError(f"{what} must be a finite number, got {value!r}")
@@ -194,17 +204,22 @@ class EpisodeBrain:
             raise EpisodeClosed(f"episode {ep} is closed")
         return n
 
-    def _replay(self, n, key):
+    def _replay(self, n, key, op):
+        """The stored result for ``key`` with ``"replayed": True``; a key belongs to one operation of one episode."""
         if key is None:
             return None
         if not isinstance(key, str) or not key:
             raise ValueError(f"idempotency_key must be a non-empty string, got {key!r}")
         found = n.props["keys"].get(key)
-        return None if found is None else dict(copy.deepcopy(found), replayed=True)
+        if found is None:
+            return None
+        if found["op"] != op:
+            raise ValueError(f"idempotency_key {key!r} was used by {found['op']}, not {op}")
+        return dict(copy.deepcopy(found["result"]), replayed=True)
 
-    def _write(self, n, key, result, **changes):
+    def _write(self, n, key, op, result, **changes):
         if key is not None:
-            changes["keys"] = dict(n.props["keys"], **{key: copy.deepcopy(result)})
+            changes["keys"] = dict(n.props["keys"], **{key: {"op": op, "result": copy.deepcopy(result)}})
         self.graph.set_props(n.id, **copy.deepcopy(changes))
         return result
 
@@ -237,6 +252,7 @@ class EpisodeBrain:
             raise ValueError(f"context must be a dict, got {context!r}")
         if subject is not None:
             _name(subject, "subject")
+        context = _storable(_masked(context or {}), "context")
         with self.graph.lock:
             counter = self.graph.node(COUNTER)
             if counter is None:
@@ -251,14 +267,14 @@ class EpisodeBrain:
             self.graph.set_props(COUNTER, next=dict(counter.props["next"], **{kind: n + 1}), opened=order)
             self.graph.add_node(ep, EPISODE, EPISODIC, kind=kind, status="open", outcome=None,
                                 opened_at=self.graph.clock(), closed_at=None, subject=subject,
-                                context=_masked(context or {}), order=order, pending_suggestion=None,
+                                context=context, order=order, pending_suggestion=None,
                                 suggestions=[], commitments=[], records=[], keys={})
             return ep
 
     def record(self, ep, kind, data=None, mentions=(), idempotency_key=None):
         with self.graph.lock:
             n = self._open(ep)
-            replayed = self._replay(n, idempotency_key)
+            replayed = self._replay(n, idempotency_key, "record")
             if replayed is not None:
                 return replayed
             _name(kind, "record kind")
@@ -267,9 +283,10 @@ class EpisodeBrain:
             if isinstance(mentions, (str, bytes)) or not isinstance(mentions, (list, tuple)):
                 raise ValueError(f"mentions must be a list of neuron ids, got {mentions!r}")
             mentions = [_name(m, "mention") for m in mentions]
+            data = _storable(_masked(data or {}), "data")
             p = n.props
             rid = f"{ep}:r{len(p['records']) + 1:03d}"
-            records = p["records"] + [{"id": rid, "kind": kind, "data": _masked(data or {}), "mentions": mentions,
+            records = p["records"] + [{"id": rid, "kind": kind, "data": data, "mentions": mentions,
                                        "at": self.graph.clock()}]
             changes = {"records": records}
             conflicts = []
@@ -281,7 +298,7 @@ class EpisodeBrain:
                             conflicts.append({"commitment": c["id"], "item": c["item"], "reason": self._vetoes(found)})
             if kind == "declined" and p["pending_suggestion"] is not None:
                 changes.update(self._settled(p, p["pending_suggestion"], "rejected"))
-            return self._write(n, idempotency_key, {"record": rid, "conflicts": conflicts}, **changes)
+            return self._write(n, idempotency_key, "record", {"record": rid, "conflicts": conflicts}, **changes)
 
     def _settled(self, p, sid, outcome):
         suggestions = [dict(s, outcome=outcome, settled_at=self.graph.clock()) if s["id"] == sid else s
@@ -333,13 +350,13 @@ class EpisodeBrain:
                                               "settled_at": None}]
                 changes.update(suggestions=suggestions, pending_suggestion=sid)
             if changes:
-                self._write(n, None, None, **changes)
+                self._write(n, None, "suggest", None, **changes)
             return {"suggestion": sid, "winner": win, "ranked": ranked, "vetoed": vetoed}
 
     def commit(self, ep, item, qty=1, idempotency_key=None):
         with self.graph.lock:
             n = self._open(ep)
-            replayed = self._replay(n, idempotency_key)
+            replayed = self._replay(n, idempotency_key, "commit")
             if replayed is not None:
                 return replayed
             self._item(item)
@@ -358,7 +375,7 @@ class EpisodeBrain:
                           "status": "committed", "suggestion": pending if accepts else None,
                           "at": self.graph.clock()}
             changes["commitments"] = p["commitments"] + [commitment]
-            return self._write(n, idempotency_key, {"commitment": dict(commitment)}, **changes)
+            return self._write(n, idempotency_key, "commit", {"commitment": dict(commitment)}, **changes)
 
     def withdraw(self, ep, commitment_id):
         with self.graph.lock:
@@ -368,14 +385,14 @@ class EpisodeBrain:
                 raise KeyError(f"no commitment {commitment_id!r} in {ep}")
             if all(c["status"] == "withdrawn" for c in commitments if c["id"] == commitment_id):
                 return None
-            self._write(n, None, None, commitments=[dict(c, status="withdrawn") if c["id"] == commitment_id else c
+            self._write(n, None, "withdraw", None, commitments=[dict(c, status="withdrawn") if c["id"] == commitment_id else c
                                                      for c in commitments])
             return None
 
     def settle(self, ep, suggestion_id, outcome, idempotency_key=None):
         with self.graph.lock:
             n = self._open(ep)
-            replayed = self._replay(n, idempotency_key)
+            replayed = self._replay(n, idempotency_key, "settle")
             if replayed is not None:
                 return replayed
             if outcome not in OUTCOMES:
@@ -386,7 +403,62 @@ class EpisodeBrain:
             if s["outcome"] is not None:
                 raise AlreadySettled(f"{suggestion_id} is already {s['outcome']}")
             result = {"suggestion": suggestion_id, "outcome": outcome}
-            return self._write(n, idempotency_key, result, **self._settled(n.props, suggestion_id, outcome))
+            return self._write(n, idempotency_key, "settle", result, **self._settled(n.props, suggestion_id, outcome))
+
+    def close_episode(self, ep, outcome, idempotency_key=None):
+        """Close ``ep`` with ``outcome`` and learn from it once.
+
+        A key replays before anything else, and so does closing again with the same outcome; another outcome, or any
+        other write afterwards, raises EpisodeClosed. A suggestion still pending lapses. Then each declared signal
+        teaches each synapse at most once, with ``episode=ep`` so the synapse counts distinct episodes:
+
+        - ``accepted``/``rejected``: ``for -relation-> item`` of the suggestions with that outcome; a rejected one whose
+          item is committed (not withdrawn) counts as accepted; lapsed ones and those without ``for`` teach nothing.
+        - ``committed``: ``src -relation-> item`` for every commitment not withdrawn.
+
+        The close is written first, with what it will learn, and the reinforcements follow: a crash between the two
+        loses that episode's learning rather than ever learning it twice."""
+        with self.graph.lock:
+            n = self._node(ep)
+            replayed = self._replay(n, idempotency_key, "close")
+            if replayed is not None:
+                return replayed
+            _name(outcome, "outcome")
+            p = n.props
+            if p["status"] != "open":
+                if p["outcome"] == outcome:
+                    return dict(copy.deepcopy(p["closed"]), replayed=True)
+                raise EpisodeClosed(f"episode {ep} is already closed as {p['outcome']!r}")
+            changes = {}
+            if p["pending_suggestion"] is not None:
+                changes.update(self._settled(p, p["pending_suggestion"], "lapsed"))
+            suggestions = changes.get("suggestions", p["suggestions"])
+            kept = [c["item"] for c in p["commitments"] if c["status"] == "committed"]
+            plan, seen = [], set()
+
+            def teach(sig, src, dst):
+                if (sig["id"], src, dst) not in seen:
+                    seen.add((sig["id"], src, dst))
+                    plan.append({"signal": sig["id"], "src": src, "relation": sig["relation"], "dst": dst,
+                                 "delta": sig["delta"]})
+
+            declared = signals(self.graph)
+            for sug in suggestions:
+                taught = "accepted" if sug["outcome"] == "rejected" and sug["item"] in kept else sug["outcome"]
+                if taught in ("accepted", "rejected") and sug["for"] is not None:
+                    for sig in declared:
+                        if sig["on"] == taught:
+                            teach(sig, sug["for"], sug["item"])
+            for item in kept:
+                for sig in declared:
+                    if sig["on"] == "committed":
+                        teach(sig, sig["src"], item)
+            result = {"episode": ep, "learned": plan}
+            changes.update(status="closed", outcome=outcome, closed_at=self.graph.clock(), closed=result)
+            self._write(n, idempotency_key, "close", result, **changes)
+            for x in plan:
+                self.graph.reinforce(x["src"], x["relation"], x["dst"], x["delta"], episode=ep)
+            return copy.deepcopy(result)
 
     # ------------------------------------------------------------------- reads
 

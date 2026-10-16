@@ -6,9 +6,9 @@ that a record of the declared kind mentions. Learned weights never decide a veto
 
 import unittest
 
-from neurons.episodes import (AlreadySettled, EpisodeBrain, Vetoed, constraint_record_kinds, constraints,
+from neurons.episodes import (AlreadySettled, EpisodeBrain, EpisodeClosed, Vetoed, constraint_record_kinds, constraints,
                               declare_constraint, declare_signal, signals, violations)
-from neurons.graph import EPISODIC, FACT
+from neurons.graph import EPISODIC, FACT, LEARNED
 
 from brain.fakes import BrainDir, Clock, memory_graph
 
@@ -274,7 +274,8 @@ class OpenEpisodeTest(unittest.TestCase):
     def test_bad_kinds_and_contexts_are_refused_and_write_nothing(self):
         g, b = brain()
         seq = g.seq
-        for kind, context in (("", None), ("a:b", None), (None, None), ("job", ["not", "a", "dict"]), ("job", "x")):
+        for kind, context in (("", None), ("a:b", None), (None, None), ("job", ["not", "a", "dict"]), ("job", "x"),
+                              ("job", {"s": {1, 2}}), ("job", {"n": float("nan")}), ("job", {"o": object()})):
             with self.subTest(kind=kind, context=context), self.assertRaises(ValueError):
                 b.open_episode(kind, context=context)
         self.assertEqual(g.seq, seq)
@@ -361,7 +362,8 @@ class RecordTest(unittest.TestCase):
         ep = b.open_episode("job")
         seq = g.seq
         for kw in (dict(kind=""), dict(kind="said", data="text"), dict(kind="said", mentions="tool:saw"),
-                   dict(kind="said", mentions=[3])):
+                   dict(kind="said", mentions=[3]), dict(kind="said", data={"s": {1}}),
+                   dict(kind="said", data={"n": float("inf")})):
             with self.subTest(**{k: repr(v) for k, v in kw.items()}), self.assertRaises(ValueError):
                 b.record(ep, **kw)
         self.assertEqual(g.seq, seq)
@@ -523,6 +525,18 @@ class CommitTest(unittest.TestCase):
         self.assertEqual(g.seq, seq)
         self.assertEqual([c["item"] for c in b.episode(ep)["commitments"]], ["material:oak"])
 
+    def test_a_key_belongs_to_one_operation(self):
+        g, b = brain()
+        ep = b.open_episode("job")
+        b.record(ep, "said", idempotency_key="k")
+        s = b.suggest(ep, "material", MATERIALS)
+        seq = g.seq
+        for call in (lambda: b.commit(ep, "material:oak", idempotency_key="k"),
+                     lambda: b.settle(ep, s["suggestion"], "accepted", idempotency_key="k")):
+            with self.assertRaises(ValueError):
+                call()
+        self.assertEqual(g.seq, seq)
+
     def test_keys_belong_to_their_episode(self):
         g, b = brain()
         one, two = b.open_episode("job"), b.open_episode("job")
@@ -602,6 +616,155 @@ class EpisodesListTest(unittest.TestCase):
         g, b = brain()
         ids = [b.open_episode("job") for _ in range(205)]
         self.assertEqual([e["id"] for e in b.episodes()], ids[:200])
+
+
+
+def job(b, clock, take="material:pine"):
+    """A job for the saw that turns down whatever isn't `take`, then commits it when it is suggested."""
+    ep = b.open_episode("job")
+    s = b.suggest(ep, "material", MATERIALS, for_item="tool:saw")
+    while winner(s) != take:
+        b.record(ep, "declined")
+        s = b.suggest(ep, "material", MATERIALS, for_item="tool:saw")
+    b.commit(ep, take)
+    out = b.close_episode(ep, "done")
+    clock.now += 3600
+    return ep, out
+
+
+class CloseAndLearnTest(unittest.TestCase):
+    def test_three_jobs_teach_the_next_winner_and_count_three_episodes(self):
+        clock = Clock()
+        g, b = brain(clock)
+        self.assertEqual(winner(b.suggest(b.open_episode("job"), "material", MATERIALS, for_item="tool:saw")),
+                         "material:resin")
+        for _ in range(3):
+            job(b, clock)
+        self.assertEqual(winner(b.suggest(b.open_episode("job"), "material", MATERIALS, for_item="tool:saw")),
+                         "material:pine")
+        self.assertEqual(g.evidence("tool:saw", "goes_with", "material:pine"), {"+": 3, "-": 0})
+        # job 1 turns down resin and oak; from job 2 on, pine (0.5 + 0.5 + 0.1) is suggested first and taken at once
+        self.assertEqual(g.evidence("tool:saw", "goes_with", "material:resin"), {"+": 0, "-": 1})
+        self.assertEqual(g.evidence("tool:saw", "goes_with", "material:oak"), {"+": 0, "-": 1})
+        self.assertEqual(g.evidence("shop:main", "popular", "material:pine"), {"+": 3, "-": 0})
+
+    def test_the_result_lists_what_was_learned_and_the_episode_is_closed(self):
+        clock = Clock()
+        g, b = brain(clock)
+        ep, out = job(b, clock, take="material:oak")
+        self.assertEqual(out["episode"], ep)
+        self.assertEqual(sorted((x["signal"], x["src"], x["relation"], x["dst"], x["delta"]) for x in out["learned"]), [
+            ("signal:fits", "tool:saw", "goes_with", "material:oak", 0.5),
+            ("signal:misfits", "tool:saw", "goes_with", "material:resin", -0.3),
+            ("signal:stocked", "shop:main", "popular", "material:oak", 0.1),
+        ])
+        e = b.episode(ep)
+        self.assertEqual((e["status"], e["outcome"], e["closed_at"]), ("closed", "done", clock.now - 3600))
+        self.assertEqual([x["id"] for x in b.episodes(status="closed")], [ep])
+
+    def test_declined_then_committed_learns_as_accepted(self):
+        g, b = brain()
+        ep = b.open_episode("job")
+        b.suggest(ep, "material", MATERIALS, for_item="tool:saw")
+        b.record(ep, "declined")
+        b.commit(ep, "material:resin")
+        b.close_episode(ep, "done")
+        self.assertGreater(g.effective_weight("tool:saw", "goes_with", "material:resin"), 0)
+        self.assertEqual(g.evidence("tool:saw", "goes_with", "material:resin"), {"+": 1, "-": 0})
+
+    def test_declined_then_committed_and_withdrawn_stays_rejected(self):
+        g, b = brain()
+        ep = b.open_episode("job")
+        b.suggest(ep, "material", MATERIALS, for_item="tool:saw")
+        b.record(ep, "declined")
+        b.withdraw(ep, b.commit(ep, "material:resin")["commitment"]["id"])
+        b.close_episode(ep, "done")
+        self.assertLess(g.effective_weight("tool:saw", "goes_with", "material:resin"), 0)
+        self.assertIsNone(g.edge("shop:main", "popular", "material:resin", LEARNED))
+
+    def test_a_lapsed_suggestion_teaches_nothing(self):
+        g, b = brain()
+        ep = b.open_episode("job")
+        s = b.suggest(ep, "material", MATERIALS, for_item="tool:saw")
+        b.settle(ep, s["suggestion"], "lapsed")
+        self.assertEqual(b.close_episode(ep, "done")["learned"], [])
+        self.assertIsNone(g.edge("tool:saw", "goes_with", "material:resin", LEARNED))
+
+    def test_a_suggestion_pending_at_close_lapses_and_teaches_nothing(self):
+        g, b = brain()
+        ep = b.open_episode("job")
+        b.suggest(ep, "material", MATERIALS, for_item="tool:saw")
+        self.assertEqual(b.close_episode(ep, "walked_out")["learned"], [])
+        e = b.episode(ep)
+        self.assertEqual((e["pending_suggestion"], e["suggestions"][0]["outcome"]), (None, "lapsed"))
+        self.assertEqual(g.stats().get(LEARNED, {"edges": 0})["edges"], 0)
+
+    def test_a_suggestion_without_for_teaches_only_through_commitments(self):
+        g, b = brain()
+        ep = b.open_episode("job")
+        b.suggest(ep, "material", MATERIALS)
+        b.commit(ep, "material:resin")
+        learned = b.close_episode(ep, "done")["learned"]
+        self.assertEqual([(x["src"], x["relation"], x["dst"]) for x in learned],
+                         [("shop:main", "popular", "material:resin")])
+
+    def test_one_signal_teaches_one_synapse_once_per_episode(self):
+        g, b = brain()
+        ep = b.open_episode("job")
+        for _ in range(2):
+            s = b.suggest(ep, "material", MATERIALS, for_item="tool:saw")
+            b.settle(ep, s["suggestion"], "accepted")
+        b.commit(ep, "material:oak")
+        b.commit(ep, "material:oak")
+        b.close_episode(ep, "done")
+        self.assertAlmostEqual(g.effective_weight("tool:saw", "goes_with", "material:resin"), 0.5)
+        self.assertAlmostEqual(g.effective_weight("shop:main", "popular", "material:oak"), 0.1)
+
+    def test_closing_again_with_the_same_outcome_replays_without_learning(self):
+        clock = Clock()
+        g, b = brain(clock)
+        ep, first = job(b, clock)
+        seq = g.seq
+        again = b.close_episode(ep, "done")
+        self.assertEqual(again, dict(first, replayed=True))
+        self.assertEqual(g.seq, seq)
+        with self.assertRaises(EpisodeClosed):
+            b.close_episode(ep, "abandoned")
+        self.assertEqual(g.seq, seq)
+
+    def test_a_close_key_replays_after_the_close_and_belongs_to_close(self):
+        g, b = brain()
+        ep = b.open_episode("job")
+        b.record(ep, "said", idempotency_key="r")
+        first = b.close_episode(ep, "done", idempotency_key="c")
+        self.assertEqual(b.close_episode(ep, "done", idempotency_key="c"), dict(first, replayed=True))
+        with self.assertRaises(ValueError):
+            b.close_episode(b.open_episode("job"), "done", idempotency_key=3)
+
+    def test_every_write_to_a_closed_episode_is_refused(self):
+        g, b = brain()
+        ep = b.open_episode("job")
+        s = b.suggest(ep, "material", MATERIALS)
+        c = b.commit(ep, "material:oak", idempotency_key="k")["commitment"]
+        b.close_episode(ep, "done")
+        seq = g.seq
+        for call in (lambda: b.record(ep, "said"), lambda: b.suggest(ep, "material", MATERIALS),
+                     lambda: b.commit(ep, "material:pine"), lambda: b.commit(ep, "material:oak", idempotency_key="k"),
+                     lambda: b.withdraw(ep, c["id"]), lambda: b.settle(ep, s["suggestion"], "rejected")):
+            with self.assertRaises(EpisodeClosed):
+                call()
+        self.assertEqual(g.seq, seq)
+
+    def test_bad_outcomes_are_refused_and_write_nothing(self):
+        g, b = brain()
+        ep = b.open_episode("job")
+        seq = g.seq
+        for outcome in ("", None, 3):
+            with self.subTest(outcome=outcome), self.assertRaises(ValueError):
+                b.close_episode(ep, outcome)
+        self.assertEqual(g.seq, seq)
+        with self.assertRaises(KeyError):
+            b.close_episode("job:0009", "done")
 
 
 if __name__ == "__main__":
