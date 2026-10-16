@@ -1,9 +1,10 @@
 import json
 import os
 import unittest
+from unittest import mock
 
 from neurons.graph import EPISODIC, FACT, Graph
-from neurons.store import SNAPSHOT, ColdStorage, compact, open_brain
+from neurons.store import SNAPSHOT, ColdStorage, EventLog, compact, open_brain
 
 from brain.fakes import BrainDir, open_episode, seed, state
 
@@ -183,8 +184,10 @@ class SnapshotFormatTest(unittest.TestCase):
         for bad in (2, 0, "1", 1.5, True):
             with self.subTest(format=bad):
                 self.rewrite(format=bad)
-                with self.assertRaises(ValueError):
-                    open_brain(self.brain.dir, clock=self.brain.clock, durable=False)
+                with mock.patch.object(EventLog, "close", autospec=True, side_effect=EventLog.close) as close:
+                    with self.assertRaises(ValueError):
+                        open_brain(self.brain.dir, clock=self.brain.clock, durable=False)
+                self.assertEqual(close.call_count, 1)  # the refused brain's log is not left open
 
 
 class ColdStorageTest(unittest.TestCase):

@@ -1,5 +1,5 @@
 State: IN_PROGRESS
-Step: 4/6 — Base: brain-server-task-1@8de3d596eb44c9da05e983a30e78abed4237b621
+Step: 5/6 — Base: brain-server-task-1@8de3d596eb44c9da05e983a30e78abed4237b621
 Previous task (long-term memory needs 5 distinct visits) COMPLETE; its harness files are in git history at 8de3d59.
   PR #4 (brain-server-task-1 -> main) is open.
 Task type: feature. Re-planned on the human's direction ("let's build the brain as a library that could be installed
@@ -85,4 +85,16 @@ Reviewer (step 4): APPROVE (rejections 0/3). The restart tests not seen failing 
   copy (keys kept in memory, an unpersisted counter, a counter restarting at 1, the format check disabled or loosened)
   each fail them. Three minors, applied in the step 5 diff: pin that a refused snapshot closes the log, name the
   one-unsettled-suggestion invariant behind "the last settled decides", tidy the test module layout.
-Next action: review step 4, then step 5 — the library.
+Last verify (step 5): tests/brain/test_packaging.py (a fresh venv builds the wheel from a copy of the sources, as
+  pip install git+https builds it, installs it with --no-index, and runs the README's python blocks from a directory
+  outside the repository) first failed: "FAILED (failures=1, errors=2)" (no neurons/README.md, so no long
+  description and no examples). Its version and export tests passed on that first run, because __version__ and the
+  exports were added just before the test was written; dod.sh saw both missing at steps 0-4 ("neurons.__version__
+  None", "`from neurons import EpisodeBrain` fails"). The host's Debian setuptools can't build offline
+  (install_layout), so the test builds with isolation like dod.sh and skips, saying why, only without network.
+  After README and CHANGELOG: "Ran 5 tests ... OK"; full suite "Ran 390 tests ... OK"; dod.sh fails only on
+  "ADR-0001 isn't accepted" (step 6).
+Reviewer (step 5): APPROVE (rejections 0/3) with six minors, applied in the step 6 diff: the skip needs a connection
+  error, the token recipe (a PAT secret, no token left in ~/.gitconfig or an image layer), closing a brain documented,
+  "string values" are masked, the CHANGELOG names neurons/README.md, blank lines in test_episodes.py.
+Next action: review step 5, then step 6 — the ADR amendment and docs.

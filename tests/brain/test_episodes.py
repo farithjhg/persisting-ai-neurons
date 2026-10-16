@@ -216,6 +216,17 @@ class DeclarationsPersistTest(unittest.TestCase):
 MATERIALS = [{"item": "material:resin", "prior": 1.0}, {"item": "material:oak", "prior": 0.8},
              {"item": "material:pine", "prior": 0.5}]
 
+def shop_on(g):
+    """The workshop use case seeded into a brain on disk (``shop`` builds one in memory)."""
+    seed(g)
+    g.add_node("material:pine", "material", FACT, name="Pine")
+    declare_constraint(g, "safe_air", paths=[["carries"]], record="sensitivity")
+    declare_signal(g, "fits", on="accepted", relation="goes_with", delta=0.5)
+    declare_signal(g, "misfits", on="rejected", relation="goes_with", delta=-0.3)
+    declare_signal(g, "stocked", on="committed", relation="popular", delta=0.1, src="shop:main")
+    return g
+
+
 
 def shop(clock=None):
     """The workshop as a use case: resin is off limits to anyone sensitive to fumes; what a job accepts for a tool
@@ -785,7 +796,6 @@ class CloseAndLearnTest(unittest.TestCase):
             b.close_episode("job:0009", "done")
 
 
-
 class EpisodesSurviveRestartsTest(unittest.TestCase):
     def setUp(self):
         self.b = BrainDir()
@@ -847,17 +857,6 @@ class EpisodesSurviveRestartsTest(unittest.TestCase):
         self.assertEqual(b.graph.evidence("tool:saw", "goes_with", "material:resin"), {"+": 1, "-": 0})
         with self.assertRaises(EpisodeClosed):
             b.record(ep, "said")
-
-
-def shop_on(g):
-    """The workshop use case seeded into a brain on disk (``shop`` builds one in memory)."""
-    seed(g)
-    g.add_node("material:pine", "material", FACT, name="Pine")
-    declare_constraint(g, "safe_air", paths=[["carries"]], record="sensitivity")
-    declare_signal(g, "fits", on="accepted", relation="goes_with", delta=0.5)
-    declare_signal(g, "misfits", on="rejected", relation="goes_with", delta=-0.3)
-    declare_signal(g, "stocked", on="committed", relation="popular", delta=0.1, src="shop:main")
-    return g
 
 
 if __name__ == "__main__":

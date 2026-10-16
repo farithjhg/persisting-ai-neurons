@@ -446,7 +446,10 @@ class EpisodeBrain:
                                  "delta": sig["delta"]})
 
             declared = signals(self.graph)
-            verdicts = {}  # (for, item) -> what the last settled suggestion for that pair teaches
+            # (for, item) -> what the last settled suggestion for that pair teaches. Creation order is settlement
+            # order: at most one suggestion is unsettled at a time (suggest lapses the pending one), and none settles
+            # twice (AlreadySettled).
+            verdicts = {}
             for sug in suggestions:
                 taught = "accepted" if sug["outcome"] == "rejected" and sug["item"] in kept else sug["outcome"]
                 if taught in ("accepted", "rejected") and sug["for"] is not None:
