@@ -32,4 +32,9 @@ Scope answers (2026-10-16): the business definition ("brain setup") is NOT folde
   README link were reviewed separately: round 1 REJECT (popularity claim, library/HTTP claimed as built, ADR wording,
   hosting source), round 2 "DOC: APPROVE" with five minors, all applied. They will show in this task's diff vs Base and
   are not part of its acceptance criteria.
+Prior art (2026-10-16): on the human's "go", docs/PLATFORM.md gained a "Prior art and positioning" section from the
+  agent-memory survey the human shared (MCP server instead of a generic adapter, non-goals, roadmap items 2-6 updated).
+  Documentation only, outside this task's GOAL. Reviewer: round 1 REJECT (procedure-format non-goal contradicted the
+  task flow, uniqueness claim too strong, Cognee claims beyond the report), round 2 "DOC: APPROVE" with seven minors,
+  all applied.
 Next action: step 1 — declared constraints and signals (tests first).

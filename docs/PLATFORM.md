@@ -58,7 +58,7 @@ The memory is necessary but not the point. If the project ever offers only stora
 | Next best action | The LLM guesses | The brain ranks the allowed actions: priors plus what worked before |
 | Getting better | Manual prompt tuning | Learned from outcomes, with evidence and decay |
 | "Why did it say no?" | Unknown | Explained from the rule and the event log |
-| LLM integration | A hand-written prompt each time | One generic adapter: context and tools generated from the definition; the LLM proposes, the brain validates |
+| LLM integration | A hand-written prompt each time | One MCP server for every brain: tools and the rules' context generated from the definition; the LLM proposes, the brain validates |
 
 ## Scope
 
@@ -67,8 +67,9 @@ The memory is necessary but not the point. If the project ever offers only stora
 | Declaring a business: schema, purpose, rules, facts, priors, history | The channel: WhatsApp, voice and telephony, web UI |
 | A decision API per turn: state, allowed actions, missing information, next action, vetoes | Speech-to-text, text-to-speech |
 | Episodes, subjects, memory, learning, forgetting | Systems of record (orders, payments, CRM), reached through resolvers |
-| A generic LLM adapter: generated context and tools, validation of the LLM's proposals | The LLM itself (Claude, through the Anthropic API or Bedrock) |
+| An MCP server exposing the brain: generated tools, the rules' context as resources and prompts, validation of the LLM's proposals | The LLM itself (Claude, through the Anthropic API or Bedrock) |
 | Audit and explanations; setup interfaces (library, command line, admin API); templates | Each product's hosting and its own backend |
+| Release governance for definitions: linting, simulations, reviewer sign-off, snapshots, rollback; the simulation suite | Document retrieval (RAG), LLM-written memory and LLM-driven consolidation, a natural-language procedure or skill format of our own (Agent Skills, if procedures are published), fine-tuning, routing between models (see "Prior art and positioning") |
 
 ## A brain definition: six parts
 
@@ -101,8 +102,8 @@ a tenant instantiates one and adds its facts and priors.
 6. **Close and learn.** The episode closes with an outcome; signals that arrive later (a reopened ticket, a rating)
    still count.
 
-The generic LLM adapter generates steps 1 and 4's context and tools from the definition, so no use case needs a
-hand-written prompt to know its rules.
+The brain's MCP server generates the tools for steps 1 and 4 from the definition, and the rules' context as MCP
+resources and prompts, so no use case needs a hand-written prompt to know its rules.
 
 ## Rule types
 
@@ -164,10 +165,10 @@ they are built only when a reference use case needs them.
 | Learning: reinforcement, decay, long-term floor, evidence counts | Built |
 | A complete use case on the brain (the waiter), 22 conversation exceptions handled | Built, but its rules are code, not data |
 | Constraints and signals as data; episodes with suggest, commit, veto and close; a pip-installable library | The current task |
-| The six-part definition with validation, provenance and changesets | Next |
+| The six-part definition with validation, provenance, changesets, version keys and release governance | Next |
 | Requests inside an episode; the resolution memory | Designed (`docs/BRAIN_SERVER_DESIGN.md`, T4) |
 | Live references with observations; late signals | New |
-| The new rule types; exploration; the generic LLM adapter | New |
+| The new rule types; exploration; escalation with reason codes; the MCP server | New |
 | HTTP wrapper and admin API | Designed (T7, T8) |
 | Hosting: a container per brain first, serverless only after a store with one writer per brain | Planned (the ADR amendment in the current task) |
 
@@ -176,12 +177,18 @@ they are built only when a reference use case needs them.
 Each item is a harnessed task; the order follows the dependencies.
 
 1. **Episodes, constraints and signals as a library** (current task).
-2. **Brain setup:** the six-part definition format, validation, provenance, changesets, templates (planned as the
-   task after the current one).
-3. **Live references and observations**, with entity recognition helpers from the schema.
-4. **Requests and the resolution memory**, plus late signals.
-5. **The new rule types**, each introduced with a reference use case that needs it.
-6. **The generic LLM adapter:** generated context and tools; proposals validated by the brain.
+2. **Brain setup:** the six-part definition format, validation, provenance, changesets, templates, version as a key on
+   facts, and release governance (a definition linter, simulations before a definition goes live, reviewer sign-off,
+   an immutable snapshot per release, rollback). It starts with a short study of Salesforce Agent Script, Decagon's AOPs and
+   Sierra's journeys (planned as the task after the current one).
+3. **Live references and observations**, using a bi-temporal model with validity windows (as Graphiti does) rather
+   than an invented one, with entity recognition helpers from the schema.
+4. **Requests and the resolution memory**, plus late signals (a reopen within 7 days, a rating, an independent
+   grader) and escalation as a first-class action with reason codes. It starts with a short study of Memento's case
+   bank and learned case selector.
+5. **The new rule types**, each introduced with a reference use case that needs it, after the item 2 study.
+6. **The brain's MCP server:** the episode operations as tools generated from the definition, the rules' context as
+   MCP resources and prompts, proposals validated by the brain; procedures optionally published as Agent Skills.
 7. **The HTTP wrapper and admin API**, for non-Python clients, and the first hosted deployment.
 8. **The waiter on a definition:** its 22 conversation exceptions expressed as data, and `waiter.py` shrinking to
    the channel and the phrasing. This is the platform's proof.
@@ -212,11 +219,72 @@ T11 (documentation) goes with every item.
 - **The rule-language trap:** contained by growing rule types only on demand from the reference use cases, with a code
   hook as the escape hatch.
 - **The LLM boundary:** the LLM must never be able to bypass the brain. Commitments go only through the brain, and the
-  adapter treats every LLM output as a proposal.
+  MCP server treats every LLM output as a proposal.
+- **Overlap with commercial platforms:** Sierra, Decagon, Intercom and Salesforce already sell procedures with
+  deterministic branches for support. The brain's case rests on what they don't combine (see "Prior art and
+  positioning"); item 2 checks that case before the rule and task-flow formats are fixed.
 - **Scale:** one writer per brain is enough for a restaurant or a small shop (the 50 ms target above); large tenants
   will need partitioning or a different store behind the same event log.
 - **Privacy:** subjects are pseudonymous, messages are masked, retention and erasure are part of each brain's
   definition.
+
+## Prior art and positioning
+
+Reviewed against "Agent Memory & Niche Expertise: Mechanisms for Intelligent Support Agents" (F. Heras, 16 Oct 2026),
+a survey of memory engines, managed memory services, procedure platforms and experiential-learning research. Its facts
+are taken as published there; its sources were not re-checked here.
+
+**What already exists, so the brain does not build it:**
+
+| Capability | Existing work | The brain's stance |
+|---|---|---|
+| General agent memory: recall, summaries, customer context | Mem0, Letta, Zep/Graphiti, Cognee, MemOS; AgentCore, Google Memory Bank, Anthropic memory stores | Not built; a use case uses one if it needs recall |
+| Document grounding (RAG, GraphRAG, version-aware retrieval) | Hybrid retrieval with rerankers, VersionRAG, Graphiti | Out of scope; reached through a resolver |
+| Lessons written by an LLM, LLM-driven offline consolidation | ReasoningBank, ACE, Reflexion; Anthropic Dreams; Microsoft Foundry procedural memory | Not built; a different kind of learning (below) |
+| A case bank with a learned case selector | Memento | Close to the brain's learned ranking (point 2 below); studied with item 4 |
+| A portable format for procedures | Agent Skills (`SKILL.md`), served over MCP (SEP-2640) | Adopted if the brain publishes procedures |
+| A protocol between agents and tools | MCP | Adopted: the brain is reached through an MCP server (roadmap item 6) |
+| Time-stamped external facts | Graphiti's bi-temporal graph with validity windows | Borrowed for references (roadmap item 3) |
+| Declarative procedures with deterministic branches | Salesforce Agent Script (toolchain Apache-2.0), Decagon AOPs, Sierra journeys, Intercom Procedures | The brain has its own declarative task flow and rules (part 3 of the definition); item 2 decides whether it reuses one of these formats, imports from them, or justifies the difference |
+| Evaluation tooling | AgentCore Evaluations, LangSmith, Braintrust | To be used; only the simulation suite is built |
+
+**What the brain adds, which, as far as the survey describes these systems, none of them combine** (to be confirmed by
+the item 2 study; the survey describes the commercial procedure platforms only at summary level and does not say how
+their deterministic parts are evaluated):
+
+1. Hard constraints, declared as data and evaluated deterministically over a graph of facts and episode records,
+   before any ranking. The survey's architecture enforces policy at the tool gateway and keeps procedures in natural
+   language with deterministic checkpoints.
+2. Numeric learning from outcomes (reinforcement, decay, evidence counts, a long-term threshold) that ranks the
+   allowed actions, instead of LLM-written lessons placed in a prompt. Related work in the survey: Cognee reweights
+   edges from usage, Memento learns a case selector, Mem0 applies decay; the survey does not describe any of them as
+   learning from outcomes, gated on evidence, or bounded by constraints.
+3. Both in one engine, with every decision replayable from an append-only event log.
+4. Domain-agnostic, self-hosted, installable as a library with a standard-library core; not tied to one vendor's
+   platform. Interfaces that need third-party packages (the MCP server, for instance) ship as optional extras or
+   separate packages, so the core keeps no dependencies.
+
+So the brain does not replace memory stores, retrieval or skills. It is the deterministic decision layer between the
+agent and the business, which the agent reaches over MCP.
+
+**Adopted from the survey:**
+
+- Escalation as a deliberate, first-class action with reason codes (missing content, missing data, missing action,
+  needs investigation), which also feed learning.
+- Concrete late signals: a reopen within 7 days, a rating, an independent grader.
+- Version as a key on facts where the use case has versions (software products): the subject's version is resolved
+  before any decision.
+- Release governance (a subset of Sierra's practice as the survey reports it): a linter for definitions, simulations
+  before activation, reviewer sign-off, an immutable knowledge snapshot per release, rollback; split-traffic releases
+  belong to the hosting layer. As the survey stresses, the human reviewer is not optional yet.
+- Evaluation: a pass^k gate on simulations built from real cases; the brain's counterparts of the false-memory rate are
+  the rates of wrong vetoes and wrong allows.
+- An explicit write policy per layer (the target; changesets come with item 2): facts only through curated
+  changesets; episode records only through operations within that episode; learned weights only from declared
+  signals.
+- Failures teach as well as successes (already true: a declined suggestion counts against it).
+- A "must say" template rule for the EU AI Act, Article 50: the agent discloses that it is an AI from the first
+  interaction.
 
 ## Open decisions
 
