@@ -8,4 +8,4 @@
 __pycache__/
 
 # Local brains created by the server or demo
-brain/
+/brain/
