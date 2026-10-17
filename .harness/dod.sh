@@ -2,7 +2,7 @@
 # Definition of Done: phase 0, split the brain core out of the waiter (refactor task).
 set -uo pipefail
 cd "${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel)}"
-BASE=48ea1be0dd065ee0a225b5fcf305287bb16d818a
+BASE=e2ee376cd6bea796e60c5d20a66f740be42a6fb8
 fail() { echo "DOD FAIL: $*"; exit 1; }
 
 # AC1 (part). The three brain modules moved byte for byte.
