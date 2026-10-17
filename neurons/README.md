@@ -1,0 +1,213 @@
+# neurons
+
+A persistent knowledge-graph brain for goal-driven assistants. A use case declares its **facts**, its **constraints**
+and its **learning signals** as data. It then works through **episodes**: it opens one, records what happens, asks for
+suggestions the constraints have already filtered, commits to actions the brain can veto, and closes with an outcome
+the brain learns from once. Everything is written to an append-only log before it is applied, so the brain wakes up
+after a restart knowing what it learned.
+
+- Standard library only, no runtime dependencies, Python 3.10 or later.
+- Version 0.1.0. The changes are in [CHANGELOG.md](CHANGELOG.md).
+- Private package: the repository is private and the package has no license yet. Use it only with the owner's
+  permission.
+
+## Install
+
+Pin a tag, so a later change on the default branch never reaches you by surprise:
+
+```
+pip install "neurons @ git+https://github.com/farithjhg/persisting-ai-neurons@v0.1.0"
+```
+
+In a `requirements.txt` file:
+
+```
+neurons @ git+https://github.com/farithjhg/persisting-ai-neurons@v0.1.0
+```
+
+The repository is private, so pip needs credentials for GitHub. Use either of these:
+
+- **SSH**, with a key your GitHub account accepts:
+
+  ```
+  pip install "neurons @ git+ssh://git@github.com/farithjhg/persisting-ai-neurons.git@v0.1.0"
+  ```
+
+- **HTTPS with a token**: a fine-grained personal access token with read access to this repository's contents. (The
+  `GITHUB_TOKEN` that GitHub Actions provides can't read another private repository.) Keep it in a CI secret, for
+  example `NEURONS_TOKEN`, and hand it to git for the one command only (git 2.31 or later), so it is never written to
+  `~/.gitconfig`:
+
+  ```
+  GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.https://x-access-token:${NEURONS_TOKEN}@github.com/.insteadOf" \
+      GIT_CONFIG_VALUE_0="https://github.com/" \
+      pip install "neurons @ git+https://github.com/farithjhg/persisting-ai-neurons@v0.1.0"
+  ```
+
+  In a Docker build, pass the token as a BuildKit secret (`RUN --mount=type=secret,id=neurons_token ...`) rather than
+  as a build argument or an `ENV`. Never commit a token in `requirements.txt` or a Dockerfile: a token in a URL or a
+  layer ends up in logs and images.
+
+From a local checkout: `pip install /path/to/persisting-ai-neurons`.
+
+## Quick start
+
+A café that must never offer a dairy drink to a guest who declared a dairy allergy, and that learns which drink goes
+with the carrot cake. These blocks run as written, in order:
+
+```python
+from neurons import FACT, EpisodeBrain, Graph, Vetoed, declare_constraint, declare_signal
+
+g = Graph()  # in memory; open_brain(directory) gives one that persists (below)
+for id, type in [("cafe:main", "cafe"), ("cake:carrot", "cake"), ("drink:flat_white", "drink"),
+                 ("drink:espresso", "drink"), ("drink:oat_latte", "drink"),
+                 ("ingredient:milk", "ingredient"), ("allergen:dairy", "allergen")]:
+    g.add_node(id, type, FACT)
+g.add_edge("drink:flat_white", "contains", "ingredient:milk", FACT)
+g.add_edge("ingredient:milk", "has_allergen", "allergen:dairy", FACT)
+
+# A drink is off the table when it contains something with an allergen a guest declared.
+declare_constraint(g, "constraint:allergens", paths=[["contains", "has_allergen"]], record="declares_allergy")
+# What an outcome teaches: an accepted pairing strengthens it, a declined one weakens it.
+declare_signal(g, "signal:pairs", on="accepted", relation="pairs_with", delta=0.5)
+declare_signal(g, "signal:declined", on="rejected", relation="pairs_with", delta=-0.3)
+declare_signal(g, "signal:ordered", on="committed", relation="popular", delta=0.1, src="cafe:main")
+
+brain = EpisodeBrain(g)
+DRINKS = [{"item": "drink:flat_white", "prior": 1.0}, {"item": "drink:espresso", "prior": 0.7},
+          {"item": "drink:oat_latte", "prior": 0.6}]
+
+ep = brain.open_episode("visit", context={"table": "4"})
+brain.record(ep, "declares_allergy", data={"text": "no dairy, please"}, mentions=["allergen:dairy"])
+
+s = brain.suggest(ep, "drink", DRINKS, for_item="cake:carrot")
+print("vetoed:", s["vetoed"][0]["item"], "-", s["vetoed"][0]["reason"])
+print("suggested:", s["winner"]["item"])                  # the espresso: the flat white is off the table
+try:
+    brain.commit(ep, "drink:flat_white")
+except Vetoed as v:
+    print("commit refused:", v.reason)
+
+brain.record(ep, "declined")                               # the guest doesn't want the espresso
+s = brain.suggest(ep, "drink", DRINKS, for_item="cake:carrot")
+brain.commit(ep, s["winner"]["item"])                      # the oat latte, which accepts the suggestion
+print(brain.close_episode(ep, "paid")["learned"])          # what this visit taught, applied once
+```
+
+The next guest has no allergy, and what the first visit taught now outweighs the flat white's higher prior:
+
+```python
+ep = brain.open_episode("visit", context={"table": "7"})
+s = brain.suggest(ep, "drink", DRINKS, for_item="cake:carrot")
+print("next time:", s["winner"]["item"], [(r["item"], r["score"]) for r in s["ranked"]])
+assert s["winner"]["item"] == "drink:oat_latte"
+```
+
+A brain on disk survives restarts, and so do its episodes, their idempotency keys and what they taught:
+
+```python
+import tempfile
+from neurons import compact, open_brain
+
+directory = tempfile.mkdtemp()
+disk = open_brain(directory)
+disk.add_node("drink:tea", "drink", FACT)
+brain = EpisodeBrain(disk)
+ep = brain.open_episode("visit")
+first = brain.commit(ep, "drink:tea", idempotency_key="order-1")
+disk.log.close()                                           # close a brain before another process opens it
+
+disk = open_brain(directory)                               # a restart
+brain = EpisodeBrain(disk)
+again = brain.commit(ep, "drink:tea", idempotency_key="order-1")
+assert again["replayed"] and again["commitment"] == first["commitment"]
+brain.close_episode(ep, "paid")
+compact(disk, directory)                                   # snapshot.json now says "format": 1
+disk.log.close()
+```
+
+## Concepts
+
+- **Neurons and synapses** in three layers. `FACT` is curated by the use case and never learned. `EPISODIC` is what
+  happened in one episode. `LEARNED` is experience across episodes: it is reinforced, it decays (half-life 30 days),
+  and it becomes long-term when enough distinct episodes teach it.
+- **A constraint** (`declare_constraint`) is a FACT neuron. A candidate or a commitment is vetoed when a path from the
+  item, along any of the constraint's relation sequences, ends at a neuron that a record of the declared kind in the
+  same episode mentions. Only FACT synapses are followed: a learned weight can never add, decide or lift a veto.
+- **A signal** (`declare_signal`) is a FACT neuron that says what an outcome teaches. An `accepted` or `rejected`
+  signal reinforces `suggestion.for -relation-> suggestion.item`. A `committed` signal reinforces
+  `src -relation-> item` for every commitment that was not withdrawn.
+- **An episode** is one EPISODIC neuron holding its context, records, suggestions, commitments and idempotency keys.
+  Every operation is one logged write to it.
+
+## API
+
+Everything below is importable from `neurons`.
+
+| Call | Returns | Notes |
+|---|---|---|
+| `declare_constraint(graph, id, paths, record)` | the neuron id | `paths` is a list of relation lists, e.g. `[["contains", "has_allergen"]]`. `id` is the neuron id; `constraint:` is prefixed when missing. Declaring again replaces the rule. |
+| `declare_signal(graph, id, on, relation, delta, src=None)` | the neuron id | `on` is `accepted`, `rejected` or `committed`. `delta` is a finite non-zero number. A `committed` signal needs an existing `src`; an `accepted`/`rejected` one takes none (it learns from the suggestion's `for`). `signal:` is prefixed when missing. |
+| `EpisodeBrain(graph)` | | The episode API over a brain. |
+| `open_episode(kind, context=None, subject=None)` | `"<kind>:<nnnn>"` | Ids are never reused, even after restarts or archiving episodes, as long as the `episodes:counter` neuron that holds the numbers is never archived or deleted. String values in `context` are masked (card numbers, phone numbers, email addresses); keys are kept as given. |
+| `record(ep, kind, data=None, mentions=(), idempotency_key=None)` | `{"record", "conflicts"}` | String values in `data` are masked. When a constraint reads `kind`, every open commitment is re-checked, and each conflict is returned as `{"commitment", "item", "reason"}`. `kind="declined"` settles the pending suggestion as rejected. |
+| `suggest(ep, need, candidates, for_item=None)` | `{"suggestion", "winner", "ranked", "vetoed"}` | `candidates` is `[{"item", "prior"}]`. Drops items already committed or rejected in the episode. Lists the vetoed ones as `{"item", "reason"}`. Ranks the rest by prior + learned (ties keep the candidates' order). The winner becomes the pending suggestion and the previous one lapses. With no candidate left, `winner` and `suggestion` are `None`. |
+| `commit(ep, item, qty=1, idempotency_key=None)` | `{"commitment"}` | Raises `Vetoed` (with `.reason`) and writes nothing. Accepts the pending suggestion when it names the same item. |
+| `withdraw(ep, commitment_id)` | `None` | The commitment's status becomes `withdrawn`. |
+| `settle(ep, suggestion_id, outcome, idempotency_key=None)` | `{"suggestion", "outcome"}` | `outcome` is `accepted`, `rejected` or `lapsed`. Settling an already settled suggestion raises `AlreadySettled`. |
+| `close_episode(ep, outcome, idempotency_key=None)` | `{"episode", "learned"}` | Learns once (below). Closing again with the same outcome returns the same result; another outcome raises `EpisodeClosed`. |
+| `episode(ep)` | dict | `id`, `kind`, `status`, `outcome`, `opened_at`, `closed_at`, `subject`, `props` (the masked context), `pending_suggestion`, `suggestions`, `commitments`, `records`. A copy: changing it changes nothing. |
+| `episodes(status=None, kind=None, props=None)` | list | At most 200 episodes in memory, oldest first. `props` matches context values. |
+
+**Learned score.** For each candidate, learned is the sum of the effective LEARNED weights into it, for each distinct
+(source, relation) pair of the declared signals. The source is `for_item` for `accepted`/`rejected` signals and `src`
+for `committed` ones.
+
+**What a close teaches.**
+- Each declared signal teaches each synapse at most once per episode, passing the episode id, so a synapse counts the
+  distinct episodes that taught it.
+- A suggestion that was rejected but whose item was committed anyway (and not withdrawn) counts as accepted.
+- Lapsed suggestions teach nothing, and a suggestion still pending at the close lapses.
+- When one episode settles the same (for, item) pair both ways, its last settled suggestion decides.
+- A neuron deleted before the close teaches nothing, so `learned` is exactly what was applied.
+
+**Idempotency.**
+- A repeated `idempotency_key` returns the first result with `"replayed": True` and writes nothing.
+- Keys are stored with the episode, so they survive restarts.
+- A key belongs to one operation: reusing it for another raises `ValueError`.
+- Once an episode is closed, every write raises `EpisodeClosed`, including a retried `record`, `commit` or `settle`
+  key. Only `close_episode` replays after the close.
+
+**Errors.**
+- Bad input raises `ValueError` and writes nothing.
+- An unknown episode, commitment or suggestion raises `KeyError`.
+- `Vetoed`, `EpisodeClosed` and `AlreadySettled` are the contract's own errors.
+
+**Persistence.**
+- `open_brain(directory)` loads `snapshot.json`, then replays `events.jsonl`. `compact(graph, directory)` writes a
+  fresh snapshot and empties the log.
+- The snapshot carries `"format": 1`. A snapshot without one is read as format 1, and any other value is refused with
+  `ValueError` rather than misread.
+- One process writes to a brain directory at a time. Close a brain with `graph.log.close()` before another process
+  opens the directory; `graph.log` is part of the public API for that.
+
+**Known limits in 0.1.0.**
+- A close is at most once: it writes the outcome and its plan, then applies the reinforcements. A crash between the
+  two loses that episode's learning rather than ever learning it twice.
+- Each write logs the episode's lists in full, so a long episode grows the log quadratically until the next `compact`.
+
+## Stability policy
+
+The package follows [Semantic Versioning](https://semver.org/).
+
+- **Public API:** the names exported from `neurons` (`neurons.__all__`), with the signatures, return shapes and errors
+  documented above. Everything else is internal and may change in any release. That includes `neurons.episodes`
+  helpers such as `constraints`, `signals` and `violations`, `Graph` methods and attributes that start with `_`, and
+  the event log's line format.
+- **On-disk format:** the snapshot's `format` number. A release that changes what a brain directory holds either reads
+  the old format or bumps the number and refuses the old one with a clear error. It never silently misreads it. The
+  current format is 1.
+- **Before 1.0:** a minor release (0.x.0) may break the public API or the on-disk format, and a patch release (0.x.y)
+  never does. Every break is listed in [CHANGELOG.md](CHANGELOG.md) with what to change. From 1.0, breaking changes
+  need a major release.
+- **Tags:** every release is a git tag `vX.Y.Z`. Pin one; the default branch is not a release.
