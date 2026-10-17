@@ -92,8 +92,10 @@ privacy) that imports nothing from the waiter, with re-export shims so the 193 t
 
 ### Phase 1. Hard rules at brain level
 
-Change 3: constraints checked at four moments (suggesting, acting, something changed, replying), one guarded way
-to record a suggestion, and protected relations stored as facts. The allergen guard becomes the waiter's
+Change 3, built to the agreed contract in `docs/CONSTRAINT_CONTRACT.md` (`constraint/v1`): constraint neurons
+as data, evaluated by a fixed engine with six check kinds (`path`, `membership`, `compare`, `count`, `required`,
+`scope`) at three moments (`suggest`, `act`, `recheck`), failing closed, never reading the learned layer; one
+guarded way to record a suggestion; use-case constraints that a tenant can't delete. The allergen guard becomes the waiter's
 constraint, unchanged. This is the brain's main promise to both products, so it comes first.
 
 - **Done when:** the safety, allergy-greeting and kitchen tests pass unchanged, and breaking each constraint
