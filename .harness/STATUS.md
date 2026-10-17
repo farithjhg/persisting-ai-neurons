@@ -1,5 +1,5 @@
 State: PLANNING
-Step: 0/4 — Base: ccr-fa303f62-wpt6m2@e2ee376cd6bea796e60c5d20a66f740be42a6fb8
+Step: 0/4 — Base: ccr-fa303f62-wpt6m2@32fe19336773227b832a6337a5978fefdff3f63c
 Previous task (brain-independence review) COMPLETE; its harness files are in git history at 15c2a2b.
 Task type: refactor (phase 0 of docs/BRAIN_CORE_ROADMAP.md: split the brain core out of the waiter).
 Last verify (step 0): `bash .harness/dod.sh` FAILS as expected: "DOD FAIL: neurons/__init__.py does not exist".
