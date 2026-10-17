@@ -1,5 +1,5 @@
 State: IN_PROGRESS
-Step: 2/6 — Base: claude/continue-session-7f6a6d@3fb351713db6c2c4ca74a1f4cfbb15415258d0d5 (main after PR #4; tag v0.1.0)
+Step: 3/6 — Base: claude/continue-session-7f6a6d@3fb351713db6c2c4ca74a1f4cfbb15415258d0d5 (main after PR #4; tag v0.1.0)
 Previous task (the brain as a library, v0.1.0) COMPLETE; its harness files are in git history at 55545d2. The human
   confirmed on 2026-10-17: v0.1.0 tagged and pushed (annotated tag 803facb -> 3fb3517), and "plan the HTTP wrapper
   (T8) next ... a service with a client for TypeScript, which ai-waiter-pro needs because its backend is Node.js".
@@ -79,4 +79,32 @@ Carried obligations: step 2 reads every POST body (Content-Length, the 64 KB cap
   step 2 adds a CLI test that writes over HTTP and sends SIGTERM while a request is in flight; step 2 moves the 500
   traceback off the neurons.server logger; step 3 puts every lock acquisition, readiness included, behind
   lock_timeout and 503.
-Next action: step 2, the episode routes and the error mapping.
+Plan adjustment (step 2): the 64 KB body cap and its 413 moved from step 3 to step 2, because reading every body
+  before answering (a step 1 obligation) needs the cap; step 3 keeps idempotency, the 200-candidate 413 and 503.
+Last verify (step 2): tests/server/test_routes.py and test_errors.py first failed against step 1 ("Ran 27 tests ...
+  FAILED (failures=86)", subtests counted). After the code, one failure on my own test (json.dumps(1e400) writes
+  Infinity, which is not JSON, so 400 was right; the test now sends 1e400 raw, which parses to inf: 422). The new CLI
+  test (a POST half sent, SIGTERM, the rest sent: 201, exit 0, the episode there after a restart) passes 3/3. Full
+  suite "Ran 439 tests ... OK (skipped=1)". dod.sh: the server probe times out on the 503 request (step 3: no lock
+  budget yet); a scratch dry run without that request fails only on idempotency (step 3: "a repeated key replays",
+  "a key reused for another operation", whose close then closes the episode and turns every later check into
+  episode_closed).
+Reviewer (step 2): REJECT — rejections 1/3 — BLOCKERs: a 400-digit integer prior was a 500 (OverflowError in
+  math.isfinite), deeply nested JSON was a 500. MAJOR: an idle connection held up SIGTERM forever (no request timeout;
+  server_close joins every handler). MINORs: a non-ASCII digit in Content-Length was a 500; every library KeyError
+  was a 404; null treated unevenly across optional fields; the 409 veto body's extra "item" (README, step 6); an
+  unauthenticated caller could make the server drain 1 MB; a misleading comment in the CLI test; qty beyond 2**53.
+Step 2 fixes, each with a test seen failing first ("FAILED (failures=8, errors=1)" against the rejected code): a prior
+  that overflows a float is 422 bad_prior; JSON nested more than 32 levels is 400 (the parser copes in 3.14, but the
+  library's _masked recursed: RecursionError); Content-Length must be ASCII digits; only the library's "no ..."
+  KeyErrors are 404, anything else a 500; null counts as absent for every optional field (missing for a required
+  one); without the token a body is drained only up to 64 KB; qty is 1..2**53-1. Handler.timeout = request_timeout
+  (default 30 s, --request-timeout): an idle connection no longer holds up SIGTERM, and a body that stops arriving
+  gets 408 {"code": "timeout"} (a transport row the GOAL table lacks; additive, to be documented in step 6). A
+  response the client is gone for is dropped without a traceback. The token is still compared once per request (the
+  constant-time test caught a second comparison in a first attempt). Server tests "Ran 55 tests ... OK" twice.
+Reviewer (step 2, re-check): APPROVE — rejections 1/3 — "server suite failures: 0/5", "Ran 445 tests ... OK
+  (skipped=1)"; its edge probes now give 422/400/401 where they gave 500. Minors for later: 408 {"code": "timeout"}
+  goes in the README's error table (step 6); an idle client makes SIGTERM wait up to --request-timeout (30 s), longer
+  than Docker's 10 s grace: the default drops to 5 s in step 3 and the README says so (step 6).
+Next action: step 3, idempotency, the 200-candidate limit and the lock budget (503).

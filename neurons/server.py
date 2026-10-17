@@ -15,6 +15,7 @@ Plain HTTP, bound to 127.0.0.1 by default: anything beyond one machine puts a TL
 import argparse
 import json
 import logging
+import math
 import os
 import re
 import secrets
@@ -26,12 +27,18 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import __version__
-from .episodes import EpisodeBrain
+from .episodes import OUTCOMES, AlreadySettled, EpisodeBrain, EpisodeClosed, Vetoed
 from .store import open_brain
 
 TOKEN_ENV = "NEURONS_BRAIN_TOKEN"
+MAX_BODY = 64 * 1024        # bytes; larger bodies are read and discarded (up to DRAIN_LIMIT) and refused with 413
+DRAIN_LIMIT = 1024 * 1024   # beyond this the connection is closed without reading the rest
+STATUSES = ("open", "closed")
+MAX_DEPTH = 32             # JSON nesting; the library walks values recursively (masking), so the wrapper bounds it
+MAX_QTY = 2 ** 53 - 1       # the largest integer a JavaScript client holds exactly
 
 log = logging.getLogger("neurons.server")
+errors = logging.getLogger("neurons.errors")  # tracebacks of 500s; not a child of neurons.server, so its lines stay one per request
 
 
 class ApiError(Exception):
@@ -46,6 +53,76 @@ def _not_found(what="not found"):
     return ApiError(404, "not_found", what)
 
 
+def _bad(what):
+    return ApiError(400, "bad_request", what)
+
+
+def _reject_constant(name):
+    raise ValueError(f"{name} is not a JSON number")
+
+
+def _parse(raw):
+    """The request body as a dict: empty means {}; anything but a JSON object is a 400."""
+    if not raw:
+        return {}
+    try:
+        body = json.loads(raw.decode("utf-8"), parse_constant=_reject_constant)
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise _bad(f"the body is not valid JSON: {exc}") from None
+    except RecursionError:
+        raise _bad("the body's JSON is nested too deeply") from None
+    if not isinstance(body, dict):
+        raise _bad("the body must be a JSON object")
+    if _depth(body) > MAX_DEPTH:
+        raise _bad(f"the body's JSON is nested more than {MAX_DEPTH} levels deep")
+    return body
+
+
+def _depth(value):
+    """How deeply ``value`` nests lists and objects, counted without recursion."""
+    deepest, stack = 0, [(value, 1)]
+    while stack:
+        v, d = stack.pop()
+        if isinstance(v, (dict, list)):
+            deepest = max(deepest, d)
+            stack.extend((x, d + 1) for x in (v.values() if isinstance(v, dict) else v))
+    return deepest
+
+
+def _fields(body, required=(), optional=()):
+    unknown = sorted(set(body) - set(required) - set(optional))
+    if unknown:
+        raise _bad(f"unknown field(s): {', '.join(unknown)}")
+    missing = sorted(set(required) - set(body))
+    if missing:
+        raise _bad(f"missing field(s): {', '.join(missing)}")
+    return body
+
+
+def _text(body, key, required=True):
+    value = body.get(key)
+    if value is None and not required and key not in body:
+        return None
+    if not isinstance(value, str) or not value:
+        raise _bad(f"{key!r} must be a non-empty string")
+    return value
+
+
+class Request:
+    """What an operation needs from one HTTP request; ``line`` is its log line, filled as the request is understood."""
+
+    def __init__(self, raw, query, headers, line):
+        self.raw = raw
+        self.query = query
+        self.headers = headers
+        self.line = line
+
+    def body(self, required=(), optional=()):
+        """The JSON body; an optional field that is null counts as absent, a required one as missing."""
+        body = _parse(self.raw)
+        return _fields({k: v for k, v in body.items() if v is not None or k not in optional}, required, optional)
+
+
 class BrainServer(ThreadingHTTPServer):
     """Handler threads are joined on ``server_close``, so a shutdown finishes the requests in flight."""
 
@@ -54,17 +131,29 @@ class BrainServer(ThreadingHTTPServer):
 
 
 class Api:
-    """The routes over one brain: ``op_<name>(request, *path_segments)`` returns (status, payload) or raises ``ApiError``."""
+    """The routes over one brain: ``op_<name>(request, *path_segments)`` returns (status, payload) or raises
+    ``ApiError``. Each operation validates its input and calls the library under the brain's lock, so nothing the
+    error table refuses ever reaches the library, and a neuron checked to exist still exists when the library runs."""
 
     def __init__(self, graph, name, lock_timeout):
         self.graph = graph
         self.episodes = EpisodeBrain(graph)
         self.name = name
         self.lock_timeout = lock_timeout
-        # (method, pattern, op); groups after the brain name are URL-decoded path segments.
+        E = r"/v1/brains/([^/]+)/episodes/([^/]+)"
+        # (method, pattern, op); the first group is the brain's name, the rest are URL-decoded path segments.
         self.routes = [
             ("GET", r"/v1/health", "health"),
             ("GET", r"/v1/brains/([^/]+)", "brain"),
+            ("POST", r"/v1/brains/([^/]+)/episodes", "open"),
+            ("GET", r"/v1/brains/([^/]+)/episodes", "list"),
+            ("GET", E, "read"),
+            ("POST", E + r"/record", "record"),
+            ("POST", E + r"/suggest", "suggest"),
+            ("POST", E + r"/commit", "commit"),
+            ("POST", E + r"/commitments/([^/]+)/withdraw", "withdraw"),
+            ("POST", E + r"/suggestions/([^/]+)", "settle"),
+            ("POST", E + r"/close", "close"),
         ]
 
     def route(self, method, path):
@@ -77,21 +166,181 @@ class Api:
                 return op, args[1:]
         raise _not_found(f"no route {method} {path}")
 
+    # ------------------------------------------------------------------ helpers
+
+    def _locked(self):
+        return self.graph.lock
+
+    @staticmethod
+    def _library(fn, *args, **kwargs):
+        """Call the library, mapping its errors to the error table."""
+        try:
+            return fn(*args, **kwargs)
+        except Vetoed as exc:
+            raise ApiError(409, "vetoed", f"{exc.item} is vetoed", item=exc.item, reason=exc.reason) from None
+        except EpisodeClosed as exc:
+            raise ApiError(409, "episode_closed", str(exc)) from None
+        except AlreadySettled as exc:
+            raise ApiError(409, "already_settled", str(exc)) from None
+        except KeyError as exc:
+            message = str(exc.args[0]) if exc.args else ""
+            if not message.startswith("no "):  # the library's own "no episode/commitment/suggestion ..."; else a bug
+                raise
+            raise _not_found(message) from None
+        except ValueError as exc:  # what the wrapper's own checks left to the library
+            raise _bad(str(exc)) from None
+
+    def _neuron(self, value, what):
+        if not isinstance(value, str) or not value:
+            raise _bad(f"{what} must be a non-empty neuron id")
+        if self.graph.node(value) is None:
+            raise ApiError(422, "unknown_neuron", f"{what} {value!r} is not a neuron of this brain")
+        return value
+
+    def _candidates(self, candidates):
+        if not isinstance(candidates, list):
+            raise _bad("'candidates' must be a list of {item, prior}")
+        out = []
+        for cand in candidates:
+            if not isinstance(cand, dict):
+                raise _bad("each candidate must be an object {item, prior}")
+            _fields({k: v for k, v in cand.items() if v is not None or k != "prior"}, required=("item",),
+                    optional=("prior",))
+            if not isinstance(cand["item"], str) or not cand["item"]:
+                raise _bad("a candidate's 'item' must be a non-empty neuron id")
+        for cand in candidates:
+            item = self._neuron(cand["item"], "candidate")
+            prior = cand.get("prior")
+            if prior is None:
+                prior = 0.0
+            try:
+                finite = not isinstance(prior, bool) and isinstance(prior, (int, float)) and math.isfinite(float(prior))
+            except OverflowError:  # an integer too large for a float
+                finite = False
+            if not finite:
+                raise ApiError(422, "bad_prior", f"the prior of {item!r} must be a finite number")
+            out.append({"item": item, "prior": prior})
+        return out
+
+    # ------------------------------------------------------------------- routes
+
     def op_health(self, request):
         return 200, {"ok": True}
 
     def op_brain(self, request):
-        with self.graph.lock:
+        with self._locked():
             stats = self.graph.stats()
             open_episodes = len(self.episodes.episodes(status="open"))
         return 200, {"brain": self.name, "version": __version__, "stats": stats, "open_episodes": open_episodes}
 
+    def op_open(self, request):
+        body = request.body(required=("kind",), optional=("context", "subject"))
+        kind = _text(body, "kind")
+        if ":" in kind:
+            raise _bad("'kind' must not contain ':'")
+        context = body.get("context")
+        if context is not None and not isinstance(context, dict):
+            raise _bad("'context' must be an object")
+        subject = _text(body, "subject", required=False)
+        with self._locked():
+            ep = self._library(self.episodes.open_episode, kind, context=context, subject=subject)
+            request.line["episode"] = ep
+            return 201, self.episodes.episode(ep)
 
-def make_handler(api, token):
+    def op_list(self, request):
+        query = urllib.parse.parse_qs(request.query, keep_blank_values=True)
+        filters = {"status": None, "kind": None, "props": {}}
+        for key, values in query.items():
+            if len(values) != 1 or not values[0]:
+                raise _bad(f"filter {key!r} must be given once, with a value")
+            if key in ("status", "kind"):
+                filters[key] = values[0]
+            elif key.startswith("props.") and len(key) > len("props."):
+                filters["props"][key[len("props."):]] = values[0]
+            else:
+                raise _bad(f"unknown filter {key!r}: use status, kind or props.<key>")
+        if filters["status"] is not None and filters["status"] not in STATUSES:
+            raise _bad(f"'status' must be one of {', '.join(STATUSES)}")
+        with self._locked():
+            found = self.episodes.episodes(status=filters["status"], kind=filters["kind"], props=filters["props"])
+        return 200, {"episodes": found}
+
+    def op_read(self, request, ep):
+        request.line["episode"] = ep
+        with self._locked():
+            return 200, self._library(self.episodes.episode, ep)
+
+    def op_record(self, request, ep):
+        request.line["episode"] = ep
+        body = request.body(required=("kind",), optional=("data", "mentions"))
+        kind = _text(body, "kind")
+        data = body.get("data")
+        if data is not None and not isinstance(data, dict):
+            raise _bad("'data' must be an object")
+        mentions = body.get("mentions", [])
+        if not isinstance(mentions, list) or not all(isinstance(m, str) and m for m in mentions):
+            raise _bad("'mentions' must be a list of neuron ids")
+        with self._locked():
+            for m in mentions:
+                self._neuron(m, "mention")
+            return 200, self._library(self.episodes.record, ep, kind, data=data, mentions=mentions)
+
+    def op_suggest(self, request, ep):
+        request.line["episode"] = ep
+        body = request.body(required=("need", "candidates"), optional=("for",))
+        need = _text(body, "need")
+        if "for" in body and (not isinstance(body["for"], str) or not body["for"]):
+            raise _bad("'for' must be a non-empty neuron id")
+        with self._locked():
+            candidates = self._candidates(body["candidates"])
+            for_item = self._neuron(body["for"], "'for'") if "for" in body else None
+            return 200, self._library(self.episodes.suggest, ep, need, candidates, for_item=for_item)
+
+    def op_commit(self, request, ep):
+        request.line["episode"] = ep
+        body = request.body(required=("item",), optional=("qty",))
+        item = body["item"]
+        if not isinstance(item, str) or not item:
+            raise _bad("'item' must be a non-empty neuron id")
+        qty = body.get("qty", 1)
+        if isinstance(qty, bool) or not isinstance(qty, int) or not 1 <= qty <= MAX_QTY:
+            raise _bad(f"'qty' must be an integer from 1 to {MAX_QTY}")
+        with self._locked():
+            self._neuron(item, "item")
+            return 200, self._library(self.episodes.commit, ep, item, qty=qty)
+
+    def op_withdraw(self, request, ep, commitment):
+        request.line["episode"] = ep
+        request.body()
+        with self._locked():
+            self._library(self.episodes.withdraw, ep, commitment)
+            return 200, self.episodes.episode(ep)
+
+    def op_settle(self, request, ep, suggestion):
+        request.line["episode"] = ep
+        body = request.body(required=("outcome",))
+        if body["outcome"] not in OUTCOMES:
+            raise _bad(f"'outcome' must be one of {', '.join(OUTCOMES)}")
+        with self._locked():
+            return 200, self._library(self.episodes.settle, ep, suggestion, body["outcome"])
+
+    def op_close(self, request, ep):
+        request.line["episode"] = ep
+        outcome = _text(request.body(required=("outcome",)), "outcome")
+        with self._locked():
+            return 200, self._library(self.episodes.close_episode, ep, outcome)
+
+
+class _TimedOut(Exception):
+    """The client stopped sending before its request was complete."""
+
+
+def make_handler(api, token, request_timeout):
     expected = f"Bearer {token}".encode() if token else None
 
     class Handler(BaseHTTPRequestHandler):
         server_version = f"neurons/{__version__}"
+        timeout = request_timeout  # seconds a connection may stay silent; an idle client can't hold up a shutdown
 
         def log_message(self, *args):
             pass  # one structured line per request instead (below)
@@ -113,34 +362,80 @@ def make_handler(api, token):
             if not secrets.compare_digest(given, expected):
                 raise ApiError(401, "unauthorized", "missing or wrong brain token")
 
+
+        def _read_body(self, drain_limit):
+            """The body's bytes, read before any answer (so the client never sees a reset); 400 or 413 otherwise. A
+            body over MAX_BODY is read and discarded up to ``drain_limit`` bytes, then the connection is closed."""
+            if "chunked" in (self.headers.get("Transfer-Encoding") or "").lower():
+                self.close_connection = True
+                raise _bad("send the body with a Content-Length, not chunked")
+            text = self.headers.get("Content-Length")
+            if text is None:
+                return b""
+            if not (text.isascii() and text.isdigit()):
+                self.close_connection = True
+                raise _bad(f"Content-Length must be a non-negative integer, got {text!r}")
+            length = int(text)
+            try:
+                if length <= MAX_BODY:
+                    return self.rfile.read(length)
+                left = min(length, drain_limit)
+                while left > 0:
+                    chunk = self.rfile.read(min(left, 65536))
+                    if not chunk:
+                        break
+                    left -= len(chunk)
+            except TimeoutError:
+                self.close_connection = True
+                raise _TimedOut() from None
+            self.close_connection = True
+            raise ApiError(413, "too_large", f"the body is {length} bytes; at most {MAX_BODY} are accepted")
+
         def _respond(self, method, line):
             """(status, payload) for this request; never raises. Fills ``line`` with what the log needs."""
-            path = urllib.parse.urlsplit(self.path).path
+            url = urllib.parse.urlsplit(self.path)
             try:
                 try:
-                    op, args = api.route(method, path)
+                    op, args = api.route(method, url.path)
                     unrouted = None
                     line.update(op=op, brain=None if op == "health" else api.name)
                 except ApiError as exc:
                     unrouted = exc
-                self._authorize()  # before the 404, so a caller without the token learns nothing about routes
-                if unrouted is not None:
-                    raise unrouted
-                return getattr(api, f"op_{op}")(self, *args)
+                try:
+                    self._authorize()
+                    denied = None
+                except ApiError as exc:
+                    denied = exc
+                try:
+                    # Without the token, a body is read only up to the cap: no stranger makes the server read 1 MB.
+                    raw, unread = self._read_body(MAX_BODY if denied else DRAIN_LIMIT), None
+                except ApiError as exc:
+                    raw, unread = b"", exc
+                # The token's verdict comes before the 404, so a caller without it learns nothing about routes.
+                for refused in (denied, unrouted, unread):
+                    if refused is not None:
+                        raise refused
+                return getattr(api, f"op_{op}")(Request(raw, url.query, self.headers, line), *args)
             except ApiError as exc:
                 return exc.status, {"error": str(exc), "code": exc.code, **exc.extra}
+            except _TimedOut:
+                return 408, {"error": f"the body didn't arrive within {request_timeout} s", "code": "timeout"}
             except Exception:
-                log.exception("internal error in %s", line["op"])
+                errors.exception("internal error in %s", line["op"])
                 return 500, {"error": "internal error", "code": "internal"}
 
         def _handle(self, method):
             started = time.monotonic()
             line = {"brain": None, "episode": None, "op": None, "replayed": False}
             status, payload = self._respond(method, line)
+            line["replayed"] = isinstance(payload, dict) and payload.get("replayed") is True
             # Logged before the response goes out, so a client that has its answer can rely on the line existing.
             line.update(status=status, ms=round((time.monotonic() - started) * 1000, 3))
             log.info(json.dumps(line, sort_keys=True))
-            self._send(status, payload)
+            try:
+                self._send(status, payload)
+            except OSError:  # the client is gone; its line is logged and nothing was half-written to the brain
+                self.close_connection = True
 
         def do_GET(self):
             self._handle("GET")
@@ -165,13 +460,13 @@ def _valid_token(token):
     return not token or (token.isascii() and token.isprintable() and token.strip() == token)
 
 
-def make_server(graph, token, name, host="127.0.0.1", port=0, lock_timeout=2.0):
+def make_server(graph, token, name, host="127.0.0.1", port=0, lock_timeout=2.0, request_timeout=30.0):
     """A server for ``graph`` under ``/v1/brains/<name>``, not yet serving: call ``serve_forever``. ``token`` None or
     empty disables every route (403); a token must be printable ASCII. On stopping, call ``shutdown`` then
     ``server_close``, then close the brain."""
     if not _valid_token(token):
         raise ValueError("the brain token must be printable ASCII without surrounding spaces")
-    return BrainServer((host, port), make_handler(Api(graph, name, lock_timeout), token))
+    return BrainServer((host, port), make_handler(Api(graph, name, lock_timeout), token, request_timeout))
 
 
 def main(argv=None):
@@ -183,6 +478,8 @@ def main(argv=None):
     parser.add_argument("--port", type=int, default=8000, help="0 picks a free port")
     parser.add_argument("--lock-timeout", type=float, default=2.0,
                         help="seconds to wait for the brain before answering 503")
+    parser.add_argument("--request-timeout", type=float, default=30.0,
+                        help="seconds a connection may stay silent before it is closed (408 mid-body)")
     args = parser.parse_args(argv)
     name = args.name or os.path.basename(os.path.normpath(args.brain))
     if not re.fullmatch(r"[A-Za-z0-9._-]+", name):
@@ -198,7 +495,8 @@ def main(argv=None):
 
     graph = open_brain(args.brain)
     try:
-        server = make_server(graph, token, name, host=args.host, port=args.port, lock_timeout=args.lock_timeout)
+        server = make_server(graph, token, name, host=args.host, port=args.port, lock_timeout=args.lock_timeout,
+                             request_timeout=args.request_timeout)
     except BaseException:
         graph.log.close()  # the port is taken, or the like: leave the brain directory closed
         raise

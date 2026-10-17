@@ -5,9 +5,11 @@ import json
 import os
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import urllib.parse
 
@@ -108,6 +110,58 @@ class CliTest(unittest.TestCase):
         self.assertNotIn("very-secret-cli-token", out + err)
         self.assertNotIn("a-wrong-token", out + err)
         self.assertEqual(len([l for l in err.splitlines() if l.startswith("{")]), 2, err)
+
+    def test_sigterm_finishes_a_write_in_flight_and_the_write_survives(self):
+        p, url = self.start()
+        name = os.path.basename(self.dir)
+        body = json.dumps({"kind": "visit", "context": {"table": "9"}}).encode()
+        sock = socket.create_connection((url.hostname, url.port), timeout=10)
+        try:
+            head = (f"POST /v1/brains/{name}/episodes HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer cli-token\r\n"
+                    f"Content-Type: application/json\r\nContent-Length: {len(body)}\r\n\r\n").encode()
+            sock.sendall(head + body[:5])
+            # Let the server accept the connection (it does at once) and its handler start waiting for the rest.
+            time.sleep(1.0)
+            p.send_signal(signal.SIGTERM)
+            time.sleep(0.3)
+            self.assertIsNone(p.poll(), "the server exited with a request in flight")
+            sock.sendall(body[5:])
+            reply = b""
+            while chunk := sock.recv(65536):
+                reply += chunk
+        finally:
+            sock.close()
+        status_line, _, payload = reply.partition(b"\r\n\r\n")
+        self.assertIn(b" 201 ", status_line.split(b"\r\n")[0], reply)
+        ep = json.loads(payload)["id"]
+        self.assertEqual(p.wait(10), 0, p.stderr.read())
+        g = open_brain(self.dir, durable=False)
+        try:
+            self.assertEqual(EpisodeBrain(g).episode(ep)["props"], {"table": "9"})
+        finally:
+            g.log.close()
+
+    def test_an_idle_connection_doesnt_hold_up_sigterm(self):
+        p, url = self.start("--request-timeout", "2")
+        idle = socket.create_connection((url.hostname, url.port), timeout=10)
+        try:
+            time.sleep(0.3)
+            p.send_signal(signal.SIGTERM)
+            self.assertEqual(p.wait(10), 0, p.stderr.read())
+        finally:
+            idle.close()
+
+    def test_a_client_that_stops_mid_body_gets_408_after_the_request_timeout(self):
+        p, url = self.start("--request-timeout", "1")
+        sock = socket.create_connection((url.hostname, url.port), timeout=10)
+        try:
+            sock.sendall(f"POST /v1/brains/{os.path.basename(self.dir)}/episodes HTTP/1.1\r\nHost: x\r\n"
+                         f"Authorization: Bearer cli-token\r\nContent-Length: 100\r\n\r\n{{\"kind\"".encode())
+            reply = sock.recv(65536)
+        finally:
+            sock.close()
+        self.assertIn(b" 408 ", reply.split(b"\r\n")[0], reply)
+        self.assertIn(b'"timeout"', reply)
 
     def test_sigterm_exits_zero_and_a_restart_sees_every_episode(self):
         p, url = self.start()
