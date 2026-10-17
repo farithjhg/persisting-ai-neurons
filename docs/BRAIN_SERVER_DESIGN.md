@@ -40,7 +40,7 @@ design that later tasks implement.
   it; it holds ids and types only.
 - **The one-way door** is the public shape of the episode API and the on-disk event schema. The ADR records it, now
   `Status: accepted` with a library-first amendment: the Python library is the primary form and the HTTP mapping a
-  thin wrapper over it, built next.
+  thin wrapper over it, built in `neurons` 0.2.0.
 
 ## Built so far
 
@@ -53,8 +53,18 @@ in-process. It covers:
 - learning once per episode from the declared signals, with evidence counting;
 - the snapshot's `"format": 1`.
 
-Not built yet: tasks and `advance` (T2), the resolution memory (T4), the other two constraint shapes, `props` on
-writing operations, the waiter on the contract (T9) and the HTTP mapping (T8, next).
+`neurons` 0.2.0 adds T8, the HTTP mapping, as a thin wrapper over the library (`neurons/server.py`, `python -m
+neurons.server`), and a TypeScript client (`clients/typescript`). It covers the routes of "HTTP mapping" below that the
+library can back, plus `POST .../commitments/{cid}/withdraw`; the per-brain bearer token on every route, health
+included, with 403 when none is configured; the error shape and table; `Idempotency-Key` on record, commit, settle
+and close; the 64 KB and 200-candidate limits; one lock per brain with a budget answered by 503 and `Retry-After`;
+one JSON log line per request; `/v1/health` for liveness and `GET /v1/brains/{brain}` for readiness; and a SIGTERM
+that finishes the requests in flight. The error mapping, which the ADR left to T8, is the table in
+`neurons/README.md` ("HTTP server").
+
+Not built yet: tasks and `advance` (T2), the resolution memory (T4, so no `advice` or `request` keys), the other two
+constraint shapes, `query` suggestions, `depends_on`, `props` on writing operations, the admin API over a brain (T7:
+facts, constraints and signals are still seeded in Python), and the waiter on the contract (T9).
 
 Where the library differs from this document:
 
@@ -62,6 +72,10 @@ Where the library differs from this document:
 - **Withdrawal.** `withdraw` is an operation of its own.
 - **Idempotency keys** last for the episode's lifetime, not 24 hours, and a key belongs to one operation.
 - **Closed episodes.** A write to a closed episode raises even when it repeats a key.
+- **The HTTP form** (0.2.0) adds codes the error table below lacks: 408 `timeout` (a body that stops arriving) and
+  409 `idempotency_conflict`; a 409 veto also carries the `item`. An `Idempotency-Key` on any other write is a 400,
+  unknown body fields are a 400, and one process serves one brain. The episode in responses is the library's view
+  (`records` is the list, not a count).
 
 The ADR's amendment lists these differences, and they are documented in `neurons/README.md`. Sections below describe
 the full design; where they disagree with the library, the library and its README are what is built.
@@ -658,10 +672,10 @@ to `docs/BRAIN_INDEPENDENCE.md`; effort is in working days for one developer who
 | T5 | Orchestrator and agenda for any episode (changes 7, 8), including request neurons in pruning and awareness | T4 | 2–2.5 | the orchestrator and proactive tests pass; awareness reports request patterns |
 | T6 | Generic understanding (change 9) | T1 | 2–3 | zero changes in the before/after intent diff over every test string |
 | T7 | Admin API over a brain, per brain (change 10) | T1 | 0.5–1 | admin tests pass with `/v1/brains/{brain}/admin/...` and the old routes as aliases |
-| T8 | **Next, as a thin wrapper over the library (the snapshot `format` key is already built).** The HTTP episode API: routes, brain token, errors, idempotency store, limits, health, logging, `format` key in the snapshot | T3, T7, ADR accepted | 3–4 | a test client runs a visit end to end over HTTP with a declined and a lapsed suggestion, replays an idempotent commit, and is refused without the token |
+| T8 | **Built in `neurons` 0.2.0, as a thin wrapper over the library, with a TypeScript client (T7 not yet built: seeding stays in Python).** The HTTP episode API: routes, brain token, errors, idempotency store, limits, health, logging, `format` key in the snapshot | T3, T7, ADR accepted | 3–4 | a test client runs a visit end to end over HTTP with a declined and a lapsed suggestion, replays an idempotent commit, and is refused without the token |
 | T9 | The waiter on the contract (change 11), in-process | T1–T7 | 1–2 | full suite, `simulate.py` and `demo.py` give the same results |
 | T10 | The study tutor over HTTP (change 12), with subjects and `summarize` | T4, T5, T8 | 2–3 | `tests/tutor/` passes with no brain change in the same commit |
 | T11 | **`neurons/README.md` built in 0.1.0.** Documentation (change 13): `neurons/README.md`, the top-level README brain-first, the design validation note | T10 | 0.5–1 | `neurons/README.md` builds the fake use case of `tests/brain/` end to end and the top-level README's quick start runs as written |
 
-About 21–30 days in total. T6 and T7 can run alongside T2–T5. T8 no longer waits for the ADR, which is accepted; it is the next task, a thin wrapper over the library. The first user-visible outcome
+About 21–30 days in total. T6 and T7 can run alongside T2–T5. T8 is built (`neurons` 0.2.0), a thin wrapper over the library. The first user-visible outcome
 comes with T4: the waiter choosing pairing or popularity from experience rather than by a fixed rule.

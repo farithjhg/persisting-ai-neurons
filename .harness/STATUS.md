@@ -165,4 +165,22 @@ Reviewer (step 5): APPROVE — rejections 0/3 — every AC5 end-to-end item cove
   installs offline and imports ("function function true"). Minors for the step 6 diff: a missing Python reports
   "null !== 0"; the packaging test shares the server's before hook; the server's stderr is piped and never read; no
   timeout on starting or stopping the server; no 'error' listener on spawn.
-Next action: step 6, release 0.2.0 and the docs.
+Last verify (step 6): tests/brain/test_packaging.py now expects 0.2.0 (its test names kept, as dod.sh pins Base test
+  names; the version test's docstring says so), neurons/server.py in the wheel, the server, token, Idempotency-Key,
+  Retry-After, clients/typescript and every error code in the README, and the README's server example running against
+  the installed package ("over HTTP: 201 visit:"). Against the 0.1.0 tree: "Ran 6 tests ... FAILED (failures=4)"
+  (test_the_server_runs_from_the_installed_package passed: the server already existed, so it pins rather than tests
+  the change). After the bump and the docs: "Ran 6 tests ... OK". Docs: neurons/README.md "HTTP server" (run, options,
+  seeding in Python, token, routes, idempotency, the full error table incl. 408 and the veto's item, logs, limits, an
+  in-process example) and the HTTP API in the stability policy; CHANGELOG 0.2.0 (0.1.0 marked tagged);
+  clients/typescript/README.md (its TypeScript example type-checked with the strict config, then removed); README.md,
+  docs/BRAIN_SERVER_DESIGN.md ("Built so far", the T8 row), docs/PLATFORM.md (status rows and roadmap markers), one
+  ADR line. Step 5 minors: a missing Python names itself ("can't run /nonexistent/python3 ... ENOENT"); the packaging
+  test in its own file; the server's stderr drained (tail kept for failures); 30 s limits on starting and stopping the
+  server; an 'error' listener on spawn. `bash .harness/dod.sh` -> "DOD PASS" (75 s).
+Reviewer (step 6): APPROVE — rejections 0/3 — "DOD PASS"; "Ran 458 tests ... OK (skipped=1)"; "# tests 22 / # pass
+  22". Minors applied before commit: the HTTP idempotency paragraph says only close replays after a close; the 400 row
+  names chunked bodies; the in-process example imports FACT and Graph itself (packaging tests "Ran 6 tests ... OK").
+  Left as is: the README's shell example is not executed by a test (the CLI is, in tests/server/test_cli.py and
+  dod.sh section 3).
+Next action: the final review on the full diff vs Base 3fb3517.

@@ -13,7 +13,7 @@ Standard library only. The brain knows nothing about any use case; the virtual w
 See ``neurons/README.md`` for installing, the API and the stability policy.
 """
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 from .episodes import AlreadySettled, EpisodeBrain, EpisodeClosed, Vetoed, declare_constraint, declare_signal
 from .graph import EPISODIC, FACT, LAYERS, LEARNED, LEARNED_MAX, LEARNED_MIN, Graph, ProtectedError, ReferencedError, edge_key

@@ -24,33 +24,42 @@ const DRINKS = [
 let dir = "";
 let server: ChildProcess | undefined;
 let baseUrl = "";
+let serverLog = ""; // the tail of the server's stderr (one line per request), for failure messages
 
 before(async () => {
   dir = mkdtempSync(join(tmpdir(), "neurons-e2e-"));
   const env = { ...process.env, PYTHONPATH: repo, NEURONS_BRAIN_TOKEN: TOKEN };
   const seed = join(repo, "clients/typescript/test/seed_cafe.py");
   const seeded = spawnSync(python, [seed, dir], { env, encoding: "utf8" });
+  if (seeded.error) assert.fail(`can't run ${python} (set PYTHON to a Python 3.10+ interpreter): ${seeded.error.message}`);
   assert.equal(seeded.status, 0, seeded.stderr);
   server = spawn(python, ["-m", "neurons.server", "--brain", dir, "--name", "cafe", "--port", "0"],
     { env, stdio: ["ignore", "pipe", "pipe"] });
+  server.stderr?.on("data", (chunk: Buffer) => {
+    serverLog = (serverLog + chunk.toString()).slice(-4000); // drained, so the server never blocks on logging
+  });
   const stdout = server.stdout;
   assert.ok(stdout);
   const first = await new Promise<string>((ok, fail) => {
     const lines = createInterface({ input: stdout });
     lines.once("line", ok);
-    server?.once("exit", (code) => fail(new Error(`neurons.server exited with ${code}`)));
+    server?.once("error", fail);
+    server?.once("exit", (code) => fail(new Error(`neurons.server exited with ${code}: ${serverLog}`)));
   });
   baseUrl = (JSON.parse(first) as { listening: string }).listening;
-});
+}, { timeout: 30_000 });
 
 after(async () => {
-  if (server && server.exitCode === null) {
-    const exited = new Promise<number | null>((ok) => server?.once("exit", ok));
-    server.kill("SIGTERM");
-    assert.equal(await exited, 0, "the server stops cleanly on SIGTERM");
+  try {
+    if (server && server.exitCode === null) {
+      const exited = new Promise<number | null>((ok) => server?.once("exit", ok));
+      server.kill("SIGTERM");
+      assert.equal(await exited, 0, `the server stops cleanly on SIGTERM: ${serverLog}`);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
-  rmSync(dir, { recursive: true, force: true });
-});
+}, { timeout: 30_000 });
 
 const brain = () => new BrainClient({ baseUrl, brain: "cafe", token: TOKEN, timeoutMs: 5000 });
 
@@ -120,13 +129,4 @@ test("without the right token nothing is served", async () => {
   }
   const opened = (await brain().episodes()).length;
   assert.equal(opened, 1, "the stranger's open wrote nothing");
-});
-
-test("the package ships only the compiled client and its README", () => {
-  const packed = spawnSync("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"],
-    { cwd: resolve(here, "../.."), encoding: "utf8" });
-  assert.equal(packed.status, 0, packed.stderr);
-  const files = (JSON.parse(packed.stdout) as { files: { path: string }[] }[])[0]?.files.map((f) => f.path) ?? [];
-  assert.ok(files.includes("dist/src/index.js") && files.includes("dist/src/index.d.ts"), files.join(", "));
-  assert.deepEqual(files.filter((f) => !f.startsWith("dist/src/") && f !== "package.json" && f !== "README.md"), []);
 });
