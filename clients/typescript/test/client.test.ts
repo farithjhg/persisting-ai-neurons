@@ -1,0 +1,280 @@
+// Unit tests with an injected fetch: the wire format, errors, timeouts, retries and idempotency keys.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { BrainClient, BrainError, type BrainClientOptions } from "../src/index.js";
+
+interface Call {
+  url: string;
+  method: string;
+  headers: Record<string, string>;
+  body: unknown;
+}
+
+type Reply = { status: number; body?: unknown; headers?: Record<string, string> } | Error | "hang";
+
+/** A fetch that answers from a script, one reply per call, and records what it was asked. */
+function scripted(...replies: Reply[]) {
+  const calls: Call[] = [];
+  const fetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const headers = Object.fromEntries(new Headers(init?.headers).entries());
+    calls.push({
+      url: String(input),
+      method: init?.method ?? "GET",
+      headers,
+      body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
+    });
+    const reply = replies.shift();
+    if (reply === undefined) throw new Error("no scripted reply left");
+    if (reply === "hang") {
+      return new Promise<Response>((_, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason ?? new Error("aborted")));
+      });
+    }
+    if (reply instanceof Error) throw reply;
+    return new Response(reply.body === undefined ? null : JSON.stringify(reply.body), {
+      status: reply.status,
+      headers: { "content-type": "application/json", ...reply.headers },
+    });
+  };
+  return { fetch, calls };
+}
+
+function client(fetch: BrainClientOptions["fetch"], extra: Partial<BrainClientOptions> = {}) {
+  const delays: number[] = [];
+  const c = new BrainClient({
+    baseUrl: "http://brain.test:8000/",
+    brain: "cafe",
+    token: "t0k",
+    ...(fetch ? { fetch } : {}),
+    sleep: async (ms: number) => {
+      delays.push(ms);
+    },
+    random: () => 0.5,
+    ...extra,
+  });
+  return { c, delays };
+}
+
+const refused = (err: Error) => Object.assign(new TypeError("fetch failed"), { cause: err });
+
+test("requests carry the token, JSON and encoded ids", async () => {
+  const { fetch, calls } = scripted({ status: 200, body: { record: "visit:0001:r001", conflicts: [] } });
+  const { c } = client(fetch);
+  const r = await c.record("visit:0001", "said", { data: { text: "hi" }, mentions: ["item:x"], idempotencyKey: "k1" });
+  assert.deepEqual(r, { record: "visit:0001:r001", conflicts: [] });
+  const call = calls[0]!;
+  assert.equal(call.url, "http://brain.test:8000/v1/brains/cafe/episodes/visit%3A0001/record");
+  assert.equal(call.method, "POST");
+  assert.equal(call.headers["authorization"], "Bearer t0k");
+  assert.equal(call.headers["content-type"], "application/json");
+  assert.equal(call.headers["idempotency-key"], "k1");
+  assert.deepEqual(call.body, { kind: "said", data: { text: "hi" }, mentions: ["item:x"] });
+});
+
+test("every operation goes to its route with its body", async () => {
+  const ok = { status: 200, body: {} };
+  const { fetch, calls } = scripted({ status: 200, body: { ok: true } }, ok,
+    { status: 201, body: { id: "visit:0001" } }, ok, ok, ok, ok, ok, ok, ok);
+  const { c } = client(fetch);
+  await c.health();
+  await c.brainInfo();
+  await c.openEpisode("visit", { context: { table: "4" }, subject: "guest:ana" });
+  await c.episode("visit:0001");
+  await c.episodes({ status: "open", kind: "visit", props: { table: "4" } });
+  await c.suggest("visit:0001", "drink", [{ item: "drink:espresso", prior: 0.7 }], { for: "cake:carrot" });
+  await c.commit("visit:0001", "drink:espresso", { qty: 2 });
+  await c.withdraw("visit:0001", "visit:0001:c001");
+  await c.settle("visit:0001", "visit:0001:s001", "lapsed");
+  await c.closeEpisode("visit:0001", "paid");
+  const routes = calls.map((x) => `${x.method} ${x.url.replace("http://brain.test:8000", "")}`);
+  assert.deepEqual(routes, [
+    "GET /v1/health",
+    "GET /v1/brains/cafe",
+    "POST /v1/brains/cafe/episodes",
+    "GET /v1/brains/cafe/episodes/visit%3A0001",
+    "GET /v1/brains/cafe/episodes?status=open&kind=visit&props.table=4",
+    "POST /v1/brains/cafe/episodes/visit%3A0001/suggest",
+    "POST /v1/brains/cafe/episodes/visit%3A0001/commit",
+    "POST /v1/brains/cafe/episodes/visit%3A0001/commitments/visit%3A0001%3Ac001/withdraw",
+    "POST /v1/brains/cafe/episodes/visit%3A0001/suggestions/visit%3A0001%3As001",
+    "POST /v1/brains/cafe/episodes/visit%3A0001/close",
+  ]);
+  assert.deepEqual(calls.map((x) => x.body), [
+    undefined, undefined, { kind: "visit", context: { table: "4" }, subject: "guest:ana" }, undefined, undefined,
+    { need: "drink", candidates: [{ item: "drink:espresso", prior: 0.7 }], for: "cake:carrot" },
+    { item: "drink:espresso", qty: 2 }, {}, { outcome: "lapsed" }, { outcome: "paid" },
+  ]);
+});
+
+test("an error answer becomes a BrainError with status, code, reason and item", async () => {
+  const veto = { error: "drink:flat_white is vetoed", code: "vetoed", item: "drink:flat_white", reason: "dairy" };
+  const { fetch, calls } = scripted({ status: 409, body: veto });
+  const { c } = client(fetch);
+  await assert.rejects(c.commit("visit:0001", "drink:flat_white"), (err: unknown) => {
+    assert.ok(err instanceof BrainError);
+    assert.equal(err.status, 409);
+    assert.equal(err.code, "vetoed");
+    assert.equal(err.reason, "dairy");
+    assert.equal(err.item, "drink:flat_white");
+    assert.deepEqual(err.body, veto);
+    return true;
+  });
+  assert.equal(calls.length, 1, "a 409 is an answer, not a failure: no retry");
+});
+
+test("an error answer that isn't JSON still becomes a BrainError", async () => {
+  const fetch = async () => new Response("<html>bad gateway</html>", { status: 502 });
+  const { c } = client(fetch, { retries: 0 });
+  await assert.rejects(c.health(), (err: unknown) => err instanceof BrainError && err.status === 502 &&
+    err.code === "http_502");
+});
+
+test("503 is retried after Retry-After, then succeeds", async () => {
+  const busy = { status: 503, body: { error: "busy", code: "busy" }, headers: { "retry-after": "2" } };
+  const { fetch, calls } = scripted(busy, busy, { status: 200, body: { suggestion: null } });
+  const { c, delays } = client(fetch);
+  await c.suggest("visit:0001", "drink", []);
+  assert.equal(calls.length, 3);
+  assert.deepEqual(delays, [2000, 2000]);
+});
+
+test("backoff is exponential with full jitter and a ceiling", async () => {
+  const { fetch } = scripted(refused(new Error("ECONNREFUSED")), refused(new Error("x")), refused(new Error("x")),
+    refused(new Error("x")), refused(new Error("x")), { status: 200, body: { ok: true } });
+  const { c, delays } = client(fetch, { retries: 5, backoffMs: 100, maxBackoffMs: 500, random: () => 1 });
+  await c.health();
+  assert.deepEqual(delays, [100, 200, 400, 500, 500]);
+  const half = client(scripted(refused(new Error("x")), { status: 200, body: {} }).fetch, { random: () => 0.5 });
+  await half.c.health();
+  assert.deepEqual(half.delays, [50], "half of the first ceiling");
+});
+
+test("a retried write sends the same Idempotency-Key, generated when the caller gives none", async () => {
+  const { fetch, calls } = scripted(refused(new Error("reset")), { status: 503, body: { code: "busy" } },
+    { status: 200, body: { commitment: {} } });
+  const { c } = client(fetch);
+  await c.commit("visit:0001", "drink:espresso");
+  const keys = calls.map((x) => x.headers["idempotency-key"]);
+  assert.equal(keys.length, 3);
+  assert.ok(keys[0] && keys[0].length >= 16 && keys[0].length <= 128, String(keys[0]));
+  assert.ok(keys.every((k) => k === keys[0]));
+  const two = scripted({ status: 200, body: {} }, { status: 200, body: {} });
+  const second = client(two.fetch);
+  await second.c.record("visit:0001", "said");
+  await second.c.record("visit:0001", "said");
+  assert.notEqual(two.calls[0]!.headers["idempotency-key"], two.calls[1]!.headers["idempotency-key"],
+    "each call is its own logical action");
+});
+
+test("every keyed operation sends a key; the others never do", async () => {
+  const replies = Array.from({ length: 9 }, () => ({ status: 200, body: {} }));
+  const { fetch, calls } = scripted(...replies);
+  const { c } = client(fetch);
+  await c.record("e", "said");
+  await c.commit("e", "i");
+  await c.settle("e", "s", "lapsed");
+  await c.closeEpisode("e", "paid");
+  await c.openEpisode("visit");
+  await c.suggest("e", "n", []);
+  await c.withdraw("e", "c");
+  await c.episode("e");
+  await c.episodes();
+  assert.deepEqual(calls.map((x) => "idempotency-key" in x.headers), [true, true, true, true, false, false, false,
+    false, false]);
+});
+
+test("open is retried on 503 only: a lost answer might mean the episode exists", async () => {
+  const busy = scripted({ status: 503, body: { code: "busy" } }, { status: 201, body: { id: "visit:0001" } });
+  assert.deepEqual(await client(busy.fetch).c.openEpisode("visit"), { id: "visit:0001" });
+  const lost = scripted(refused(new Error("reset")), { status: 201, body: { id: "visit:0002" } });
+  await assert.rejects(client(lost.fetch).c.openEpisode("visit"), (err: unknown) =>
+    err instanceof BrainError && err.code === "unreachable" && err.status === 0);
+  assert.equal(lost.calls.length, 1);
+});
+
+test("reads, suggest and withdraw are retried on connection errors", async () => {
+  for (const call of [
+    (c: BrainClient) => c.episode("e"),
+    (c: BrainClient) => c.episodes(),
+    (c: BrainClient) => c.suggest("e", "n", []),
+    (c: BrainClient) => c.withdraw("e", "c"),
+  ]) {
+    const { fetch, calls } = scripted(refused(new Error("ECONNRESET")), { status: 200, body: {} });
+    await call(client(fetch).c);
+    assert.equal(calls.length, 2);
+  }
+});
+
+test("a request that takes too long is aborted, retried, and reported as a timeout", async () => {
+  const { fetch, calls } = scripted("hang", "hang", "hang");
+  const { c } = client(fetch, { timeoutMs: 20, retries: 2 });
+  await assert.rejects(c.episode("e"), (err: unknown) => {
+    assert.ok(err instanceof BrainError);
+    assert.equal(err.code, "timeout");
+    assert.equal(err.status, 0);
+    return true;
+  });
+  assert.equal(calls.length, 3);
+});
+
+test("retries stop after the limit and the last failure is thrown", async () => {
+  const busy = { status: 503, body: { error: "busy", code: "busy" } };
+  const { fetch, calls } = scripted(busy, busy, busy, busy);
+  const { c } = client(fetch, { retries: 3 });
+  await assert.rejects(c.health(), (err: unknown) => err instanceof BrainError && err.status === 503 &&
+    err.code === "busy");
+  assert.equal(calls.length, 4);
+});
+
+test("client errors are never retried", async () => {
+  for (const status of [400, 401, 403, 404, 409, 413, 422, 500]) {
+    const { fetch, calls } = scripted({ status, body: { error: "no", code: "x" } }, { status: 200, body: {} });
+    await assert.rejects(client(fetch).c.episode("e"));
+    assert.equal(calls.length, 1, `status ${status}`);
+  }
+});
+
+test("the token stays out of the client's public state", async () => {
+  const { inspect } = await import("node:util");
+  const c = new BrainClient({ baseUrl: "http://127.0.0.1:8000", brain: "cafe", token: "secret-token-xyz" });
+  assert.equal("token" in c.options, false);
+  assert.doesNotMatch(JSON.stringify(c), /secret-token-xyz/);
+  assert.doesNotMatch(inspect(c, { depth: 5 }), /secret-token-xyz/);
+});
+
+test("a baseUrl that isn't an absolute http(s) URL is refused at once, not retried", () => {
+  for (const baseUrl of ["127.0.0.1:8000", "/v1", "ftp://brain.test", "not a url"]) {
+    assert.throws(() => new BrainClient({ baseUrl, brain: "cafe", token: "t" }), /baseUrl/, baseUrl);
+  }
+});
+
+test("a server's Retry-After is honoured up to a cap", async () => {
+  const slow = { status: 503, body: { code: "busy" }, headers: { "retry-after": "3600" } };
+  const { fetch } = scripted(slow, { status: 200, body: { ok: true } });
+  const { c, delays } = client(fetch, { maxRetryAfterMs: 1500 });
+  await c.health();
+  assert.deepEqual(delays, [1500]);
+});
+
+test("408 (the body didn't all arrive) is retried where a retry is safe, open excepted", async () => {
+  const late = { status: 408, body: { code: "timeout" } };
+  const keyed = scripted(late, { status: 200, body: { commitment: {} } });
+  await client(keyed.fetch).c.commit("e", "i");
+  assert.equal(keyed.calls.length, 2);
+  assert.equal(keyed.calls[0]!.headers["idempotency-key"], keyed.calls[1]!.headers["idempotency-key"]);
+  const open = scripted(late, { status: 201, body: {} });
+  await assert.rejects(client(open.fetch).c.openEpisode("visit"), (err: unknown) =>
+    err instanceof BrainError && err.status === 408);
+  assert.equal(open.calls.length, 1);
+});
+
+test("the defaults: 10 s timeout, 3 retries, the platform fetch", () => {
+  const c = new BrainClient({ baseUrl: "http://127.0.0.1:8000", brain: "cafe", token: "t" });
+  assert.equal(c.options.timeoutMs, 10_000);
+  assert.equal(c.options.retries, 3);
+  assert.equal(typeof c.options.fetch, "function");
+  assert.throws(() => new BrainClient({ baseUrl: "", brain: "cafe", token: "t" }), /baseUrl/);
+  assert.throws(() => new BrainClient({ baseUrl: "http://x", brain: "", token: "t" }), /brain/);
+  assert.throws(() => new BrainClient({ baseUrl: "http://x", brain: "b", token: "" }), /token/);
+});

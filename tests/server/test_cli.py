@@ -88,6 +88,12 @@ class CliTest(unittest.TestCase):
         self.assertNotEqual(run.returncode, 0)
         self.assertIn("NEURONS_BRAIN_TOKEN", run.stderr)
 
+    def test_a_negative_lock_timeout_is_refused_at_start(self):
+        run = subprocess.run([sys.executable, "-m", "neurons.server", "--brain", self.dir, "--port", "0",
+                              "--lock-timeout", "-5"], env=self.env(), capture_output=True, text=True, timeout=20)
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn("--lock-timeout", run.stderr)
+
     def test_a_taken_port_exits_non_zero(self):
         _, url = self.start()
         run = subprocess.run([sys.executable, "-m", "neurons.server", "--brain", self.dir, "--port", str(url.port)],

@@ -180,6 +180,15 @@ class TokenFormTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     make_server(g, token, NAME)
 
+    def test_negative_timeouts_are_refused_at_start(self):
+        from neurons.server import make_server
+        from server.support import seed
+        g = seed(neurons.Graph())
+        for kwargs in ({"lock_timeout": -1}, {"request_timeout": -5}, {"request_timeout": 0}):
+            with self.subTest(**kwargs):
+                with self.assertRaises(ValueError):
+                    make_server(g, TOKEN, NAME, **kwargs)
+
 
 if __name__ == "__main__":
     unittest.main()

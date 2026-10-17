@@ -1,5 +1,5 @@
 State: IN_PROGRESS
-Step: 4/6 — Base: claude/continue-session-7f6a6d@3fb351713db6c2c4ca74a1f4cfbb15415258d0d5 (main after PR #4; tag v0.1.0)
+Step: 5/6 — Base: claude/continue-session-7f6a6d@3fb351713db6c2c4ca74a1f4cfbb15415258d0d5 (main after PR #4; tag v0.1.0)
 Previous task (the brain as a library, v0.1.0) COMPLETE; its harness files are in git history at 55545d2. The human
   confirmed on 2026-10-17: v0.1.0 tagged and pushed (annotated tag 803facb -> 3fb3517), and "plan the HTTP wrapper
   (T8) next ... a service with a client for TypeScript, which ai-waiter-pro needs because its backend is Node.js".
@@ -123,4 +123,31 @@ Reviewer (step 3): APPROVE — rejections 0/3 — "server suite failures: 0/5", 
   runs before the replay (a neuron deleted between a commit and its retry gives 422, not the replay); for the README
   (step 6): a key on open/suggest/withdraw is 400, and the 5 s request timeout with its 408. Minors 1-3 go in a
   follow-up inside the step 4 diff.
-Next action: step 4, the TypeScript client and its unit tests.
+Step 3 follow-up (in the step 4 diff), each test seen failing first ("FAILED (failures=6, errors=1)"): the key check
+  requires an EPISODIC "episode" neuron and tolerates odd keys props (a FACT look-alike is 404, no 500 or 409); a known
+  key for the same operation skips the neuron checks, so a retry replays even if its neuron was deleted since;
+  make_server and the CLI refuse lock_timeout < 0 and request_timeout <= 0. Server tests "Ran 67 tests ... OK".
+Last verify (step 4): clients/typescript (ESM, strict tsc incl. noUncheckedIndexedAccess and
+  exactOptionalPropertyTypes; dev dependencies typescript 5.9.3 and @types/node 22.20.4, pinned exactly; no runtime
+  dependency). test/client.test.ts first ran against a stub whose methods threw: "# tests 14 / # pass 0 / # fail 14".
+  After the client: "# pass 13 / # fail 1", the failure my own arithmetic in the test (random 0.5 times a 100 ms
+  ceiling is 50, not 100); corrected: "# tests 14 / # pass 14 / # fail 0". Tests run on the compiled output with
+  node --test (TAP); the shell expands dist/test/*.test.js, as Node 18 has no test globs.
+Reviewer (step 4): REJECT — rejections 1/3 — BLOCKER: the published Suggestion type required prior and learned,
+  which an episode's suggestions never carry (they have at and settled_at; prior/learned are only in suggest's
+  ranked). MINORs: the token readable in client.options; an invalid baseUrl retried as "unreachable"; Retry-After
+  uncapped; 408 not retried for safe calls; Node 18 unverified (engines); dist/ not cleaned before tests.
+Step 4 fixes: Suggestion is {id, item, for, need, score, outcome, at, settled_at}, Commitment gains at, all checked
+  against the library's real output. test/fixtures.ts types fixtures copied from that output with the published
+  interfaces, so a type requiring a field the server doesn't send fails the build: against the rejected client the
+  build fails with "missing the following properties from type 'Suggestion': prior, learned" (and the new
+  maxRetryAfterMs option). The token lives in a private #token, out of options, JSON and util.inspect; baseUrl must
+  be an absolute http(s) URL (TypeError at construction); Retry-After capped by maxRetryAfterMs (default 5 s); 408 is
+  retried for safe calls (not open); engines node >=18.15 (node --test's TAP reporter; only Node 24.12 is installed
+  here, so 18 is checked statically, not run); the build removes dist/ first. "# tests 22 / # pass 22 / # fail 0"
+  (with the unstaged step 5 end-to-end test, which now also compares a live episode's fields with the fixtures).
+Reviewer (step 4, re-check): APPROVE — rejections 1/3 — "# tests 22 / # pass 22 / # fail 0"; a scratch mutation
+  (prior back on Suggestion) fails tsc with TS2741. Minors: a baseUrl with a query or fragment would build broken
+  URLs (step 5 follow-up); the token-absence test it asked for already exists ("the token stays out of the client's
+  public state"); the fixtures guard one direction, the end-to-end SHAPES comparison the other.
+Next action: step 5, the end-to-end test and the client's packaging.

@@ -28,7 +28,8 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import __version__
-from .episodes import OUTCOMES, AlreadySettled, EpisodeBrain, EpisodeClosed, Vetoed
+from .episodes import EPISODE, OUTCOMES, AlreadySettled, EpisodeBrain, EpisodeClosed, Vetoed
+from .graph import EPISODIC
 from .store import open_brain
 
 TOKEN_ENV = "NEURONS_BRAIN_TOKEN"
@@ -195,14 +196,21 @@ class Api:
         finally:
             self.graph.lock.release()
 
-    def _unused_key(self, ep, key, op):
-        """409 when ``key`` already answered another operation of ``ep``. Reads the keys the library keeps with the
-        episode (inside this package, so the wrapper and the library change together); the library itself would only
-        raise a ValueError, which the error table can't tell from bad input."""
+    def _known_key(self, ep, key, op):
+        """True when ``key`` already answered ``op`` on ``ep`` (the library will replay it, so the request's neurons
+        need no checking: one deleted since must not turn a retry into a 422); 409 when it answered another operation.
+        Reads the keys the library keeps with the episode (inside this package, so the wrapper and the library change
+        together); the library itself would only raise a ValueError, which the error table can't tell from bad input."""
         node = self.graph.node(ep) if key is not None else None
-        found = ((node.props.get("keys") or {}).get(key) if node is not None and node.type == "episode" else None)
-        if found is not None and found.get("op") != op:
+        if node is None or node.type != EPISODE or node.layer != EPISODIC:
+            return False  # no key, or no such episode: the library answers (404)
+        keys = node.props.get("keys")
+        found = keys.get(key) if isinstance(keys, dict) else None
+        if not isinstance(found, dict):
+            return False
+        if found.get("op") != op:
             raise ApiError(409, "idempotency_conflict", f"Idempotency-Key {key!r} was used by {found.get('op')}")
+        return True
 
     @staticmethod
     def _library(fn, *args, **kwargs):
@@ -316,9 +324,9 @@ class Api:
             raise _bad("'mentions' must be a list of neuron ids")
         key = request.key("record")
         with self._locked():
-            self._unused_key(ep, key, "record")
-            for m in mentions:
-                self._neuron(m, "mention")
+            if not self._known_key(ep, key, "record"):
+                for m in mentions:
+                    self._neuron(m, "mention")
             return 200, self._library(self.episodes.record, ep, kind, data=data, mentions=mentions,
                                       idempotency_key=key)
 
@@ -348,8 +356,8 @@ class Api:
             raise _bad(f"'qty' must be an integer from 1 to {MAX_QTY}")
         key = request.key("commit")
         with self._locked():
-            self._unused_key(ep, key, "commit")
-            self._neuron(item, "item")
+            if not self._known_key(ep, key, "commit"):
+                self._neuron(item, "item")
             return 200, self._library(self.episodes.commit, ep, item, qty=qty, idempotency_key=key)
 
     def op_withdraw(self, request, ep, commitment):
@@ -367,7 +375,7 @@ class Api:
             raise _bad(f"'outcome' must be one of {', '.join(OUTCOMES)}")
         key = request.key("settle")
         with self._locked():
-            self._unused_key(ep, key, "settle")
+            self._known_key(ep, key, "settle")
             return 200, self._library(self.episodes.settle, ep, suggestion, body["outcome"], idempotency_key=key)
 
     def op_close(self, request, ep):
@@ -375,7 +383,7 @@ class Api:
         outcome = _text(request.body(required=("outcome",)), "outcome")
         key = request.key("close")
         with self._locked():
-            self._unused_key(ep, key, "close")
+            self._known_key(ep, key, "close")
             return 200, self._library(self.episodes.close_episode, ep, outcome, idempotency_key=key)
 
 
@@ -513,6 +521,10 @@ def make_server(graph, token, name, host="127.0.0.1", port=0, lock_timeout=2.0, 
     """A server for ``graph`` under ``/v1/brains/<name>``, not yet serving: call ``serve_forever``. ``token`` None or
     empty disables every route (403); a token must be printable ASCII. On stopping, call ``shutdown`` then
     ``server_close``, then close the brain."""
+    if not lock_timeout >= 0:
+        raise ValueError(f"lock_timeout must be 0 or more seconds, got {lock_timeout!r}")
+    if not request_timeout > 0:
+        raise ValueError(f"request_timeout must be more than 0 seconds, got {request_timeout!r}")
     if not _valid_token(token):
         raise ValueError("the brain token must be printable ASCII without surrounding spaces")
     return BrainServer((host, port), make_handler(Api(graph, name, lock_timeout), token, request_timeout))
@@ -539,6 +551,10 @@ def main(argv=None):
     if token is None:
         print(f"{TOKEN_ENV} is not set: every route answers 403", file=sys.stderr, flush=True)
 
+    if not args.lock_timeout >= 0:
+        parser.error("--lock-timeout must be 0 or more seconds")
+    if not args.request_timeout > 0:
+        parser.error("--request-timeout must be more than 0 seconds")
     if not _valid_token(token):
         parser.error(f"{TOKEN_ENV} must be printable ASCII without surrounding spaces")
 

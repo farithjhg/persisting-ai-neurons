@@ -98,6 +98,25 @@ class IdempotencyTest(LimitTest):
         del sid
 
 
+class KeyEdgeTest(LimitTest):
+    def test_a_retry_replays_even_when_its_neuron_is_gone_since(self):
+        first = self.call("POST", f"{self.E}/commit", {"item": "drink:espresso"}, "c-1")[1]
+        self.srv.graph.add_node("allergen:soy", "allergen", "fact")
+        self.call("POST", f"{self.E}/record", {"kind": "said", "mentions": ["allergen:soy"]}, "r-1")
+        self.srv.graph.delete_node("allergen:soy", cascade=True)
+        s, p, _ = self.call("POST", f"{self.E}/record", {"kind": "said", "mentions": ["allergen:soy"]}, "r-1")
+        self.assertEqual((s, p.get("replayed")), (200, True), p)
+        self.assertEqual(self.call("POST", f"{self.E}/commit", {"item": "drink:espresso"}, "c-1")[1],
+                         dict(first, replayed=True))
+
+    def test_a_fact_neuron_named_like_an_episode_is_not_an_episode(self):
+        for keys in ({"k-1": {"op": "record", "result": {}}}, "not a dict"):
+            with self.subTest(keys=keys):
+                self.srv.graph.add_node("visit:0042", "episode", "fact", keys=keys)
+                self.assertCode(self.call("POST", f"{B}/episodes/visit:0042/commit", {"item": "drink:espresso"},
+                                          "k-1"), 404, "not_found")
+
+
 class CandidateLimitTest(LimitTest):
     def test_more_than_200_candidates_is_413_and_200_is_fine(self):
         many = [{"item": "drink:espresso", "prior": 0.1}] * 201
