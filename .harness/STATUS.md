@@ -1,5 +1,5 @@
 State: IN_PROGRESS
-Step: 3/6 — Base: claude/continue-session-7f6a6d@3fb351713db6c2c4ca74a1f4cfbb15415258d0d5 (main after PR #4; tag v0.1.0)
+Step: 4/6 — Base: claude/continue-session-7f6a6d@3fb351713db6c2c4ca74a1f4cfbb15415258d0d5 (main after PR #4; tag v0.1.0)
 Previous task (the brain as a library, v0.1.0) COMPLETE; its harness files are in git history at 55545d2. The human
   confirmed on 2026-10-17: v0.1.0 tagged and pushed (annotated tag 803facb -> 3fb3517), and "plan the HTTP wrapper
   (T8) next ... a service with a client for TypeScript, which ai-waiter-pro needs because its backend is Node.js".
@@ -107,4 +107,20 @@ Reviewer (step 2, re-check): APPROVE — rejections 1/3 — "server suite failur
   (skipped=1)"; its edge probes now give 422/400/401 where they gave 500. Minors for later: 408 {"code": "timeout"}
   goes in the README's error table (step 6); an idle client makes SIGTERM wait up to --request-timeout (30 s), longer
   than Docker's 10 s grace: the default drops to 5 s in step 3 and the README says so (step 6).
-Next action: step 3, idempotency, the 200-candidate limit and the lock budget (503).
+Last verify (step 3): tests/server/test_limits.py first failed against step 2 ("Ran 8 tests ... FAILED (failures=23,
+  errors=2)", subtests counted). Two of its tests passed on that run and were not seen failing: keys belong to one
+  episode, and after a close only close replays; both hold when keys are ignored, so they pin behaviour rather than
+  test the change. After the code: "Ran 8 tests ... OK"; full suite "Ran 453 tests ... OK (skipped=1)". dod.sh: the
+  imports, the in-process server probe (AC1-AC4) and the CLI probe now pass; it fails at the package check (version
+  0.2.0, the README), step 6. Design: Idempotency-Key on record/commit/settle/close only (400 elsewhere, ignored on
+  GETs), 1-128 printable ASCII; a key another operation of the episode used is 409 idempotency_conflict, found by
+  reading the keys the library keeps with the episode under the same lock; every route that touches the brain
+  (readiness, list and read included) takes the lock within lock_timeout or answers 503 busy with Retry-After: 1;
+  health needs no lock; the 200-candidate 413 is checked before the lock. --request-timeout now defaults to 5 s.
+Reviewer (step 3): APPROVE — rejections 0/3 — "server suite failures: 0/5", "Ran 453 tests ... OK (skipped=1)";
+  dod.sh fails only at the package check (step 6). Minors: _unused_key checks the type but not the EPISODIC layer
+  (a FACT "episode" neuron gave 500 / a spurious 409); a negative --lock-timeout made every route 500; validation
+  runs before the replay (a neuron deleted between a commit and its retry gives 422, not the replay); for the README
+  (step 6): a key on open/suggest/withdraw is 400, and the 5 s request timeout with its 408. Minors 1-3 go in a
+  follow-up inside the step 4 diff.
+Next action: step 4, the TypeScript client and its unit tests.

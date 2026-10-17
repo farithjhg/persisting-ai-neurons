@@ -62,7 +62,8 @@ class RouteTest(unittest.TestCase):
         self.assertEqual(self.ok("GET", E)["status"], "closed")
         # What the visit taught shows in the next one.
         nxt = self.open()["id"]
-        s3 = self.ok("POST", f"{B}/episodes/{nxt}/suggest", {"need": "drink", "candidates": DRINKS, "for": "cake:carrot"})
+        s3 = self.ok("POST", f"{B}/episodes/{nxt}/suggest",
+                     {"need": "drink", "candidates": DRINKS, "for": "cake:carrot"})
         self.assertEqual(s3["winner"]["item"], "drink:oat_latte")
 
     def test_suggest_without_for_and_without_priors(self):

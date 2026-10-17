@@ -13,6 +13,7 @@ Plain HTTP, bound to 127.0.0.1 by default: anything beyond one machine puts a TL
 """
 
 import argparse
+import contextlib
 import json
 import logging
 import math
@@ -34,18 +35,23 @@ TOKEN_ENV = "NEURONS_BRAIN_TOKEN"
 MAX_BODY = 64 * 1024        # bytes; larger bodies are read and discarded (up to DRAIN_LIMIT) and refused with 413
 DRAIN_LIMIT = 1024 * 1024   # beyond this the connection is closed without reading the rest
 STATUSES = ("open", "closed")
+MAX_CANDIDATES = 200
+MAX_KEY = 128               # characters in an Idempotency-Key
+KEYED = ("record", "commit", "settle", "close")  # the operations that take an Idempotency-Key
 MAX_DEPTH = 32             # JSON nesting; the library walks values recursively (masking), so the wrapper bounds it
 MAX_QTY = 2 ** 53 - 1       # the largest integer a JavaScript client holds exactly
 
 log = logging.getLogger("neurons.server")
-errors = logging.getLogger("neurons.errors")  # tracebacks of 500s; not a child of neurons.server, so its lines stay one per request
+# Tracebacks of 500s go to their own logger, not a child of neurons.server, so that one stays one line per request.
+errors = logging.getLogger("neurons.errors")
 
 
 class ApiError(Exception):
-    def __init__(self, status, code, message, **extra):
+    def __init__(self, status, code, message, headers=(), **extra):
         super().__init__(message)
         self.status = status
         self.code = code
+        self.headers = headers
         self.extra = extra
 
 
@@ -117,6 +123,17 @@ class Request:
         self.headers = headers
         self.line = line
 
+    def key(self, op):
+        """The Idempotency-Key for ``op``, or None; only record, commit, settle and close take one."""
+        key = self.headers.get("Idempotency-Key")
+        if key is None:
+            return None
+        if op not in KEYED:
+            raise _bad(f"Idempotency-Key is taken only by {', '.join(KEYED)}")
+        if not key or len(key) > MAX_KEY or not (key.isascii() and key.isprintable()):
+            raise _bad(f"Idempotency-Key must be 1 to {MAX_KEY} printable ASCII characters")
+        return key
+
     def body(self, required=(), optional=()):
         """The JSON body; an optional field that is null counts as absent, a required one as missing."""
         body = _parse(self.raw)
@@ -168,8 +185,24 @@ class Api:
 
     # ------------------------------------------------------------------ helpers
 
+    @contextlib.contextmanager
     def _locked(self):
-        return self.graph.lock
+        """The brain's lock within ``lock_timeout`` seconds, or 503 with Retry-After: never queue behind it."""
+        if not self.graph.lock.acquire(timeout=self.lock_timeout):
+            raise ApiError(503, "busy", "the brain is busy; retry shortly", headers=(("Retry-After", "1"),))
+        try:
+            yield
+        finally:
+            self.graph.lock.release()
+
+    def _unused_key(self, ep, key, op):
+        """409 when ``key`` already answered another operation of ``ep``. Reads the keys the library keeps with the
+        episode (inside this package, so the wrapper and the library change together); the library itself would only
+        raise a ValueError, which the error table can't tell from bad input."""
+        node = self.graph.node(ep) if key is not None else None
+        found = ((node.props.get("keys") or {}).get(key) if node is not None and node.type == "episode" else None)
+        if found is not None and found.get("op") != op:
+            raise ApiError(409, "idempotency_conflict", f"Idempotency-Key {key!r} was used by {found.get('op')}")
 
     @staticmethod
     def _library(fn, *args, **kwargs):
@@ -242,6 +275,7 @@ class Api:
         if context is not None and not isinstance(context, dict):
             raise _bad("'context' must be an object")
         subject = _text(body, "subject", required=False)
+        request.key("open")
         with self._locked():
             ep = self._library(self.episodes.open_episode, kind, context=context, subject=subject)
             request.line["episode"] = ep
@@ -280,10 +314,13 @@ class Api:
         mentions = body.get("mentions", [])
         if not isinstance(mentions, list) or not all(isinstance(m, str) and m for m in mentions):
             raise _bad("'mentions' must be a list of neuron ids")
+        key = request.key("record")
         with self._locked():
+            self._unused_key(ep, key, "record")
             for m in mentions:
                 self._neuron(m, "mention")
-            return 200, self._library(self.episodes.record, ep, kind, data=data, mentions=mentions)
+            return 200, self._library(self.episodes.record, ep, kind, data=data, mentions=mentions,
+                                      idempotency_key=key)
 
     def op_suggest(self, request, ep):
         request.line["episode"] = ep
@@ -291,6 +328,10 @@ class Api:
         need = _text(body, "need")
         if "for" in body and (not isinstance(body["for"], str) or not body["for"]):
             raise _bad("'for' must be a non-empty neuron id")
+        n = len(body["candidates"]) if isinstance(body["candidates"], list) else 0
+        if n > MAX_CANDIDATES:  # before the lock: a big list never makes others wait
+            raise ApiError(413, "too_large", f"{n} candidates; at most {MAX_CANDIDATES} are accepted")
+        request.key("suggest")
         with self._locked():
             candidates = self._candidates(body["candidates"])
             for_item = self._neuron(body["for"], "'for'") if "for" in body else None
@@ -305,13 +346,16 @@ class Api:
         qty = body.get("qty", 1)
         if isinstance(qty, bool) or not isinstance(qty, int) or not 1 <= qty <= MAX_QTY:
             raise _bad(f"'qty' must be an integer from 1 to {MAX_QTY}")
+        key = request.key("commit")
         with self._locked():
+            self._unused_key(ep, key, "commit")
             self._neuron(item, "item")
-            return 200, self._library(self.episodes.commit, ep, item, qty=qty)
+            return 200, self._library(self.episodes.commit, ep, item, qty=qty, idempotency_key=key)
 
     def op_withdraw(self, request, ep, commitment):
         request.line["episode"] = ep
         request.body()
+        request.key("withdraw")
         with self._locked():
             self._library(self.episodes.withdraw, ep, commitment)
             return 200, self.episodes.episode(ep)
@@ -321,14 +365,18 @@ class Api:
         body = request.body(required=("outcome",))
         if body["outcome"] not in OUTCOMES:
             raise _bad(f"'outcome' must be one of {', '.join(OUTCOMES)}")
+        key = request.key("settle")
         with self._locked():
-            return 200, self._library(self.episodes.settle, ep, suggestion, body["outcome"])
+            self._unused_key(ep, key, "settle")
+            return 200, self._library(self.episodes.settle, ep, suggestion, body["outcome"], idempotency_key=key)
 
     def op_close(self, request, ep):
         request.line["episode"] = ep
         outcome = _text(request.body(required=("outcome",)), "outcome")
+        key = request.key("close")
         with self._locked():
-            return 200, self._library(self.episodes.close_episode, ep, outcome)
+            self._unused_key(ep, key, "close")
+            return 200, self._library(self.episodes.close_episode, ep, outcome, idempotency_key=key)
 
 
 class _TimedOut(Exception):
@@ -392,7 +440,7 @@ def make_handler(api, token, request_timeout):
             raise ApiError(413, "too_large", f"the body is {length} bytes; at most {MAX_BODY} are accepted")
 
         def _respond(self, method, line):
-            """(status, payload) for this request; never raises. Fills ``line`` with what the log needs."""
+            """(status, payload, headers) for this request; never raises. Fills ``line`` with what the log needs."""
             url = urllib.parse.urlsplit(self.path)
             try:
                 try:
@@ -415,25 +463,26 @@ def make_handler(api, token, request_timeout):
                 for refused in (denied, unrouted, unread):
                     if refused is not None:
                         raise refused
-                return getattr(api, f"op_{op}")(Request(raw, url.query, self.headers, line), *args)
+                status, payload = getattr(api, f"op_{op}")(Request(raw, url.query, self.headers, line), *args)
+                return status, payload, ()
             except ApiError as exc:
-                return exc.status, {"error": str(exc), "code": exc.code, **exc.extra}
+                return exc.status, {"error": str(exc), "code": exc.code, **exc.extra}, exc.headers
             except _TimedOut:
-                return 408, {"error": f"the body didn't arrive within {request_timeout} s", "code": "timeout"}
+                return 408, {"error": f"the body didn't arrive within {request_timeout} s", "code": "timeout"}, ()
             except Exception:
                 errors.exception("internal error in %s", line["op"])
-                return 500, {"error": "internal error", "code": "internal"}
+                return 500, {"error": "internal error", "code": "internal"}, ()
 
         def _handle(self, method):
             started = time.monotonic()
             line = {"brain": None, "episode": None, "op": None, "replayed": False}
-            status, payload = self._respond(method, line)
+            status, payload, headers = self._respond(method, line)
             line["replayed"] = isinstance(payload, dict) and payload.get("replayed") is True
             # Logged before the response goes out, so a client that has its answer can rely on the line existing.
             line.update(status=status, ms=round((time.monotonic() - started) * 1000, 3))
             log.info(json.dumps(line, sort_keys=True))
             try:
-                self._send(status, payload)
+                self._send(status, payload, headers)
             except OSError:  # the client is gone; its line is logged and nothing was half-written to the brain
                 self.close_connection = True
 
@@ -460,7 +509,7 @@ def _valid_token(token):
     return not token or (token.isascii() and token.isprintable() and token.strip() == token)
 
 
-def make_server(graph, token, name, host="127.0.0.1", port=0, lock_timeout=2.0, request_timeout=30.0):
+def make_server(graph, token, name, host="127.0.0.1", port=0, lock_timeout=2.0, request_timeout=5.0):
     """A server for ``graph`` under ``/v1/brains/<name>``, not yet serving: call ``serve_forever``. ``token`` None or
     empty disables every route (403); a token must be printable ASCII. On stopping, call ``shutdown`` then
     ``server_close``, then close the brain."""
@@ -478,7 +527,7 @@ def main(argv=None):
     parser.add_argument("--port", type=int, default=8000, help="0 picks a free port")
     parser.add_argument("--lock-timeout", type=float, default=2.0,
                         help="seconds to wait for the brain before answering 503")
-    parser.add_argument("--request-timeout", type=float, default=30.0,
+    parser.add_argument("--request-timeout", type=float, default=5.0,
                         help="seconds a connection may stay silent before it is closed (408 mid-body)")
     args = parser.parse_args(argv)
     name = args.name or os.path.basename(os.path.normpath(args.brain))

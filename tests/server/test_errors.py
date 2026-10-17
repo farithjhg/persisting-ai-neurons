@@ -44,7 +44,8 @@ class BadRequestTest(ErrorTest):
 
     def test_open(self):
         for body in ({}, {"kind": ""}, {"kind": 3}, {"kind": "a:b"}, {"kind": "visit", "context": [1]},
-                     {"kind": "visit", "context": "x"}, {"kind": "visit", "subject": 5}, {"kind": "visit", "subject": ""},
+                     {"kind": "visit", "context": "x"}, {"kind": "visit", "subject": 5},
+                     {"kind": "visit", "subject": ""},
                      {"kind": "visit", "zzz": 1}):
             with self.subTest(body=body):
                 self.refused(400, "bad_request", "POST", f"{B}/episodes", body)
