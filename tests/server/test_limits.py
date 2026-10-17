@@ -117,6 +117,28 @@ class KeyEdgeTest(LimitTest):
                                           "k-1"), 404, "not_found")
 
 
+class BacklogTest(unittest.TestCase):
+    def test_the_listen_backlog_takes_a_busy_evening(self):
+        """socketserver's default backlog is 5: a dozen clients connecting at once waited for SYN retransmits (a
+        client-side p99 of 73-100 ms at 12 parallel tables, against the design's 50 ms; 15 ms with 128)."""
+        from neurons.server import BrainServer
+        self.assertGreaterEqual(BrainServer.request_queue_size, 128)
+
+    def test_many_clients_at_once_are_all_answered(self):
+        srv = Running()
+        try:
+            results = []
+            threads = [threading.Thread(target=lambda: results.append(srv.call("GET", "/v1/health")[0]))
+                       for _ in range(48)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(30)
+            self.assertEqual(results, [200] * 48)
+        finally:
+            srv.close()
+
+
 class CandidateLimitTest(LimitTest):
     def test_more_than_200_candidates_is_413_and_200_is_fine(self):
         many = [{"item": "drink:espresso", "prior": 0.1}] * 201

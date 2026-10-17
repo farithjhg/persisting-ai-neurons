@@ -3,6 +3,7 @@
 import http.client
 import json
 import logging
+import socket
 import unittest
 from unittest import mock
 
@@ -131,6 +132,52 @@ class BadRequestTest(ErrorTest):
                     self.assertEqual((r.status, json.loads(r.read())["code"]), (400, "bad_request"))
                 finally:
                     conn.close()
+
+
+class OddRequestTest(ErrorTest):
+    def raw(self, data):
+        sock = socket.create_connection(self.srv.server.server_address[:2], timeout=10)
+        try:
+            sock.sendall(data)
+            reply = b""
+            while chunk := sock.recv(65536):
+                reply += chunk
+        finally:
+            sock.close()
+        head, _, body = reply.partition(b"\r\n\r\n")
+        return int(head.split(b" ")[1]), head, body
+
+    def test_head_and_options_answer_json_and_log_one_line(self):
+        for method in ("HEAD", "OPTIONS"):
+            with self.subTest(method=method), self.assertLogs("neurons.server", "INFO") as logs:
+                s, p, h = self.srv.call(method, f"{B}/episodes")
+                self.assertEqual(s, 404)
+                self.assertTrue(h["content-type"].startswith("application/json"), h)
+                if method == "OPTIONS":
+                    self.assertEqual(p["code"], "not_found")
+            self.assertEqual(len(logs.records), 1)
+
+    def test_requests_the_parser_refuses_answer_json_and_log_one_line(self):
+        cases = [(b"GARBAGE\r\n\r\n", 400, "bad_request"),
+                 (b"GET /v1/health HTTP/9.9\r\n\r\n", 400, "bad_request"),
+                 (b"BREW /v1/health HTTP/1.1\r\nHost: x\r\n\r\n", 404, "not_found"),
+                 (b"GET /v1/health HTTP/1.1\r\nHost: x\r\nX-Long: " + b"a" * 70000 + b"\r\n\r\n", 413, "too_large")]
+        for data, status, code in cases:
+            with self.subTest(data=data[:30]), self.assertLogs("neurons.server", "INFO") as logs:
+                got, head, body = self.raw(data)
+                self.assertEqual(got, status, head)
+                self.assertIn(b"application/json", head)
+                self.assertEqual(json.loads(body)["code"], code)
+            self.assertEqual([json.loads(r.getMessage())["status"] for r in logs.records], [status])
+
+    def test_a_non_finite_number_in_context_or_data_is_refused_by_the_wrapper(self):
+        with mock.patch.object(EpisodeBrain, "open_episode") as opened, \
+                mock.patch.object(EpisodeBrain, "record") as recorded:
+            self.refused(400, "bad_request", "POST", f"{B}/episodes", raw=b'{"kind": "visit", "context": {"n": 1e400}}')
+            self.refused(400, "bad_request", "POST", f"{self.E}/record",
+                         raw=b'{"kind": "said", "data": {"list": [1, 2, -1e400]}}')
+        opened.assert_not_called()
+        recorded.assert_not_called()
 
 
 class NotFoundTest(ErrorTest):

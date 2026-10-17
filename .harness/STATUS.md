@@ -1,4 +1,4 @@
-State: IN_PROGRESS
+State: COMPLETE
 Step: 6/6 — Base: claude/continue-session-7f6a6d@3fb351713db6c2c4ca74a1f4cfbb15415258d0d5 (main after PR #4; tag v0.1.0)
 Previous task (the brain as a library, v0.1.0) COMPLETE; its harness files are in git history at 55545d2. The human
   confirmed on 2026-10-17: v0.1.0 tagged and pushed (annotated tag 803facb -> 3fb3517), and "plan the HTTP wrapper
@@ -183,4 +183,28 @@ Reviewer (step 6): APPROVE — rejections 0/3 — "DOD PASS"; "Ran 458 tests ...
   names chunked bodies; the in-process example imports FACT and Graph itself (packaging tests "Ran 6 tests ... OK").
   Left as is: the README's shell example is not executed by a test (the CLI is, in tests/server/test_cli.py and
   dod.sh section 3).
-Next action: the final review on the full diff vs Base 3fb3517.
+Final review (full diff vs Base 3fb3517, a fresh reviewer): REJECT — rejections 1/3 — BLOCKER: the 408 CLI test
+  read its reply with one recv, and the server writes headers and body separately, so it failed 2/4 full-suite runs
+  ("b'\"timeout\"' not found in b'HTTP/1.0 408 ...Content-Length: 67\r\n\r\n'"). MINORs: HEAD, OPTIONS and
+  malformed request lines got http.server's HTML and no log line; a non-finite number in context/data reached the
+  library (which refused it); the README should say neurons.errors may carry request data, and that a trickling
+  client can outlast the request timeout; the client didn't validate its numeric options.
+Final review fixes, each test seen failing first ("FAILED (failures=4, errors=2)"; the client's "# fail 1"): the test
+  reads to the close (18/18 OK with six parallel copies, three rounds; the reviewer had 3/18 failures); HEAD and
+  OPTIONS go through the router (404 JSON, one line; HEAD without a body); send_error answers JSON with one log line
+  (a malformed request line 400, an unknown method 404, a request line or header too long 413); context and data are
+  checked for non-finite numbers by the wrapper (the library mocked: never called); the README notes neurons.errors
+  and slow clients; the client refuses nonsensical numeric options. And from the use-case run below: the listen
+  backlog is 128 (socketserver's 5 gave a client-side p99 of 73-100 ms with 12 parallel tables against the design's
+  50 ms; 15 ms with 128; the server's own p99 stayed under 8 ms): a test pins it and 48 clients at once all get 200.
+  Full suite three runs "OK (skipped=1)"; client "# tests 23 / # pass 23"; dod.sh "DOD PASS".
+Final review (re-check of the full diff vs Base with the fixes): "VERDICT: APPROVE". "Ran 463 tests ... OK
+  (skipped=1)" four times; test_cli.py six copies at once x3 "18 OK"; client "# tests 23 / # pass 23"; dod.sh
+  "DOD PASS"; shasum -c .harness/.approved OK. Its minors applied before this commit: the README says an unparseable
+  request or unknown method is answered before the token is read (the same for every path), and that HEAD/OPTIONS are
+  404 (HEAD does not mirror GET). Left for the PR body: _known_key reads the library's internal keys prop, to become
+  a library error type in 0.3.0.
+Last verify (final): `bash .harness/dod.sh` -> "DOD PASS".
+Next action: none in this task. For the human: open and review the PR (claude/continue-session-7f6a6d -> main); tag
+  v0.2.0 after it merges. Follow-ups: T7 (the admin API, following constraint/v1 and its owner rule) and the 0.3.0
+  library task (structured verdicts, as_of, a key-conflict error type).

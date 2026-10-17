@@ -229,6 +229,15 @@ export class BrainClient {
     }
     const fetch = options.fetch ?? (globalThis.fetch as Fetch | undefined);
     if (typeof fetch !== "function") throw new TypeError("BrainClient: no fetch (Node.js 18 or later, or pass one)");
+    const positive = (v: number | undefined) => v === undefined || (Number.isFinite(v) && v > 0);
+    const nonNegative = (v: number | undefined) => v === undefined || (Number.isFinite(v) && v >= 0);
+    if (!positive(options.timeoutMs)) throw new TypeError("BrainClient: timeoutMs must be a positive number");
+    if (options.retries !== undefined && !(Number.isInteger(options.retries) && options.retries >= 0)) {
+      throw new TypeError("BrainClient: retries must be an integer, 0 or more");
+    }
+    for (const key of ["backoffMs", "maxBackoffMs", "maxRetryAfterMs"] as const) {
+      if (!nonNegative(options[key])) throw new TypeError(`BrainClient: ${key} must be a number, 0 or more`);
+    }
     const { token, ...rest } = options;
     this.#token = token;
     this.options = {

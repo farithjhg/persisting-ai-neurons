@@ -163,7 +163,9 @@ class CliTest(unittest.TestCase):
         try:
             sock.sendall(f"POST /v1/brains/{os.path.basename(self.dir)}/episodes HTTP/1.1\r\nHost: x\r\n"
                          f"Authorization: Bearer cli-token\r\nContent-Length: 100\r\n\r\n{{\"kind\"".encode())
-            reply = sock.recv(65536)
+            reply = b""
+            while chunk := sock.recv(65536):  # headers and body may arrive in separate reads: read to the close
+                reply += chunk
         finally:
             sock.close()
         self.assertIn(b" 408 ", reply.split(b"\r\n")[0], reply)

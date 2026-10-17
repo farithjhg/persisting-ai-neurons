@@ -85,6 +85,18 @@ def _parse(raw):
     return body
 
 
+def _finite(value, what):
+    """400 when ``value`` holds a number JSON can't store (``1e400`` parses to infinity), checked before the library."""
+    stack = [value]
+    while stack:
+        v = stack.pop()
+        if isinstance(v, float) and not math.isfinite(v):
+            raise _bad(f"{what} holds a number too large to store")
+        if isinstance(v, (dict, list)):
+            stack.extend(v.values() if isinstance(v, dict) else v)
+    return value
+
+
 def _depth(value):
     """How deeply ``value`` nests lists and objects, counted without recursion."""
     deepest, stack = 0, [(value, 1)]
@@ -146,6 +158,7 @@ class BrainServer(ThreadingHTTPServer):
 
     daemon_threads = False
     block_on_close = True
+    request_queue_size = 128  # socketserver's 5 made a dozen clients connecting at once wait for SYN retransmits
 
 
 class Api:
@@ -282,6 +295,7 @@ class Api:
         context = body.get("context")
         if context is not None and not isinstance(context, dict):
             raise _bad("'context' must be an object")
+        _finite(context, "'context'")
         subject = _text(body, "subject", required=False)
         request.key("open")
         with self._locked():
@@ -319,6 +333,7 @@ class Api:
         data = body.get("data")
         if data is not None and not isinstance(data, dict):
             raise _bad("'data' must be an object")
+        _finite(data, "'data'")
         mentions = body.get("mentions", [])
         if not isinstance(mentions, list) or not all(isinstance(m, str) and m for m in mentions):
             raise _bad("'mentions' must be a list of neuron ids")
@@ -409,7 +424,23 @@ def make_handler(api, token, request_timeout):
             for k, v in headers:
                 self.send_header(k, v)
             self.end_headers()
-            self.wfile.write(body)
+            if self.command != "HEAD":
+                self.wfile.write(body)
+
+        def send_error(self, code, message=None, explain=None):
+            """What http.server refuses before a route is chosen (a malformed request line, an unknown method, headers
+            too long) gets the API's JSON error shape and its one log line too."""
+            status, code_name = {501: (404, "not_found"), 414: (413, "too_large"), 431: (413, "too_large")}.get(
+                code, (400, "bad_request"))
+            self.close_connection = True
+            if self.request_version == "HTTP/0.9":  # an unreadable request line: answer with a status line anyway
+                self.request_version = "HTTP/1.0"
+            line = {"brain": None, "episode": None, "op": None, "replayed": False, "status": status, "ms": 0.0}
+            log.info(json.dumps(line, sort_keys=True))
+            try:
+                self._send(status, {"error": message or "the request could not be read", "code": code_name})
+            except OSError:
+                pass
 
         def _authorize(self):
             if expected is None:
@@ -508,6 +539,12 @@ def make_handler(api, token, request_timeout):
 
         def do_DELETE(self):
             self._handle("DELETE")
+
+        def do_HEAD(self):
+            self._handle("HEAD")
+
+        def do_OPTIONS(self):
+            self._handle("OPTIONS")
 
     return Handler
 

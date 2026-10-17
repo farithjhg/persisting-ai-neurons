@@ -270,6 +270,15 @@ test("408 (the body didn't all arrive) is retried where a retry is safe, open ex
   assert.equal(open.calls.length, 1);
 });
 
+test("numeric options that make no sense are refused at construction", () => {
+  const base = { baseUrl: "http://127.0.0.1:8000", brain: "cafe", token: "t" };
+  for (const bad of [{ timeoutMs: 0 }, { timeoutMs: Number.NaN }, { retries: -1 }, { retries: 1.5 },
+    { backoffMs: -5 }, { maxBackoffMs: Number.POSITIVE_INFINITY }, { maxRetryAfterMs: -1 }]) {
+    assert.throws(() => new BrainClient({ ...base, ...bad }), /BrainClient: /, JSON.stringify(bad));
+  }
+  assert.doesNotThrow(() => new BrainClient({ ...base, retries: 0, backoffMs: 0, maxRetryAfterMs: 0 }));
+});
+
 test("the defaults: 10 s timeout, 3 retries, the platform fetch", () => {
   const c = new BrainClient({ baseUrl: "http://127.0.0.1:8000", brain: "cafe", token: "t" });
   assert.equal(c.options.timeoutMs, 10_000);

@@ -222,7 +222,9 @@ For TypeScript and Node.js there is a client: [`clients/typescript`](../clients/
 
 **Authentication.** Every route, the health route included, needs `Authorization: Bearer <token>`. The token comes
 from the `NEURONS_BRAIN_TOKEN` environment variable only (never the command line, where other users could read it),
-must be printable ASCII, is compared in constant time and is never logged. Without it, every route answers 403.
+must be printable ASCII, is compared in constant time and is never logged. Without it, every route answers 403. A
+request http.server can't parse, or a method it doesn't know (`BREW`), is answered before the token is read (400,
+404 or 413, the same for every path, so it reveals nothing about the routes).
 
 **Routes.** All under `/v1`. Request and response bodies are JSON objects; the responses are the library's return
 values (above). A body field that is `null` counts as absent when the field is optional; an unknown field is refused
@@ -242,7 +244,8 @@ with 400, so nothing is silently dropped.
 | `POST .../episodes/{id}/suggestions/{sid}` | `{"outcome"}` | `200 {"suggestion", "outcome"}` (settle) |
 | `POST .../episodes/{id}/close` | `{"outcome"}` | `200 {"episode", "learned"}` |
 
-Ids contain `:`, which may be sent as is or as `%3A`. `qty` is an integer from 1 to 2^53 - 1, so a JavaScript client
+Only the methods in the table are routes: HEAD and OPTIONS answer 404 like any other unknown route (HEAD does not
+mirror GET). Ids contain `:`, which may be sent as is or as `%3A`. `qty` is an integer from 1 to 2^53 - 1, so a JavaScript client
 holds it exactly. `context`, `props` filters and `data` follow the library's rules (masked strings; filters match
 string values).
 
@@ -257,19 +260,19 @@ reads ignore it. Retry a write only with its key.
 
 | Status | `code` | When |
 |---|---|---|
-| 400 | `bad_request` | Not a JSON object, nested over 32 levels, a missing, mistyped or unknown field, a bad filter, a bad `Content-Length` or a chunked body, an `Idempotency-Key` that is malformed or sent to a route that takes none |
+| 400 | `bad_request` | A request line that can't be read, not a JSON object, nested over 32 levels, a number too large to store in `context` or `data`, a missing, mistyped or unknown field, a bad filter, a bad `Content-Length` or a chunked body, an `Idempotency-Key` that is malformed or sent to a route that takes none |
 | 401 | `unauthorized` | Missing or wrong token |
 | 403 | `forbidden` | The server has no token (`NEURONS_BRAIN_TOKEN` unset) |
-| 404 | `not_found` | Unknown route, brain, episode, commitment or suggestion |
+| 404 | `not_found` | Unknown route, method, brain, episode, commitment or suggestion |
 | 408 | `timeout` | The body didn't arrive within `--request-timeout` |
 | 409 | `vetoed` | A constraint forbids the commit; the body adds `"item"` and `"reason"` |
 | 409 | `episode_closed` | A write to a closed episode, or a close with another outcome |
 | 409 | `already_settled` | Settling a suggestion that already has an outcome |
 | 409 | `idempotency_conflict` | The key already answered another operation of the episode |
-| 413 | `too_large` | A body over 64 KB, or more than 200 candidates |
+| 413 | `too_large` | A body over 64 KB, more than 200 candidates, or a request line or header too long |
 | 422 | `unknown_neuron` | A candidate, `for`, mention or committed item that is not a neuron of the brain |
 | 422 | `bad_prior` | A prior that is not a finite number |
-| 500 | `internal` | A bug: the traceback goes to the `neurons.errors` logger |
+| 500 | `internal` | A bug: the traceback goes to the `neurons.errors` logger, which may carry request data in an exception's message: keep its output as private as the brain directory |
 | 503 | `busy` | The brain stayed busy past `--lock-timeout`; nothing was written. `Retry-After: 1` |
 
 Vetoed candidates (`vetoed`), conflicts and error bodies are always JSON objects, so later releases can add fields to
@@ -279,8 +282,10 @@ them without breaking clients.
 `replayed`. Never a body, data or token. The CLI writes them to stderr.
 
 **Limits worth knowing.** A body is read before the answer, so the client never sees a reset: up to 1 MB for a body
-over the 64 KB limit, and only up to 64 KB from a caller without the token. One process serves one brain, and one
-process may write a brain directory at a time.
+over the 64 KB limit, and only up to 64 KB from a caller without the token. The request timeout applies to each read:
+a client that keeps sending a byte at a time holds its connection (and delays a SIGTERM) for longer, and there is no
+cap on connections or rate limit, so keep the server on localhost or behind a proxy that has them. One process serves
+one brain, and one process may write a brain directory at a time.
 
 The server can also run inside a Python program, which is how the tests drive it:
 
