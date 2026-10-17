@@ -19,7 +19,8 @@ It's a design-validation prototype: the aim is to prove the design covers everyt
 ## Quick start
 
 ```
-python3 -m unittest discover -s tests -t tests    # 193 tests
+python3 -m unittest discover -s tests -t tests    # 390 tests
+python3 -m unittest discover -s tests/brain -t tests  # the 162 brain-only tests, no waiter involved
 python3 simulate.py                               # four customer agents dine, then the brain sleeps on it
 python3 demo.py                                   # five nights of service with restarts and learning
 ```
@@ -88,6 +89,13 @@ python3 -m waiter_brain.server --brain ./brain --nlu rules   # offline: keyword 
 
 Each of the 12 tables has a QR code holding a link with an unguessable token (`GET /t/<token>`). Scanning it opens a visit at that table. A second guest scanning the same table joins the open visit instead of opening another. Once the bill is paid, the table is free for the next guests.
 
+A party that leaves without paying doesn't hold the table forever. A visit with no activity for 4 hours
+(`abandon_after_minutes`, default 240) is **abandoned**: it closes with `outcome="abandoned"` (a paid one gets
+`outcome="paid"`), the brain learns from it exactly as from a paid visit, and it is then stored away and forgotten
+like one. The orchestrator abandons quiet visits on each cycle (reported under `"abandoned"`), and a guest who scans
+the QR code of a table quiet for that long gets a new visit instead of joining the old party; after a shorter gap
+(30 minutes, say) they still join.
+
 ### 2. Greeting and the allergy question
 
 The waiter's first words always ask about allergies. The visit records `allergy_check`: `pending`, `none` or `declared`.
@@ -103,6 +111,19 @@ The waiter's first words always ask about allergies. The visit records `allergy_
    the masked text. "3 Estrellas", prices, times and table numbers are left alone. A typed card number is never
    taken as payment: the waiter asks the guest not to type card details.
 1. **Understand.** Claude (`claude-opus-5-5`) classifies the message into an intent: order, describe, ask about allergens, ask for a recommendation, accept or decline a suggestion, give feedback, ask for the bill, pay, and so on. Claude may only answer with dishes and allergens that exist in the graph. If Claude is unavailable or answers badly, the keyword matcher takes over for that message. The keyword allergy detector always runs as well.
+
+   **One guess never has a lasting effect.** What can't be taken back counts only when Claude and the keyword
+   matcher both hear it:
+   - A payment only Claude hears ("I think we're ready to settle up") shows the bill and asks "How would you like
+     to pay?"; the visit stays open until a payment both hear ("Card").
+   - A "no allergies" only Claude hears (the answer itself, Claude's "no allergies" alongside an order, or a "no"
+     while the allergy question is open) is never recorded: the waiter asks again, "Just to be sure I have it
+     right: does anyone at the table have any food allergies or intolerances?". The rest of the message (an order,
+     say) is handled as usual.
+   - Feedback with no clear sentiment is recorded as neutral: no staff alert, no change in the dish's popularity,
+     and the waiter just thanks the guest.
+
+   When Claude is off or fails, the keyword matcher alone decides, exactly as before.
 2. **Remember.** The message, the dishes and allergens it mentions, orders, suggestions and feedback become episodic neurons of the visit. The neurons involved record that they were used.
 3. **Answer.** Answers come from facts. Allergen answers come only from facts: dish → ingredient → allergen. Recommendations start from safe dishes only, ranked by the sommelier's pairing plus what was learned. Prices are frozen when the dish is ordered.
 4. **Advance.** The service stage moves forward as courses are ordered. After a main course, the waiter suggests a drink to pair with it. Dessert is offered only after the main course has been eaten.
@@ -129,17 +150,37 @@ eating time.
 
 ### 4. Payment and learning (consolidation)
 
-Paying closes the visit and the brain learns from it, exactly once:
+Paying (or being abandoned) closes the visit and the brain learns from it, exactly once:
 
 | What happened | Learned synapse | Change |
 |---|---|---|
 | Guest accepted a pairing suggestion | dish → drink | +0.5 |
-| Guest declined it | dish → drink | −0.3 |
+| Guest declined it and didn't order it | dish → drink | −0.3 |
+| Guest declined it but ordered it anyway in the same visit (not cancelled) | dish → drink | +0.5, as accepted |
 | Guest chose a drink or dessert with a dish themselves | dish → drink/dessert | +0.2 |
 | Dish ordered | restaurant → dish (popularity) | +0.1 |
 | Guest praised it / complained about it | restaurant → dish (popularity) | +0.3 / −0.5 |
+| Guest's feedback had no clear sentiment (neutral) | — | none |
 
 Only what was ordered *at or after* a dish counts as going with it: an aperitif says nothing about the steak. Learned weights stay between −2 and +5 and halve every 30 days unless they are used again.
+
+Learning follows what guests did, not only what they said: "No thanks" followed by ordering that very wine is a
+yes, credited once (the co-ordering rule doesn't add to it).
+
+**Long-term memory.** Once a learned synapse has reached a weight of 1.0 (`LONG_TERM_AT`, in either direction)
+**and** at least 5 distinct visits (`LONG_TERM_EPISODES`) taught it in that direction, it is long-term memory: decay
+never takes it below a quarter (`LONG_TERM_SHARE`) of the strongest weight it ever had, in the same direction.
+Weight alone isn't evidence: three guests can push a pairing past 1.0, but a pattern three guests showed fades like
+any other. Each visit counts once per synapse, however often it reinforced it (ordering a dish and praising it is
+one visit); positive and negative visits are counted apart. A pairing 20 guests took keeps 1.25 after a quiet year
+and is still offered first, so a season with the restaurant closed doesn't erase what it learned. Feedback can still
+move it: a decline lowers it, and decay then stops at whichever is lower, what the decline left or a quarter of the
+peak; feedback that flips its sign fades as usual. The peak and the visit counts are kept in the event log,
+snapshots and cold storage, so the floor survives restarts and compaction. The brain counts visits only when the use
+case says which visit taught a synapse (`reinforce(..., episode=visit_id)`, as consolidation does); a synapse taught
+without visit ids, or written by an older log, keeps the earlier rule (1.0 is enough) until a counted visit reaches
+it; from then on only counted visits count, and one that was already long-term when counting started stays long-term
+in that direction. A synapse that never reached 1.0, such as a single visit's, fades and is pruned as before.
 
 ### 5. Memory orchestration (the brain's sleep)
 
@@ -147,9 +188,10 @@ Every 10 minutes (and on demand) the orchestrator manages the brain's memory and
 
 | Step | Rule |
 |---|---|
-| Consolidate | Any paid visit not yet learned from (for example after a crash right after payment) |
+| Abandon | Open visits with no activity for 4 hours are closed as abandoned and learned from |
+| Consolidate | Any closed visit not yet learned from (for example after a crash right after payment) |
 | Store away | Closed visits unused for 1 day move to cold storage; `recall` brings one back intact |
-| Prune | Learned synapses below 0.05 and unused for 60 days are deleted |
+| Prune | Learned synapses below 0.05 and unused for 60 days are deleted (decay never takes long-term ones that low) |
 | Forget | Stored-away visits older than 90 days are deleted (personal data); `forget` erases one on request |
 | Compact | Whenever something was removed, or the log passes 5,000 events, so deleted data leaves the disk |
 
@@ -226,6 +268,10 @@ and an allergy named in the same message is always declared.
 | Message not understood | "Sorry, I didn't quite catch that" plus the current question; the message is recorded as not understood |
 | Guest names something not on the menu | Never invented; the guest is asked again |
 | Message sent to a visit that is already paid | Refused (`409` over HTTP) |
+| Party leaves without paying | After 4 quiet hours the visit is abandoned: closed, learned from, table freed |
+| New guests scan a table whose party left without paying | A new visit after 4 quiet hours; before that they join the open visit |
+| Abandoning a visit that is already closed | Refused (`VisitClosed`) |
+| Guest declines a suggestion, then orders it anyway | Learned as accepted, not declined |
 | Guest types a card number, phone or email | Masked before it is understood or stored; a card number is never taken as payment, and the guest is asked not to type card details |
 | Guest asks for a person | `call_staff`: "a member of our team is on the way", alert for staff; an order, question or allergy in the same message is still handled |
 | Guest pays and asks for the manager in one message | The bill is shown and the visit stays open, so the alert reaches staff |
@@ -241,6 +287,9 @@ and an allergy named in the same message is always declared.
 | Claude declines the request (`refusal`) | Server-side fallback first retries on another model; if that also fails, the keyword matcher handles it |
 | Claude misses an allergy the keyword detector hears | Declared anyway: if either layer hears an allergy, it counts |
 | Claude says "no allergies" while the message names one | The allergy wins |
+| Claude hears a payment the keyword matcher doesn't | The bill is shown and the guest asked how they'd like to pay; the visit stays open |
+| Claude hears "no allergies" the keyword matcher doesn't | Not recorded: the waiter asks again ("Just to be sure …") |
+| Claude hears feedback but no sentiment | Recorded as neutral: no staff alert, no popularity change |
 | Absurd quantity (e.g. 500 colas) | Treated as 1 |
 | SDK not installed | The server explains how to install it, or to use `--nlu rules` |
 
@@ -282,7 +331,7 @@ and an allergy named in the same message is always declared.
 
 ## Validated scenarios
 
-Every scenario below is checked by an automated test (`python3 -m unittest discover -s tests -t tests`, 193 tests). Important rules were also checked by deliberately breaking them: the suite fails each time.
+Every scenario below is checked by an automated test (`python3 -m unittest discover -s tests -t tests`, 390 tests). Important rules were also checked by deliberately breaking them: the suite fails each time.
 
 ### End-to-end: customer agents dining (`tests/test_customer.py`, `simulate.py`)
 
@@ -381,6 +430,18 @@ Four customer agents scan the QR code and dine from arrival to payment. Latest `
 | An allergy beats a contradictory "no allergies" | `test_allergy_beats_a_contradictory_no_allergies` |
 | The real SDK sends the expected request over the wire (against a local stand-in server) | `test_wire_format` |
 
+### One guess never has a lasting effect (`tests/test_corroboration.py`)
+
+| Scenario | Test |
+|---|---|
+| A payment only Claude hears shows the bill instead of closing; the payment that follows closes it | `test_a_payment_only_claude_hears_shows_the_bill_instead_of_closing`, `test_the_payment_that_follows_closes_the_visit` |
+| A payment both hear still closes without asking for the bill | `test_a_payment_both_hear_still_closes_without_asking_for_the_bill` |
+| A "no allergies" only Claude hears is asked again, and the answer is recorded | `test_no_allergies_only_claude_hears_is_asked_again`, `test_the_answer_to_asking_again_is_recorded` |
+| An order carrying Claude's "no allergies" is placed but doesn't settle the allergy question | `test_an_order_carrying_claudes_flag_is_placed_but_doesnt_confirm` |
+| A decline or skip only Claude hears while the question is open is asked again; later in the meal, once | `test_a_decline_or_skip_only_claude_hears_while_the_question_is_open_is_asked_again`, `test_asking_again_later_in_the_meal_asks_once_and_keeps_the_question_open` |
+| "No allergies" both hear is recorded at once; a settled check isn't asked again; an allergy beats a "no" | `test_no_allergies_both_hear_is_recorded_straight_away`, `test_a_settled_allergy_check_isnt_asked_again`, `test_an_allergy_still_beats_a_contradictory_no` |
+| Feedback with no sentiment is neutral and teaches nothing; praise and complaints still count | `test_feedback_without_a_sentiment_is_recorded_as_neutral`, `test_neutral_feedback_changes_no_popularity`, `test_praise_and_complaints_still_count` |
+
 ### Learning (`tests/test_waiter.py`)
 
 | Scenario | Test |
@@ -390,6 +451,29 @@ Four customer agents scan the QR code and dine from arrival to payment. Latest `
 | A visit is learned from only once | `test_consolidation_happens_once` |
 | An open visit teaches nothing yet | `test_open_visit_teaches_nothing_yet` |
 | Unused experience fades (halves every 30 days) | `test_unused_experience_fades` |
+
+### Abandoned visits, learning from actions, long-term memory (`tests/test_learning_signals.py`, `tests/brain/test_graph.py`)
+
+| Scenario | Test |
+|---|---|
+| The default quiet time is 4 hours, on the policy and the waiter | `test_the_default_quiet_time_is_four_hours` |
+| A quiet visit is abandoned by the cycle and learned from; one still in service is left alone | `test_a_quiet_visit_is_abandoned_by_the_cycle_and_learned_from`, `test_a_visit_still_in_service_is_left_alone` |
+| Scanning after 30 minutes joins the party; after 5 quiet hours starts a new visit | `test_scanning_after_a_short_gap_joins_the_party`, `test_scanning_after_a_long_gap_starts_a_new_visit` |
+| An abandoned visit is stored away and forgotten like a paid one, and survives a restart | `test_an_abandoned_visit_is_stored_away_and_forgotten_like_a_paid_one`, `test_abandoned_visits_survive_a_restart` |
+| Abandoning is learned from once; a closed visit can't be abandoned; paid visits are marked paid | `test_abandoning_learns_exactly_once`, `test_abandoning_a_closed_visit_is_refused`, `test_a_paid_visit_is_marked_paid` |
+| Declined then ordered counts as accepted, once; a genuine or cancelled-order decline stays negative | `test_a_declined_suggestion_that_is_ordered_anyway_counts_as_accepted`, `test_the_order_is_credited_once_not_twice`, `test_a_genuine_decline_stays_negative`, `test_a_declined_item_that_was_ordered_then_cancelled_is_not_credited` |
+| A pairing 20 guests took survives a quiet year, compaction and a restart, and is still offered first | `test_a_pairing_twenty_guests_took_survives_a_quiet_year`, `test_the_long_term_floor_survives_compaction_and_restart` |
+| One decline after a quiet year doesn't erase it; a single visit's synapse still fades and is pruned | `test_one_decline_after_a_quiet_year_doesnt_erase_it`, `test_a_single_visit_synapse_still_fades_and_is_pruned` |
+| The floor on the brain alone (fake domain): thresholds, both directions, decay above it, feedback, old logs, restart and compaction | `LongTermMemoryTest` in `tests/brain/test_graph.py` |
+
+### Long-term memory needs 5 distinct visits (`tests/test_evidence.py`, `tests/brain/test_graph.py`)
+
+| Scenario | Test |
+|---|---|
+| A pairing three guests accepted (weight about 1.5) fades over a quiet year | `test_a_pairing_three_guests_accepted_fades_over_a_quiet_year` |
+| A visit that orders and praises a dish counts once; three such visits fade over a quiet year | `test_each_visit_counts_once_even_when_it_reinforces_twice` |
+| A pairing five guests accepted is long-term: survives a quiet year, compaction and a restart, offered first | `test_a_pairing_five_guests_accepted_is_long_term` |
+| On the brain alone: the same or interleaved episodes count once; four leave no floor, five keep it; directions counted apart; no episodes or an old log keep the old rule; an already long-term synapse stays so; counts survive restart, compaction and cold storage | `EvidenceTest` in `tests/brain/test_graph.py` |
 
 ### Persistence, restarts and crashes (`tests/test_graph.py`, `tests/test_waiter.py`, `tests/test_crud.py`, `tests/test_allergy_greeting.py`)
 
@@ -498,30 +582,68 @@ Four customer agents scan the QR code and dine from arrival to payment. Latest `
 - **One brain, one process.** One restaurant, one server process, one lock.
 - **Activity can be lost.** A crash between orchestrator cycles loses up to one cycle of neuron activity.
 - **Cold storage isn't indexed.** Finding a neuron there scans the archive files.
+- **Abandonment limits.** The waiter's own proactive nudges count as activity, so a silent table is abandoned 4 hours
+  after the last nudge, not after the guests' last message. The waiter and the orchestrator's `Policy` carry the same
+  4-hour default by convention; changing one doesn't change the other.
+- **What learning from actions doesn't check.** A suggestion accepted in words, or declined and ordered anyway, is
+  credited even if the dish it was suggested for was cancelled or the drink was ordered before it (the co-ordering
+  rule checks both). The change list reports such a pair as `accepted`, like a spoken yes.
+- **When Claude and the keyword matcher disagree.** A guest who keeps paying in words the keyword matcher doesn't
+  know ("settle up", "Apple Pay") is shown the bill again each time until they say cash, card or "here you go"; the
+  same goes for answering the allergy question in words it doesn't know ("we don't have any"), which is asked again
+  each time. Later in the meal, each such "no allergies" reopens the question. While the allergy question is
+  open, a skip or decline the keyword matcher hears only as such ("skip", "that's all", "rather not") is asked again
+  on Claude's path, where the keyword-only path takes it as "no allergies"; a plain "no" counts on both. A complaint
+  Claude labels as feedback with no sentiment is recorded as neutral with no staff alert, even if
+  the keyword matcher heard it as negative. The keyword matcher's own mistakes are not covered: it hears "can I pay by
+  card?" as a payment, so if Claude also hears one, the visit closes.
+- **Long-term memory limits.** The peak keeps the strongest weight ever reached, so feedback that flips a long-term
+  synapse past 1.0 the other way gets no floor in the new direction. Feedback that leaves a long-term synapse at a
+  small weight of the same sign (0.05 or more) keeps it there for good; it is never pruned. The admin view of an
+  edge doesn't show the peak, and setting a learned weight by hand keeps the old peak (deleting the edge resets it).
+- **Evidence limits.** Ranking still ignores how much evidence a weight has: one guest's accepted pairing (+0.5)
+  can outrank the sommelier's choice the next evening; only long-term memory needs 5 visits. A synapse that was
+  already long-term when visits started being counted (an older log) stays long-term in that direction for good,
+  even if only three guests built it. Visit ids are compared after a round trip through JSON, so a use case must use
+  strings. Counting is exact up to 5; beyond that, a visit that comes back after five others is counted again.
 - **Still open for the restaurant to decide:**
   - Learning signal quality: why a guest declined a suggestion, and occasionally exploring beyond the favourite.
+  - Learning from questions, kitchen times and misunderstood phrases.
   - Kitchen confirmation when an allergy is declared late, and cross-contamination ("may contain traces").
   - Tables with several diners: seats, per-person allergies, split bills.
   - Returning-customer memory, which needs consent.
 
+The brain is an installable library: see [neurons/README.md](neurons/README.md) to install `neurons` from GitHub and use its episode API (declared constraints and signals, episodes the brain vetoes and learns from) in any Python project.
+
 See [docs/DESIGN_VALIDATION.md](docs/DESIGN_VALIDATION.md) for the design rationale, the decisions taken and every bug the prototype caught.
 
-See [docs/BRAIN_INDEPENDENCE.md](docs/BRAIN_INDEPENDENCE.md) for a review of whether the brain is an independent module with its own goal, and the changes needed to reuse it beyond the waiter.
+See [docs/PLATFORM.md](docs/PLATFORM.md) for the goal and scope of the brain platform: what it is (and is not), the six-part brain definition, the rule types, the three reference use cases and the roadmap.
+
+See [docs/BRAIN_INDEPENDENCE.md](docs/BRAIN_INDEPENDENCE.md) for a review of whether the brain is an independent module with its own goal, and the changes needed to reuse it beyond the waiter. Its first two changes are done: the brain is the `neurons` package, importable and tested on its own.
+
+See [docs/BRAIN_SERVER_DESIGN.md](docs/BRAIN_SERVER_DESIGN.md) for the design of the brain server: the episode API through which any use case, in-process or over HTTP, opens an episode, records what happens, asks for suggestions, commits and closes; and the resolution memory, what the brain learns from how a request was solved. The API contract is a one-way door recorded in [docs/adr/0001-episode-api-contract.md](docs/adr/0001-episode-api-contract.md) (status: accepted; its library-first amendment awaits the owner's review in the pull request).
 
 See [docs/DESIGN_AUDIT.md](docs/DESIGN_AUDIT.md) for a requirement-by-requirement audit of the code against the original design proposal, and the prioritised list of changes it recommends. Changes 1 (masking personal data) and 2 (the staff channel with kitchen tickets) are implemented.
 
 ## Project layout
 
 ```
-waiter_brain/
+neurons/            the brain: standard library only, no use-case imports (pyproject.toml installs it alone)
   graph.py          neurons, synapses, layers, CRUD, activity, snapshots
   store.py          event log, snapshot, compaction, cold storage, wake-up
+  privacy.py        masking of card numbers, phone numbers and email addresses
+  episodes.py       declared constraints and signals; the episode API (EpisodeBrain)
+  README.md         the library's own README: install, quick start, API, stability policy
+  CHANGELOG.md      what each release changed
+waiter_brain/       the virtual waiter: one use case of the brain
+  graph.py          } re-exports of the neurons modules, kept so existing imports work
+  store.py          }
+  privacy.py        }
   restaurant.py     curated knowledge: menu, allergens, pairings, service flow, tables and QR codes
   safety.py         allergen guard (facts only)
   nlu.py            keyword understanding (offline fallback and allergy safety net)
   llm.py            Claude understanding: constrained, validated, with fallback
   recommender.py    safe candidates ranked by pairing + learned weights
-  privacy.py        masking of card numbers, phone numbers and email addresses
   waiter.py         one visit from QR scan to payment, kitchen tickets, staff alerts
   proactive.py      proactive service rules
   consolidation.py  learning from a paid visit
@@ -532,7 +654,10 @@ waiter_brain/
   staff.py          staff API: kitchen tickets and alerts
 simulate.py         seat customer agents and print a service report
 demo.py             five nights of service with restarts
-tests/              193 tests
+tests/              390 tests; tests/brain/ are the 162 brain-only ones on a fake domain
 docs/DESIGN_VALIDATION.md
 docs/DESIGN_AUDIT.md
+docs/BRAIN_INDEPENDENCE.md
+docs/BRAIN_SERVER_DESIGN.md
+docs/adr/0001-episode-api-contract.md
 ```

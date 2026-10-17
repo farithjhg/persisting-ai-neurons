@@ -30,33 +30,38 @@ def consolidate(graph, visit_id):
             return []
         changes = []
         covered = set()
+        lines = visit_order_lines(graph, visit_id)
+        ordered = {i for i, _ in lines}
         for rec in visit_recommendations(graph, visit_id):
             outcome = rec.props["outcome"]
             target, suggested = rec.props["for_item"], rec.props["item"]
             if not target or outcome not in ("accepted", "rejected"):
                 continue
+            # Actions over words: a "no thanks" followed by ordering the item anyway is a yes.
+            if outcome == "rejected" and suggested in ordered:
+                outcome = "accepted"
             delta = ACCEPTED if outcome == "accepted" else REJECTED
-            new = graph.reinforce(target, "pairs_with", suggested, delta)
+            new = graph.reinforce(target, "pairs_with", suggested, delta, episode=visit_id)
             changes.append((target, suggested, outcome, new))
             covered.add((target, suggested))
 
         # Only what was ordered at or after a dish counts as going "with" it:
         # an aperitif ordered before the steak says nothing about the steak.
-        lines = visit_order_lines(graph, visit_id)
         cat = lambda i: graph.node(i).props["category"]
         pairs = {(f, d) for f, ft in lines if cat(f) in ("starter", "main")
                  for d, dt in lines if cat(d) in ("drink", "dessert") and dt >= ft}
         for f, d in sorted(pairs - covered):
-            new = graph.reinforce(f, "pairs_with", d, CO_ORDERED)
+            new = graph.reinforce(f, "pairs_with", d, CO_ORDERED, episode=visit_id)
             changes.append((f, d, "co-ordered", new))
         for item in sorted({i for i, _ in lines}):
-            changes.append((RESTAURANT, item, "ordered", graph.reinforce(RESTAURANT, "popular", item, ORDERED)))
+            changes.append((RESTAURANT, item, "ordered",
+                            graph.reinforce(RESTAURANT, "popular", item, ORDERED, episode=visit_id)))
         for e in graph.out(visit_id, "gave_feedback"):
             fb = graph.node(e.dst).props
-            if fb.get("item"):
+            if fb.get("item") and fb["sentiment"] in ("positive", "negative"):  # neutral feedback teaches nothing
                 delta = LIKED if fb["sentiment"] == "positive" else DISLIKED
                 changes.append((RESTAURANT, fb["item"], fb["sentiment"],
-                                graph.reinforce(RESTAURANT, "popular", fb["item"], delta)))
+                                graph.reinforce(RESTAURANT, "popular", fb["item"], delta, episode=visit_id)))
         graph.set_props(visit_id, consolidated=True)
         return changes
 

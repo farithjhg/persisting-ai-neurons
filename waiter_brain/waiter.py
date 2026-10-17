@@ -58,6 +58,9 @@ def euros(x):
 
 
 class Waiter:
+    # A table quiet for this long has left: the visit is abandoned (closed, and learned from) and the table is free.
+    abandon_after_minutes = 240
+
     def __init__(self, graph, understander=None):
         self.g = graph
         seed(graph)
@@ -92,10 +95,28 @@ class Waiter:
             for e in self.g.inn(table.id, "at_table"):
                 visit = self.g.node(e.src)
                 if visit.props["status"] == "open":
+                    if self.quiet_minutes(visit.id) >= self.abandon_after_minutes:
+                        self.abandon_visit(visit.id)  # the previous party left: this scan is a new one
+                        continue
                     text = "Welcome, you've joined your table. Just tell me whenever you're ready."
                     self._say(visit.id, "waiter", text, "join")
                     return Reply(text, visit.props["stage"], "join", visit.id)
             return self.open_visit(table.props["number"])
+
+    def quiet_minutes(self, vid):
+        """Minutes since anyone at this table said anything (or since it was seated)."""
+        v = self.g.node(vid).props
+        return (self.g.clock() - v.get("last_activity_at", v["opened_at"])) / 60.0
+
+    def abandon_visit(self, vid):
+        """The party left without paying, or never came back. The visit closes as abandoned and the brain still
+        learns from what happened (suggestions taken, dishes ordered, feedback given), exactly once."""
+        with self.g.lock:
+            self._visit(vid)  # VisitClosed if it is already closed
+            self._expire_pending(vid)
+            self.g.set_props(vid, status="closed", outcome="abandoned", closed_at=self.g.clock())
+            consolidation.consolidate(self.g, vid)
+            return vid
 
     def say_proactively(self, vid, text, rule):
         """The waiter speaks first, as a real waiter does when coming back to the table."""
@@ -140,7 +161,9 @@ class Waiter:
             if intent.staff and self.g.node(vid).props["status"] == "open":
                 self._call_staff(vid, intent.text)
                 parts.append("A member of our team is on the way to your table too.")
-            answer = self._remind_allergies(vid, " ".join(parts))
+            answer = " ".join(parts)
+            if intent.name != "confirm_allergies":  # that answer is the allergy question itself
+                answer = self._remind_allergies(vid, answer)
             self._say(vid, "waiter", answer, intent.name)
             v = self.g.node(vid).props
             return Reply(answer, v["stage"], intent.name, vid, v["status"] == "closed")
@@ -497,6 +520,14 @@ class Waiter:
         self._confirm_allergies(vid, "none")
         return "Wonderful, thank you. " + stage_prompt(self.g, self._stage(vid))
 
+    def _on_confirm_allergies(self, vid, intent):
+        """Claude heard "no allergies" and the keyword matcher didn't: a table's allergies are never settled on one
+        guess, so the waiter asks again."""
+        if self.g.node(vid).props["allergy_check"] != "pending":
+            return self._on_no_allergies(vid, intent)  # already settled: nothing to ask
+        self.g.set_props(vid, allergy_question_open=True)
+        return "Just to be sure I have it right: does anyone at the table have any food allergies or intolerances?"
+
     def _on_recommend(self, vid, intent):
         stage_cat = self.g.node(f"stage:{self._stage(vid)}").props["category"]
         if intent.kind:
@@ -624,7 +655,7 @@ class Waiter:
         eaten = [l.props["item"] for l in self._ordered_lines(vid)
                  if self.g.node(l.props["item"]).props["category"] != "drink"]
         dish = food[0] if food else (eaten[-1] if eaten else None)  # most recent dish
-        sentiment = intent.sentiment or "positive"
+        sentiment = intent.sentiment or "neutral"  # unclear feedback is neither praise nor a complaint
         n = len(self.g.out(vid, "gave_feedback")) + 1
         fid = f"{vid}:f{n:03d}"
         self.g.add_node(fid, "feedback", EPISODIC, sentiment=sentiment, item=dish, text=intent.text)
@@ -636,6 +667,8 @@ class Waiter:
             self.g.set_props(vid, needs_staff=True, staff_reason=f"unhappy with {name}: {intent.text}")
             return (f"I'm so sorry {name} isn't right. I'll let the kitchen know straight away, "
                     "and our manager will come over to make it right.")
+        if sentiment == "neutral":
+            return f"Thank you for letting me know about {name}. I'll pass that on to the kitchen."
         return f"Wonderful, I'm so glad you're enjoying {name}! I'll pass that on to the chef."
 
     def _call_staff(self, vid, text):
@@ -654,6 +687,7 @@ class Waiter:
         text = "" if self.g.node(vid).props.get("bill_presented") else self._bill_text(vid) + "\n"
         self._expire_pending(vid)
         total = self.bill(vid)["total"]
-        self.g.set_props(vid, status="closed", stage="PAID", paid_total=total, closed_at=self.g.clock())
+        self.g.set_props(vid, status="closed", stage="PAID", outcome="paid", paid_total=total,
+                         closed_at=self.g.clock())
         consolidation.consolidate(self.g, vid)
         return text + f"Payment of {euros(total)} received. " + stage_prompt(self.g, "PAID")

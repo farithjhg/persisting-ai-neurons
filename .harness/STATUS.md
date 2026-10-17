@@ -1,92 +1,117 @@
 State: COMPLETE
-Step: 4/4 — Base: claude/amazing-pasteur-96iu4t@6437079b2643516243393cd1363303c37a70e4dc
-Previous task (masking + staff channel) COMPLETE; its harness files are in git history at 39caf52e51755ce686686046d27886780edf81b3.
-Task type: document (review of brain independence; no code change).
-Before approval (human: "go"): test-only fix closing the files tests/test_privacy.py reads (ResourceWarning
-  seen on the human's machine); Base moved to that commit (6437079), so dod.sh's "no code or test changed"
-  check starts after it.
-Last verify (step 0): dod.sh FAILS as expected: "DOD FAIL: docs/BRAIN_INDEPENDENCE.md does not exist".
-Approval: the human answered "go" in chat after being offered "tell me to go ahead without the gate": proceed
-  with the gate NOT armed; the protocol is followed manually (reviewer after each step, commit only after APPROVE,
-  COMPLETE only with dod.sh green and a final APPROVE).
-Last verify (step 1): before: dod.sh "DOD FAIL: docs/BRAIN_INDEPENDENCE.md does not exist". After writing Summary
-  (interim), Method and Module inventory: in a scratch copy with the remaining headings stubbed, dod.sh reports
-  only the B01-B19 rows (step 2): every inventory row has one class, its imports match the code (AST), and every
-  citation exists. Hand check: importing waiter_brain.graph loads waiter_brain.restaurant, .nlu, .waiter and others
-  (the package __init__ imports the waiter).
-Reviewer (step 1): APPROVE — rejections 0/3 — all 16 rows' imports match an AST walk (incl. function-level),
-  27 citations verified, classes accepted (2 BRAIN / 7 MIXED / 7 USE-CASE). Minor, carried into step 2 (same
-  file): proactive tick calls Waiter privates (_pending, _expire_pending, say_proactively) and reads visit props;
-  RULES is a fixed global; orchestrator's needs_attention reads waiter props, dormant_menu_items, consolidate
-  hard-wired, Waiter import is CLI-only; graph wording (visit history, serving a guest); Intent fields are
-  restaurant-shaped, [card] case in nlu, intent catalogue and kind/category enums in llm; anthropic SDK imported in
-  llm.py/customer.py (B09); consolidation course categories hard-coded; Summary should list what loads, not
-  "the whole waiter".
-Step 1 committed.
-Last verify (step 2): before: dod.sh "missing section: ## Requirement-by-requirement". After: in a scratch copy
-  with the step-3/4 headings stubbed, dod.sh reports only "no entry under 'Changes needed'" for the 18 non-
-  IMPLEMENTED rows (step 4): every B row has exactly one verdict and every citation exists; inventory still
-  matches the code. Tally: IMPLEMENTED 1, PARTIAL 7, COUPLED 8, MISSING 3. Carried-over step-1 minors applied
-  to the inventory and Summary. "next links are never read": grep '"next"' finds only writes (seed and upgrade in restaurant.py), no reads.
-Reviewer (step 2): APPROVE — rejections 0/3 — ~45 citations checked, tally matches, verdicts defensible (B03,
-  B10, B11, B17 challenged and upheld). Minor, carried into step 4 (same file): B18 overstates direct tests
-  (PersistenceTest uses BrainTestCase/Waiter; cite tests/test_crud.py:57, tests/helpers.py:25); B01's module list
-  should match the Summary (+consolidation, privacy, store); B19 should cite docs/DESIGN_AUDIT.md:259; B08 should
-  say why COUPLED not PARTIAL. Not applied (verified wrong): "citations ~1 line off" — sed -n shows graph.py:125,
-  waiter.py:68, waiter.py:657 and graph.py:181 are exactly the lines described.
-Step 2 committed.
-Last verify (step 3): Target architecture (neurons/ brain package + usecases/waiter/, purpose as data: goal,
-  role, task, signal neurons; generic episodes; UseCase contract; constraints beat learning at brain level;
-  generic understanding) and A second use case (study tutor mapped row by row; the one addition it forces: an
-  optional episode subject). No placeholders; in a scratch copy with "## Changes needed" stubbed, dod.sh reports
-  only the 18 "no entry under 'Changes needed'" rows (step 4). 3,730 words.
-Reviewer (step 3, round 1): REJECT — rejections 1/3 — blocking: (1) constraints only at suggestion time; unsafe
-  orders (waiter.py:519) and late-allergy cancellation (waiter.py:310) unmapped, "every guarantee carries over"
-  unsupported; (2) the tutor needs more than a subject: a reply check, and constraints reading the subject's past
-  episodes (contradicted rule 3); (3) recommender.py unplaced and no candidate/score hook. Minor: "five new
-  modules" (four); AgendaRule needs an output channel and generic pending suggestions; awareness hook; id
-  migration; protect() must be data; name masking is new work; B06/B18/B19 not in the architecture.
-  Fixed: constraints at four moments (suggest, act/commit, recheck on change, optional reply) reading facts and the
-  episode's/subject's record, never learned weights; a guarantee-by-guarantee table (six); suggest.py + candidates/
-  score hooks, ranking.py; say() output channel; pending suggestions and commitments in episodes.py; awareness hook;
-  ids keep <kind>:<n>; protections as fact neurons; tests/brain + neurons/README + admin over a brain; "four new
-  modules"; the tutor's two brain needs (subjects, reply check) stated, name masking as use-case work.
-Last verify (step 3, round 2): dod.sh on a scratch copy with "## Changes needed" stubbed reports only the 18 "no
-  entry under 'Changes needed'" rows; new citations verified with sed -n; 4,474 words; no placeholders.
-Reviewer (step 3, round 2): APPROVE — rejections 1/3 — six guarantees mapped and checked against the code; tutor
-  needs all mapped. Minor, carried into step 4 (same file): say how a subject's history survives storing away
-  (per-subject summary vs keep vs recall); say how the brain knows constraint inputs changed (declared record
-  kinds); "recording a suggestion any other way is refused" is an API convention unless a type guard is added;
-  episodes.py labelled NEW and "(from waiter.py helpers)"; also cite tests/test_safety.py:25, :36, :77.
-Step 3 committed.
-Last verify (step 4): before: dod.sh "missing section: ## Changes needed". After: "DOD PASS" (exit 0). Changes
-  needed: 13 prioritised changes, every non-IMPLEMENTED B named with files, effort and risk; total 17-25 days
-  (sum of the per-step estimates, 17.5-24.5). Summary final (tally 1/7/8/3). README links the review. Carried
-  minors applied: B01 module list, B08 why COUPLED, B18 corrected with citations, B19 cites DESIGN_AUDIT.md:259,
-  subject summary survives store-away, constraints declare record kinds they read, reserved-type guard for
-  suggestions, episodes.py label, test_safety :25 :36 :77 cited. 5,800 words.
-Reviewer (step 4 + final, round 1): STEP 4 REJECT — rejections 1/3 — FINAL REJECT (depends on step 4). Blocking:
-  B18 claimed only the graph core has waiter-free tests (MaskTest, tests/test_privacy.py:15, has too); "steps 4-9
-  in any order" contradicted their dependencies. Minor: step 2 vs 11 on moving the waiter; missing use-case files in
-  steps 3/8/9; reserved suggestion type owner (episodes vs suggest); Summary module list lacked store; subject
-  history read from "past episodes" in two places vs the summary; summary written via outcomes (learned) clashes
-  with constraints-never-read-learned; step 1 "against today's code"; one long line.
-  Fixed: B18 cites both; explicit dependency list (4<5<6<7, 5<8, 9/10 after 2, 11 after 3-10, 12 after 11, 13
-  last); step 2 = neurons/ with re-export shims, waiter stays until step 11; files added; suggest.py owns the type
-  (architecture updated); Summary lists all eight modules; subject summary written by a new optional summarize
-  hook as plain facts; subjects moved to step 12; step 1 says what runs now vs later; paragraph rewrapped; steps
-  7/10 move orchestrator/admin into neurons/.
-Last verify (step 4, round 2): dod.sh "DOD PASS"; 6,041 words (wc -w; earlier written as 6,035).
-Reviewer (step 4, round 2): APPROVE — rejections 1/3.
-Reviewer (final, full diff vs Base 6437079): "FINAL: APPROVE" — AC1-AC5 met; ~80 citations checked; only
-  .harness/, README.md and docs/BRAIN_INDEPENDENCE.md differ from Base; suite "Ran 193 tests ... OK".
-Final verify: `bash .harness/dod.sh` -> "DOD PASS", exit 0.
-Follow-ups (minor, not changed after approval):
-  - "What the tutor writes" should list the summarize function.
-  - Change 2's risk line still says import paths change everywhere (the shims keep them working).
-  - Change 7 should say the orchestrator's CLI Waiter import and waiter argument move out of neurons/.
-  - Change 3 runs on the waiter's order lines as commitments until change 5 makes them the brain's.
-  - Changes 6 and 7 use outcomes/awareness as plain callbacks until the contract (change 11), like say in 8.
-  - Lines 224, 317 and 434 exceed the ~120-column wrap; trailing space on 392.
-  - Method's import check runs from the repository root; the subject summary should name its layer.
-Next action: none for this task.
+Step: 6/6 — Base: brain-server-task-1@8de3d596eb44c9da05e983a30e78abed4237b621
+Previous task (long-term memory needs 5 distinct visits) COMPLETE; its harness files are in git history at 8de3d59.
+  PR #4 (brain-server-task-1 -> main) is open.
+Task type: feature. Re-planned on the human's direction ("let's build the brain as a library that could be installed
+  in any project from GitHub"): the brain as a pip-installable library (`pip install "neurons @
+  git+https://github.com/farithjhg/persisting-ai-neurons@v0.1.0"`) carrying the first usable slice of the episode API,
+  in-process (T1/T3 subset). The HTTP mapping (T8) moved out of scope: the next task, a thin wrapper over the library
+  for non-Python clients (the ai-waiter-pro backend is Node.js). The first version of this plan (commit 26ae3ac)
+  included HTTP and was never approved.
+Already true at Base: pyproject.toml builds a wheel holding only neurons/ with no dependencies, and it imports from a
+  fresh venv outside the repository; missing: __version__, the episode API, the library's README, a license.
+Needs the human's word on approval: (1) ADR-0001 acceptance with a library-first amendment (dod.sh requires
+  "Status: accepted"); (2) a license for the library (or none); (3) whether the GitHub repository is private (pip
+  then needs a token or SSH; the README will say how).
+Last verify (step 0): `bash .harness/dod.sh` FAILS as expected: "DOD FAIL: import: ModuleNotFoundError("No module
+  named 'neurons.episodes'")". The packaging probe, dry-run against the Base package installed in a fresh venv,
+  reports exactly the gaps: "neurons.__version__ None", "`from neurons import EpisodeBrain` fails" (and the other
+  five names), "neurons/README.md doesn't exist"; no runtime dependencies and a wheel holding only neurons/ already
+  pass. All three embedded probe blocks compile. Suite at Base: "Ran 307 tests ... OK".
+Approval (2026-10-16): the human ran .claude/harness/approve.sh on their local checkout (the gate is armed there, not
+  in this cloud session, where the protocol is followed manually) and said: "I accept ADR-0001, repo is private for
+  now". License: none for now (no LICENSE file; the README says the package is private). Private repository: the
+  README explains installing with a token or SSH.
+Pending scope question (2026-10-16): the human asked for a mechanism to start the brain from a business definition
+  (the restaurant and its menu). That is new scope; per the protocol it is not added silently. A proposal was given:
+  fold it in as a new step (GOAL, PLAN and dod.sh change, so approve.sh must be re-run) or plan it as the next task.
+  Step 1 waits for the answer.
+Scope answers (2026-10-16): the business definition ("brain setup") is NOT folded into this task; the human chose to
+  finish the brain server first and asked for the platform vision to be written down before step 1, as its own
+  documentation-only change outside this task's GOAL ("option b, write docs/PLATFORM.md first"). docs/PLATFORM.md and a
+  README link were reviewed separately: round 1 REJECT (popularity claim, library/HTTP claimed as built, ADR wording,
+  hosting source), round 2 "DOC: APPROVE" with five minors, all applied. They will show in this task's diff vs Base and
+  are not part of its acceptance criteria.
+Prior art (2026-10-16): on the human's "go", docs/PLATFORM.md gained a "Prior art and positioning" section from the
+  agent-memory survey the human shared (MCP server instead of a generic adapter, non-goals, roadmap items 2-6 updated).
+  Documentation only, outside this task's GOAL. Reviewer: round 1 REJECT (procedure-format non-goal contradicted the
+  task flow, uniqueness claim too strong, Cognee claims beyond the report), round 2 "DOC: APPROVE" with seven minors,
+  all applied.
+Last verify (step 1): tests/brain/test_episodes.py first failed on import ("No module named 'neurons.episodes'"),
+  then against stubs raising NotImplementedError: "Ran 16 tests ... FAILED (errors=30)" (subtests counted). After the
+  code: "Ran 16 tests ... OK"; full suite "Ran 323 tests in 14.137s OK".
+Reviewer (step 1): APPROVE (rejections 0/3) with eight minors; applied before commit: the id is the neuron id
+  (prefix added only when missing, as dod.sh passes "constraint:allergens"), non-finite deltas refused, a declaration
+  never lands on another kind of neuron, look-alike domain neurons ignored, non-list paths raise ValueError, positive
+  controls beside the negative tests. The new tests fail against the approved version ("FAILED (failures=14,
+  errors=3)") and pass after: "Ran 19 tests ... OK"; full suite "Ran 326 tests ... OK". Left for step 5: the README
+  states that accepted/rejected signals take no src and that constraints/signals/violations are internal.
+Reviewer (step 1, re-check of the minors): APPROVE; its one minor (signal ids "signal:" and None untested) applied
+  in a follow-up commit.
+Last verify (step 2): 37 new tests in tests/brain/test_episodes.py first failed against an EpisodeBrain stub
+  ("Ran 55 tests ... FAILED (errors=38)", the 19 step-1 tests passing); after the code "Ran 56 tests ... OK" (one more
+  added for the counter neuron guard); full suite "Ran 363 tests ... OK". dod.sh: AC1 clean; it fails only on
+  close_episode ("AC2/AC4 probe crashed: ... no attribute 'close_episode'"), steps 3-4.
+Design notes (step 2): an episode is one EPISODIC neuron (records, suggestions, commitments and idempotency keys in its
+  props), each operation one logged write; ids come from an EPISODIC counter neuron `episodes:counter` and skip ids
+  already taken; learned = sum over distinct (source, relation) pairs of the declared signals; ties keep the
+  candidates' order; a suggest with no candidate left still lapses the pending suggestion.
+Reviewer (step 2): APPROVE (rejections 0/3) with four minors: JSON-safety checked before any write, keys per operation
+  (follow-up commit); close_episode replays its key before the closed check (step 3); quadratic log growth (step 4 note).
+Step 2 follow-up (in the step 3 diff): context and record data must be JSON-storable, checked before the counter
+  write; an idempotency key belongs to one operation (stored as {op, result}; reusing it for another raises
+  ValueError). The new tests fail against the step 2 commit ("FAILED (failures=8)" with subtests) and pass after.
+Last verify (step 3): 12 close/learning tests first failed ("FAILED (errors=15)", no close_episode); after the code
+  one failed on my own arithmetic in the test (which materials job 1-3 turn down; corrected to what the scores give,
+  the asserted pine evidence {"+": 3} unchanged); then "Ran 376 tests ... OK". dod.sh: AC1 and AC2 clean; it fails
+  only on the snapshot format ("the snapshot's format is None, not 1"), step 4.
+Design notes (step 3): close replays its key, then a same-outcome close, before the closed check; the close is
+  written first with the plan it will learn, the reinforcements follow (a crash between loses that learning, never
+  doubles it); each (signal, src, dst) teaches once per episode.
+Reviewer (step 3): APPROVE (rejections 0/3) with five minors: plan entries with a missing endpoint and one episode
+  teaching a synapse both ways (fixed in a follow-up commit); for the step 5 README: close is at-most-once (a crash
+  between the close write and the reinforcements loses that learning), and a key retried on a closed episode raises
+  EpisodeClosed rather than replaying (except close's own).
+Step 3 follow-up (in the step 4 diff): a plan entry whose src or dst no longer exists is dropped before the close
+  write, so `learned` is exactly what is applied; when one episode settles a (for, item) pair both ways, its last
+  settled suggestion decides; withdraw's long line split. Both new tests fail against the step 3 commit
+  ("FAILED (failures=1, errors=1)") and pass after.
+Last verify (step 4): the snapshot-format tests (tests/brain/test_store.py SnapshotFormatTest) first failed
+  ("FAILED (failures=5, errors=1)"). The four episode restart tests (EpisodesSurviveRestartsTest) passed on first
+  run: steps 2-3 already keep episodes, keys and the counter in logged neuron props, so step 4 only pins that down;
+  they were not seen failing. After the format code: "Ran 385 tests ... OK". dod.sh: AC1, AC2 and AC4 clean; it fails
+  only on packaging (no exports, no neurons/README.md), step 5.
+Reviewer (step 4): APPROVE (rejections 0/3). The restart tests not seen failing were accepted: mutants in a scratch
+  copy (keys kept in memory, an unpersisted counter, a counter restarting at 1, the format check disabled or loosened)
+  each fail them. Three minors, applied in the step 5 diff: pin that a refused snapshot closes the log, name the
+  one-unsettled-suggestion invariant behind "the last settled decides", tidy the test module layout.
+Last verify (step 5): tests/brain/test_packaging.py (a fresh venv builds the wheel from a copy of the sources, as
+  pip install git+https builds it, installs it with --no-index, and runs the README's python blocks from a directory
+  outside the repository) first failed: "FAILED (failures=1, errors=2)" (no neurons/README.md, so no long
+  description and no examples). Its version and export tests passed on that first run, because __version__ and the
+  exports were added just before the test was written; dod.sh saw both missing at steps 0-4 ("neurons.__version__
+  None", "`from neurons import EpisodeBrain` fails"). The host's Debian setuptools can't build offline
+  (install_layout), so the test builds with isolation like dod.sh and skips, saying why, only without network.
+  After README and CHANGELOG: "Ran 5 tests ... OK"; full suite "Ran 390 tests ... OK"; dod.sh fails only on
+  "ADR-0001 isn't accepted" (step 6).
+Reviewer (step 5): APPROVE (rejections 0/3) with six minors, applied in the step 6 diff: the skip needs a connection
+  error, the token recipe (a PAT secret, no token left in ~/.gitconfig or an image layer), closing a brain documented,
+  "string values" are masked, the CHANGELOG names neurons/README.md, blank lines in test_episodes.py.
+Last verify (step 6): dod.sh failed first on "DOD FAIL: ADR-0001 isn't accepted" (after steps 1-5); after the ADR's
+  status (accepted on the human's word, 2026-10-16: "I accept ADR-0001"), its library-first amendment, the design's
+  "Built so far" and the README link: "DOD PASS"; full suite "Ran 390 tests ... OK".
+Reviewer (step 6): APPROVE (rejections 0/3) with four minors (ADR wording on what the human accepted, the exact
+  error mapping, the suggestion id format, a stale "T8 waits for the ADR"), applied in a follow-up commit.
+Step 6 follow-up (staged for the final review): the ADR no longer says the amendment was accepted with the record
+  (it records the approved plan's direction; the owner confirms its text in the PR review), the error mapping follows
+  the design's table and leaves the ValueError split to T8, ids written <episode>:s<nnn>, the stale "T8 waits for
+  the ADR" reworded.
+Final review (full diff vs Base 8de3d59): "VERDICT: APPROVE". AC1-AC5 met; nothing from Base weakened (one import
+  line in tests/brain/test_store.py re-added with EventLog); the waiter untouched; stdlib only; "Ran 390 tests ... OK",
+  brain-only "Ran 162 tests ... OK"; dod.sh "DOD PASS". Its minors applied before this commit: the README says ids
+  stay unique only while the episodes:counter neuron is kept; the top-level README says the amendment awaits the
+  owner's PR review; blank lines. Left as is: the ADR's Deciders line still names the EA (the Approved line says no
+  EA sign-off is recorded).
+Last verify (final): `bash .harness/dod.sh` -> "DOD PASS".
+Next action: none in this task. For the human: review the PR, including the ADR amendment's text; tag v0.1.0 after
+  it merges. Next task: the HTTP wrapper over the library (T8).
