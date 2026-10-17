@@ -55,6 +55,8 @@ for at most 3 hops, filtered by constraints at the `suggest` moment; the top neu
   through a tenant's admin API: a restaurant can't remove the allergen rule. Tenants may add their own.
 - One check per constraint neuron. All applicable constraints must pass (AND). No OR, nesting or negation in v1;
   alternatives that belong to one rule (the two allergen paths) live inside the check as `paths`.
+- `on_fail` is either one outcome for every moment, or a map per moment (the allergen rule refuses at `suggest`
+  and `act` and cancels at `recheck`).
 
 ## References
 
@@ -81,7 +83,7 @@ ref :=
 | `membership` | `values: set`, `allowed: set`, `expect: in \| not_in` | every value is (or no value is) in `allowed` |
 | `compare` | `left`, `op` (`=`, `≠`, `<`, `≤`, `>`, `≥`), `right` | the comparison holds (numbers, strings, dates) |
 | `count` | `set`, `min?`, `max?` | the set's size is within bounds |
-| `required` | `ref` | the ref resolves to a non-empty set |
+| `required` | `ref` | the ref resolves to a non-empty set. Failing means the brain lacks grounds to proceed; if the rule sets no `on_fail`, the default is `refuse` |
 | `scope` | `a`, `b`, `keys: [...]` | `a` and `b` agree on every key (data of one customer never reaches another's episode) |
 
 ## Moments
@@ -95,9 +97,21 @@ ref :=
 Each constraint declares the episode record kinds it reads (`against`, `a`, `b`); `recheck` runs only the
 constraints whose inputs changed.
 
+`recheck` is not the same as re-filtering the next flow: `suggest` and `act` re-filter everything they see, but an
+item already committed (a dish sent to the kitchen) is not seen again by either. `recheck` is what cancels it.
+
 Learning writes are **not** a moment in v1. Learning writes only to the learned layer, and constraints never read
 it, so a learned synapse can't make anything unsafe: it can only rank something that `suggest` will still filter.
 A gate on learning becomes useful when learning may *propose new neurons* (phase 6); it is added then.
+
+## The learning write policy
+
+The argument above holds only if learning can't write anywhere else, so it is enforced structurally, not by
+convention: the learning step receives a writer that can only upsert synapses with `layer: learned` (`weight`,
+`count`, `updated_at`). It has no way to create, change or delete a neuron, a fact or episodic synapse, or a
+constraint. A test gives a learning rule that tries each of these and expects a refusal.
+
+Facts change only through fact sync and the admin API, under the existing protections (`ProtectedError`).
 
 ## Outcomes
 
