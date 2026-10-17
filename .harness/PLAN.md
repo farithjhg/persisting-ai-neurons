@@ -1,57 +1,60 @@
-# Plan
+# Plan (T8): HTTP wrapper and TypeScript client
 
-Task type: **feature** (see the protocol's table). Each step starts with tests on fake domains (no waiter import),
-seen failing first; then the code; then the full suite. The waiter is untouched throughout.
+Each step: tests first, seen failing; then the code; then the reviewer; commit after APPROVE.
 
-## Step 1: declared constraints and signals
-- What: `declare_constraint` (`path_hits_record`) and `declare_signal` as FACT neurons; a constraint evaluator that
-  reads facts and the episode's records only (never learned weights).
-- Files: `neurons/episodes.py` (new), `tests/brain/test_episodes.py` (new)
-- Verify: tests for both paths of the allergen-shaped rule, for a learned edge on a fact relation the evaluator never
-  follows, and for a missing record kind, fail first and then pass.
+1. **Server shell: auth, health, readiness, errors, logging, CLI, shutdown** (AC1, AC4).
+   Files: `neurons/server.py` (`make_server(graph, token, name, host="127.0.0.1", port=0, lock_timeout=2.0)`
+   returning a `ThreadingHTTPServer`; `main()` for `python -m neurons.server`), `tests/server/__init__.py`,
+   `tests/server/test_auth.py`, `tests/server/test_cli.py`.
+   Verify: `python3 -m unittest discover -s tests -t tests -p 'test_*.py' server` failing before, passing after;
+   the CLI test starts the module as a subprocess on port 0, reads the `listening` line, sends SIGTERM mid-way and
+   reopens the directory.
 
-## Step 2: episodes: open, record, suggest, commit, withdraw, settle, read, list
-- What: `EpisodeBrain` with the frozen contract, minus close. Context and data are masked; record re-checks
-  commitments; suggest dedupes, vetoes, ranks, and lapses the previous pending suggestion; commit vetoes and accepts;
-  idempotency keys are stored on the episode.
-- Files: `neurons/episodes.py`, `tests/brain/test_episodes.py`
-- Verify: AC1 repros fail first, then pass; idempotent replays write nothing.
+2. **Episode routes and the error mapping** (AC2).
+   Files: `neurons/server.py`, `tests/server/test_routes.py`, `tests/server/test_errors.py`.
+   The wrapper validates field presence, types, unknown fields and neuron existence before calling the library, so a
+   refused request never reaches it; the tests assert the event log's length is unchanged after each refusal.
+   Verify: the new tests fail against step 1, pass after; full suite OK.
 
-## Step 3: close and learning
-- What: `close_episode` learns once from the declared signals (with `episode=` for evidence); declined-then-committed
-  counts as accepted, lapsed teaches nothing; the same outcome replays, another raises `EpisodeClosed`.
-- Files: `neurons/episodes.py`, `tests/brain/test_episodes.py`
-- Verify: AC2 repros fail first, then pass.
+3. **Idempotency, limits, back-pressure** (AC3).
+   Files: `neurons/server.py`, `tests/server/test_limits.py`.
+   503 is tested by holding `graph.lock` in the test thread with a short `lock_timeout`.
+   Verify: as above; `bash .harness/dod.sh` clean through the Python probe.
 
-## Step 4: persistence
-- What: the `format` key in snapshots, refusing unknown formats; episodes survive a restart (ids, keys, commitments).
-- Files: `neurons/store.py`, `neurons/episodes.py`, `tests/brain/test_episodes.py`, `tests/brain/test_store.py`
-  (add cases)
-- Verify: AC4 repros fail first, then pass; the existing store tests are unchanged and green.
+4. **TypeScript client and its unit tests** (AC5, first half).
+   Files: `clients/typescript/{package.json,package-lock.json,tsconfig.json,src/index.ts,test/client.test.ts}`.
+   Tests run with `node --test` on the compiled output (no runtime test dependency); fetch is injected.
+   Verify: `npm ci && npm run build && npm test` in `clients/typescript`, failing first against a stub.
 
-## Step 5: the library
-- What: exports and `__version__`; `pyproject.toml` points its readme at `neurons/README.md` (with an optional `license`
-  if the human chose one); `neurons/README.md` covers install from GitHub (pinned to a tag; private-repo access), a
-  quick start that runs, the public API, and the stability policy (semantic versioning, the on-disk format, what is
-  internal); `neurons/CHANGELOG.md`; a test that installs the package into a fresh venv and runs the README's examples
-  outside the repository.
-- Files: `neurons/__init__.py`, `pyproject.toml`, `neurons/README.md`, `neurons/CHANGELOG.md`,
-  `tests/brain/test_packaging.py` (new), `LICENSE` (only if the human chose one)
-- Verify: the packaging test fails first (no `__version__`, no README examples), then passes.
+5. **End-to-end test and packaging of the client** (AC5, second half).
+   Files: `clients/typescript/test/e2e.test.ts`, `clients/typescript/test/seed_cafe.py` (seeds the README's café with
+   the library, then the test starts `python3 -m neurons.server` with a token in the environment).
+   Verify: `npm test` runs the visit end to end; `npm pack` + offline install in a temp dir imports `BrainClient`.
 
-## Step 6: documentation and the ADR
-- What: ADR-0001 gets its status (accepted only on the human's word) and a "Library-first amendment".
-  - The Python library is the primary form; the HTTP mapping becomes a thin wrapper over it (the next task, for
-    non-Python clients such as the Node.js backend).
-  - It records the deployment direction: a container per brain first; Lambda only after a DynamoDB/S3 store with
-    conditional writes on `seq` and one writer per brain; Bedrock for the use cases' LLM calls; AgentCore Runtime and
-    Gateway for a conversational agent, with `commit` only through the backend and AgentCore Memory not replacing
-    the brain.
-  - `docs/BRAIN_SERVER_DESIGN.md` marks what was built, and the README links the library.
-- Files: `docs/adr/0001-episode-api-contract.md`, `docs/BRAIN_SERVER_DESIGN.md`, `README.md`
-- Verify: `bash .harness/dod.sh` fully green.
+6. **Release 0.2.0 and the docs** (AC6).
+   Files: `pyproject.toml`, `neurons/__init__.py`, `neurons/CHANGELOG.md`, `neurons/README.md`,
+   `clients/typescript/README.md`, `README.md`, `docs/BRAIN_SERVER_DESIGN.md`, `docs/PLATFORM.md`,
+   `docs/adr/0001-episode-api-contract.md` (one line), `tests/brain/test_packaging.py` (the wheel holds
+   `neurons/server.py`; the README's server example runs).
+   Verify: `bash .harness/dod.sh` → "DOD PASS"; then the final review on the full diff vs Base.
 
-## Final
-Reviewer on the full diff against Base: each AC has a test seen failing first; none weakened; the waiter untouched;
-the brain standard-library only; the package installs and its README runs; the ADR amendment accurate;
-`bash .harness/dod.sh` green.
+## Constraints on later tasks (from docs/CONSTRAINT_CONTRACT.md, `constraint/v1`, main 8e686b6)
+
+Recorded on the human's word (2026-10-17); T8's GOAL.md and dod.sh stay as approved.
+- **T7, the admin API**: declaring and listing constraints carries a `shape` (or `check`) field and passes the other
+  fields through (`path` with `expect: absent | present | all_in`, `membership`, `compare`, `count`, `required`,
+  `scope`; today's `path_hits_record` is `path` with `expect: absent`); it accepts and returns `engine`, `owner`
+  (`usecase:<name>` or `tenant:<id>`) and `on_fail` (one outcome or a map per moment) rather than rejecting them; a
+  tenant can't change or delete a constraint owned by a use case. Tenant isolation stays one brain and one token per
+  tenant, as T8 does.
+- **A library task, 0.3.0**: structured verdicts (constraint id, moment, refs with their resolved values) and an
+  explicit `as_of` instead of only `graph.clock()`. The wrapper then passes them through as extra fields; T8 already
+  refuses unknown body fields with 400, so `as_of` is additive for every existing client.
+- Not T8's job: the v1 check kinds, outcomes, the learning write policy, and `violations()` failing closed on an
+  unknown item.
+
+**Condition on T8 (the human's):** every 409 body, every `vetoed` entry and every `conflicts` entry is a JSON object,
+never a bare string, so fields can be added later without breaking clients: 409 is `{"error", "code", ...}` (a veto
+adds `"reason"`), a vetoed entry `{"item", "reason"}`, a conflict `{"commitment", "item", "reason"}`, all passed
+through from the library as objects. Step 2's tests assert each of the three is an object with those keys (dod.sh
+checks the 409 body and the vetoed entries; the conflict is pinned by a test).

@@ -1,106 +1,109 @@
-# Goal
+# Goal (T8): the HTTP episode API as a thin wrapper over the library, with a TypeScript client
 
-Make the brain a library any Python project can install from GitHub
-(`pip install "neurons @ git+https://github.com/farithjhg/persisting-ai-neurons@v0.1.0"`). It carries the first usable
-slice of the episode API (`docs/BRAIN_SERVER_DESIGN.md`, the T1/T3 subset, in-process). A use case opens an episode,
-records what happens, asks for suggestions the brain's declared constraints have already filtered, commits to actions
-the brain can veto, and closes with an outcome the brain learns from once.
+Serve the `neurons` 0.1.0 episode API over authenticated HTTP (`python -m neurons.server`) and ship a dependency-free
+TypeScript client, so a Node.js backend (ai-waiter-pro first) can run episodes against a brain without writing
+Python for each request.
+
+Task type: feature. Base: the merged library task (tag v0.1.0, 3fb3517). Design sources: `docs/BRAIN_SERVER_DESIGN.md`
+("HTTP mapping", "Authentication", "Errors", "Idempotency", "Timeouts and retries", "Operations") and the ADR's
+library-first amendment (`docs/adr/0001-episode-api-contract.md`), which says the wrapper "adds no behaviour the library
+lacks" and leaves the exact `ValueError` mapping to this task.
 
 ## Scope
 
 May change:
-- New `neurons/episodes.py` (declared constraints and signals, episodes, the Python contract); `neurons/store.py`
-  (the snapshot `format` key); `neurons/__init__.py` (exports, `__version__`); `neurons/graph.py` only if the contract
-  needs it
-- `pyproject.toml` (packaging metadata); new `neurons/README.md` (the library's own README: install, quick start,
-  API, stability policy); new `neurons/CHANGELOG.md`; a `LICENSE` only with the human's choice of license
-- New tests under `tests/brain/` (fake domains only, no waiter import)
-- `docs/adr/0001-episode-api-contract.md` (status and a library-first amendment), `docs/BRAIN_SERVER_DESIGN.md`
-  (mark what this task built), `README.md` (a link)
+- `neurons/server.py` (new): the HTTP wrapper and its CLI. It ships in the same wheel, so one
+  `pip install ...@v0.2.0` gives both the library and the server. Standard library only (`http.server`, `json`,
+  `logging`, `secrets`, `signal`, `threading`).
+- `neurons/__init__.py` and `pyproject.toml`: version 0.2.0 only (a minor release: additive, nothing removed).
+- `neurons/README.md`, `neurons/CHANGELOG.md`, `README.md`, `docs/BRAIN_SERVER_DESIGN.md` ("Built so far", the final
+  error mapping), `docs/PLATFORM.md` (status rows only), `docs/adr/0001-episode-api-contract.md` (one line pointing at
+  the mapping this task fixes).
+- `tests/server/` (new, Python, stdlib only) and `tests/brain/test_packaging.py` (its expected version moves from
+  0.1.0 to 0.2.0; otherwise it may only gain checks).
+- `clients/typescript/` (new): the client package, its tests, `package.json`, `package-lock.json`, `tsconfig.json`.
+  No runtime dependencies; dev dependencies limited to `typescript` (and `@types/node` if needed), pinned exactly.
 
 Must not change:
-- The waiter: everything under `waiter_brain/`, `simulate.py`, `demo.py`; every existing test (none removed, renamed or
-  weakened); `.claude/`, `requirements.txt` (no new dependencies; the brain stays standard-library only)
+- The library's behaviour: `neurons/episodes.py`, `neurons/graph.py`, `neurons/store.py`, `neurons/privacy.py` are
+  byte-identical to Base. If the wrapper needs something the library lacks, that is a scope change (BLOCKED).
+- `waiter_brain/`, `simulate.py`, `demo.py`, `requirements.txt`, `.claude/`. Every Base test keeps passing, none is
+  removed or renamed.
 
-## Non-goals
+## The contract this task fixes
 
-- Tasks and `advance` (T2), the resolution memory and `advice` (T4), agenda rules, the waiter moved onto the contract
-  (T9), the tutor over HTTP (T10), the admin API over a brain (T7)
-- The HTTP episode API (T8): the next task, a thin wrapper over this library (what the Node.js backend will call)
-- Deployment: a Lambda adapter, a DynamoDB/S3 store, Bedrock, AgentCore (follow-up tasks; the ADR amendment records
-  the direction and its preconditions)
-- Publishing to PyPI; creating the `v0.1.0` tag (the human tags after the PR merges)
-- The `path_misses_fact` and `reply_omits_fact` constraint shapes; the "rejected when another item of the same kind is
-  committed" rule (a `declined` record rejects)
+One brain per server process, named at start (`--name`, default: the brain directory's base name). Routes, all under
+`/v1`, every one requiring `Authorization: Bearer <token>`:
 
-## Interfaces (frozen, so the Definition of Done can test them)
+| Route | Library call | Success |
+|---|---|---|
+| `GET /v1/health` | none | `200 {"ok": true}` |
+| `GET /v1/brains/{b}` | `graph.stats()` + open episodes count | `200` (readiness) |
+| `POST /v1/brains/{b}/episodes` `{kind, context?, subject?}` | `open_episode` | `201` the episode |
+| `GET /v1/brains/{b}/episodes?status=&kind=&props.<k>=` | `episodes` | `200 {"episodes": [...]}` |
+| `GET /v1/brains/{b}/episodes/{id}` | `episode` | `200` the episode |
+| `POST .../episodes/{id}/record` `{kind, data?, mentions?}` | `record` | `200` |
+| `POST .../episodes/{id}/suggest` `{need, candidates, for?}` | `suggest` | `200` |
+| `POST .../episodes/{id}/commit` `{item, qty?}` | `commit` | `200` |
+| `POST .../episodes/{id}/commitments/{cid}/withdraw` `{}` | `withdraw` | `200` the episode |
+| `POST .../episodes/{id}/suggestions/{sid}` `{outcome}` | `settle` | `200` |
+| `POST .../episodes/{id}/close` `{outcome}` | `close_episode` | `200` |
 
-Python contract, `neurons.episodes`:
-- `declare_constraint(graph, id, paths, record)`: a `path_hits_record` rule as a FACT neuron. A candidate or a
-  commitment is vetoed when a path from the item along any of `paths` (lists of relations) ends at a neuron that a
-  record of kind `record` in the same episode mentions.
-- `declare_signal(graph, id, on, relation, delta, src=None)`: a learning signal as a FACT neuron. `on` is `accepted`
-  or `rejected` (reinforces `suggestion.for -relation-> suggestion.item`, skipped when the suggestion has no `for`) or
-  `committed` (reinforces `src -relation-> item` for every commitment not withdrawn).
-- `EpisodeBrain(graph)` with:
-  - `open_episode(kind, context=None, subject=None)` → id `"<kind>:<nnnn>"`, never reused, even after a restart;
-    context strings are masked.
-  - `record(ep, kind, data=None, mentions=(), idempotency_key=None)` → `{"record": id, "conflicts": [...]}`. Strings in
-    `data` are masked. When `kind` is one a constraint reads, every open commitment is re-checked and each conflict is
-    returned as `{"commitment", "item", "reason"}`. `kind="declined"` settles the pending suggestion as rejected.
-  - `suggest(ep, need, candidates, for_item=None)`, where candidates is `[{"item", "prior"}]` →
-    `{"suggestion", "winner", "ranked", "vetoed"}`.
-    - It drops candidates already committed or rejected in the episode, and vetoes the ones a constraint forbids
-      (`{"item", "reason"}`).
-    - It scores the rest as prior + learned. Learned is the sum of the effective weights of the declared signals'
-      relations to the candidate: from `for_item` for `accepted`/`rejected` signals, from `src` for `committed` ones.
-    - The previous pending suggestion lapses, and the winner becomes the new pending one. When no candidate is left,
-      `winner` and `suggestion` are `None`.
-  - `commit(ep, item, qty=1, idempotency_key=None)` → `{"commitment": {...}}`, or it raises `Vetoed` (with `.reason`)
-    and writes nothing. It accepts the pending suggestion when it names the same item.
-  - `withdraw(ep, commitment_id)`: the commitment's status becomes `withdrawn`.
-  - `settle(ep, suggestion_id, outcome, idempotency_key=None)`: outcome `accepted`, `rejected` or `lapsed`. Settling
-    an already settled suggestion raises `AlreadySettled`.
-  - `close_episode(ep, outcome, idempotency_key=None)` → `{"episode", "learned"}`.
-    - It learns exactly once from the declared signals, passing the episode id as `episode=` (evidence counting).
-    - A rejected suggestion whose item was nevertheless committed (and not withdrawn) counts as accepted. A lapsed
-      suggestion teaches nothing.
-    - Closing again with the same outcome returns the same result without learning again; with another outcome it
-      raises `EpisodeClosed`. Every write to a closed episode raises `EpisodeClosed`.
-  - `episode(ep)` → `{"id", "kind", "status", "outcome", "opened_at", "closed_at", "subject", "props",
-    "pending_suggestion", "suggestions", "commitments", "records"}`.
-  - `episodes(status=None, kind=None, props=None)` → at most 200, oldest first.
-  - A repeated `idempotency_key` returns the first result with `"replayed": True` and writes nothing. Keys are stored
-    with the episode, so they survive restarts.
+Response bodies are the library's return values as JSON (plus `"replayed": true` on a replay). `advance`, `query`
+suggestions, `advice` and `depends_on` are not served: the library 0.1.0 lacks them. Unknown body fields are refused
+with 400 rather than silently dropped. `withdraw` is a new route, additive to the design's table.
 
-Library, `neurons`:
-- Distribution `neurons`, version `0.1.0`, `neurons.__version__ == "0.1.0"`, no runtime dependencies,
-  `requires-python >= 3.10`, the package's readme `neurons/README.md`.
-- The wheel contains only `neurons/`: no waiter, no tests, no harness files.
-- `from neurons import ...` exports `EpisodeBrain`, `Vetoed`, `EpisodeClosed`, `AlreadySettled`,
-  `declare_constraint`, `declare_signal`, plus what it exports today.
-- Every ```python block of `neurons/README.md` runs, in order, with exit code 0 in a fresh virtual environment that
-  installed the package from the repository path, from a directory outside the repository.
-- The snapshot carries `"format": 1`. `open_brain` treats an absent format as 1 and refuses any other value.
+Errors: one shape `{"error": "<message>", "code": "<code>"}` (a veto adds `"reason"`):
+
+| Status | code | When |
+|---|---|---|
+| 400 | `bad_request` | invalid JSON, a body that isn't an object, a missing, mistyped or unknown field, a bad `status` filter, an `Idempotency-Key` over 128 characters |
+| 401 | `unauthorized` | missing or wrong token |
+| 403 | `forbidden` | the server has no token configured (every route, health included) |
+| 404 | `not_found` | unknown route, brain, episode, commitment or suggestion (`KeyError`) |
+| 409 | `vetoed` / `episode_closed` / `already_settled` / `idempotency_conflict` | `Vetoed`, `EpisodeClosed`, `AlreadySettled`, or a key reused for another operation |
+| 413 | `too_large` | a body over 64 KB, or more than 200 candidates |
+| 422 | `unknown_neuron` / `bad_prior` | a candidate, `for`, mention or committed item naming no neuron; a prior that is not a finite number |
+| 503 | `busy` | the brain's lock not acquired within the server's budget; `Retry-After` set, nothing written |
 
 ## Acceptance criteria
 
-1. **Constraints are the brain's.** A table that declared a nut allergy is never suggested the brownie (it is listed
-   as vetoed, with a reason) and can't commit it (`Vetoed`, or 409 over HTTP). An allergy declared after a commitment
-   returns that commitment as a conflict. All of this is checked on a fake domain, with no waiter code.
-2. **Learning through the contract.** Three episodes that decline the Malbec and commit the Rioja make the Rioja the
-   next winner over the Malbec's higher prior, and the evidence counts three episodes. A declined-then-committed item
-   learns as accepted, and a lapsed suggestion teaches nothing. Close is idempotent with the same outcome and refused
-   with another.
-3. **Installable and usable from another project.** The package installs into a fresh virtual environment from the
-   repository path (what `pip install git+https://...` builds). Its wheel holds only `neurons/`, it has no dependencies,
-   its version is 0.1.0 everywhere, and the README's quick start runs as written outside the repository: it builds a
-   small use case with a constraint and a signal, runs two episodes, and shows the veto and the learning.
-4. **It survives restarts.** An episode continues after a restart, and its idempotency keys still replay. Ids are
-   never reused. The snapshot says `"format": 1`, and an unknown format is refused.
-5. **Nothing weakened, documented.**
-   - Every test from the base commit still exists and passes, and the suite grows.
-   - `waiter_brain/`, `simulate.py` and `demo.py` are unchanged and still run.
-   - The brain stays standard-library only.
-   - `neurons/README.md` documents installing from GitHub and the public API with its stability policy.
-   - ADR-0001 says `Status: accepted` (only with the human's explicit acceptance) and has a library-first amendment.
+- **AC1 Authentication.** Every route, health included, answers 403 when the server has no token, 401 without or with
+  a wrong `Bearer` token (compared with `secrets.compare_digest`), and serves only with the right one. The token comes
+  from the `NEURONS_BRAIN_TOKEN` environment variable, never a command-line argument, and never appears in a log line.
+- **AC2 Routes and error mapping.** Each route above calls the library operation named and returns its result; each
+  row of the error table is produced by at least one Python test, and no request reaches the library with input the
+  table says is refused (so a refused request writes nothing to the event log).
+- **AC3 Idempotency, limits and back-pressure.** An `Idempotency-Key` on record, commit, settle and close replays the
+  first result with `"replayed": true` and no new log write; a key reused for another operation is 409
+  `idempotency_conflict`; bodies over 64 KB and over 200 candidates are 413; a request that can't take the brain's lock
+  within the budget is 503 with `Retry-After` and writes nothing.
+- **AC4 Operations.** Each request emits exactly one JSON log line on the `neurons.server` logger with `brain`,
+  `episode` (or null), `op`, `status`, `ms` and `replayed`, and no body, data or token. `python -m neurons.server
+  --brain DIR --port 0` prints one line `{"listening": "http://127.0.0.1:<port>"}` to stdout; on SIGTERM it finishes
+  the in-flight request, closes the event log and exits 0, and a restart on the same directory sees every episode.
+- **AC5 TypeScript client.** `clients/typescript` builds with `tsc` (strict) into ESM JavaScript plus `.d.ts`, has no
+  runtime dependencies, and works on Node 18+ (global `fetch`). It exposes one method per route, throws a typed error
+  carrying `status`, `code` and `reason`, applies a per-request timeout (default 10 s), retries with exponential
+  backoff and jitter only on 503 (honouring `Retry-After`), timeouts and connection errors, and only where a retry is
+  safe (reads, `suggest`, `withdraw`, and record/commit/settle/close, which always send an `Idempotency-Key`, generated
+  when the caller gives none and reused across retries); `open` retries only on 503. Unit tests with an injected fetch
+  pin each of these. An end-to-end test drives a real `python -m neurons.server` on a seeded temporary brain: a visit
+  with a vetoed commit (409 `vetoed`), a declined and a lapsed suggestion, an idempotent commit replayed, a close that
+  reports what it learned, and a refusal without the token. `npm pack` produces a tarball that installs offline in an
+  empty directory and imports.
+- **AC6 Release and docs.** Version 0.2.0 in `pyproject.toml` and `neurons.__version__`; the CHANGELOG lists the
+  server and the client; `neurons/README.md` documents running the server, the token, the routes and the error table,
+  and that seeding is done in Python before the server starts (the admin API, T7, is not built); the client has its
+  own README; the wheel contains `neurons/server.py`; the design's "Built so far" names what this task built and what
+  it left out.
+
+## Non-goals
+
+- The admin API over HTTP (T7): facts, constraints and signals are still declared in Python before the server starts.
+- `advance`, tasks, the resolution memory (`advice`, `request`), `query` suggestions, `depends_on`, `props` on writes,
+  keys expiring after 24 hours: none exists in the library, and the wrapper adds no behaviour.
+- Several brains per process, TLS in the server (it binds 127.0.0.1 by default; a TLS terminator goes in front),
+  metrics endpoints, rate limiting per client.
+- Publishing the client to an npm registry, tagging v0.2.0, or deploying anything: the human does those after review.
+- The MCP server (PLATFORM roadmap item 6) and the brain setup format (item 2).
