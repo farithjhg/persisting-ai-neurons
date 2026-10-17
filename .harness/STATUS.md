@@ -1,5 +1,5 @@
 State: IN_PROGRESS
-Step: 5/6 — Base: claude/continue-session-7f6a6d@3fb351713db6c2c4ca74a1f4cfbb15415258d0d5 (main after PR #4; tag v0.1.0)
+Step: 6/6 — Base: claude/continue-session-7f6a6d@3fb351713db6c2c4ca74a1f4cfbb15415258d0d5 (main after PR #4; tag v0.1.0)
 Previous task (the brain as a library, v0.1.0) COMPLETE; its harness files are in git history at 55545d2. The human
   confirmed on 2026-10-17: v0.1.0 tagged and pushed (annotated tag 803facb -> 3fb3517), and "plan the HTTP wrapper
   (T8) next ... a service with a client for TypeScript, which ai-waiter-pro needs because its backend is Node.js".
@@ -150,4 +150,19 @@ Reviewer (step 4, re-check): APPROVE — rejections 1/3 — "# tests 22 / # pass
   (prior back on Suggestion) fails tsc with TS2741. Minors: a baseUrl with a query or fragment would build broken
   URLs (step 5 follow-up); the token-absence test it asked for already exists ("the token stays out of the client's
   public state"); the fixtures guard one direction, the end-to-end SHAPES comparison the other.
-Next action: step 5, the end-to-end test and the client's packaging.
+Last verify (step 5): clients/typescript/test/e2e.test.ts seeds the café (test/seed_cafe.py, with the library, as
+  facts must still be declared in Python) and drives a real `python -m neurons.server` through the client: a veto
+  (409 vetoed with item and reason), a declined and a lapsed suggestion, a commit retried with its key (replayed,
+  ordered once), a close reporting what it learned, a live episode's fields equal to test/fixtures.ts's SHAPES, a
+  stranger refused (401) on every route tried with nothing written, a clean SIGTERM (exit 0). It passed on its first
+  run against the step 4 server; with the step 1 server swapped in (no episode routes): "# tests 3 / # pass 1 /
+  # fail 2" (the packaging test, independent of the server, passes either way: not seen failing), then the committed
+  server restored. A third test runs `npm pack --dry-run`: only dist/src, package.json and the README ship. Step 4
+  follow-up: a baseUrl with a query or fragment is refused (test first: "# fail 1"; after: "# tests 22 / # pass 22").
+  dod.sh section 5 dry-run alone (without its README check, step 6): "SECTION 5 PASS" (npm ci, strict build, 22
+  client tests, the tarball installs offline in an empty directory and imports BrainClient with its 11 methods).
+Reviewer (step 5): APPROVE — rejections 0/3 — every AC5 end-to-end item covered against a real server; the tarball
+  installs offline and imports ("function function true"). Minors for the step 6 diff: a missing Python reports
+  "null !== 0"; the packaging test shares the server's before hook; the server's stderr is piped and never read; no
+  timeout on starting or stopping the server; no 'error' listener on spawn.
+Next action: step 6, release 0.2.0 and the docs.

@@ -224,6 +224,9 @@ export class BrainClient {
     if (url.protocol !== "http:" && url.protocol !== "https:") {
       throw new TypeError(`BrainClient: baseUrl must be http: or https:, got ${url.protocol}`);
     }
+    if (url.search !== "" || url.hash !== "") {
+      throw new TypeError("BrainClient: baseUrl must not carry a query or a fragment: the routes are appended to it");
+    }
     const fetch = options.fetch ?? (globalThis.fetch as Fetch | undefined);
     if (typeof fetch !== "function") throw new TypeError("BrainClient: no fetch (Node.js 18 or later, or pass one)");
     const { token, ...rest } = options;

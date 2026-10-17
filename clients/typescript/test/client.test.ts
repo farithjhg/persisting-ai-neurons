@@ -244,7 +244,8 @@ test("the token stays out of the client's public state", async () => {
 });
 
 test("a baseUrl that isn't an absolute http(s) URL is refused at once, not retried", () => {
-  for (const baseUrl of ["127.0.0.1:8000", "/v1", "ftp://brain.test", "not a url"]) {
+  for (const baseUrl of ["127.0.0.1:8000", "/v1", "ftp://brain.test", "not a url", "http://brain.test/?x=1",
+    "http://brain.test/#top"]) {
     assert.throws(() => new BrainClient({ baseUrl, brain: "cafe", token: "t" }), /baseUrl/, baseUrl);
   }
 });
