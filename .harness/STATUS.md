@@ -1,5 +1,5 @@
 State: IN_PROGRESS
-Step: 0/6 — Base: claude/continue-session-7f6a6d@3fb351713db6c2c4ca74a1f4cfbb15415258d0d5 (main after PR #4; tag v0.1.0)
+Step: 2/6 — Base: claude/continue-session-7f6a6d@3fb351713db6c2c4ca74a1f4cfbb15415258d0d5 (main after PR #4; tag v0.1.0)
 Previous task (the brain as a library, v0.1.0) COMPLETE; its harness files are in git history at 55545d2. The human
   confirmed on 2026-10-17: v0.1.0 tagged and pushed (annotated tag 803facb -> 3fb3517), and "plan the HTTP wrapper
   (T8) next ... a service with a client for TypeScript, which ai-waiter-pro needs because its backend is Node.js".
@@ -51,4 +51,32 @@ Constraint contract (2026-10-17): PR #5 merged docs/CONSTRAINT_CONTRACT.md (`con
   tasks"). The condition already holds: GOAL's error shape is an object for every status including 409; the library
   returns vetoed entries as {"item", "reason"} (neurons/episodes.py:334) and conflicts as {"commitment", "item",
   "reason"} (neurons/episodes.py:297), and the wrapper passes them through.
-Next action: the human re-runs approve.sh in this worktree; then step 1.
+Re-approval (2026-10-17): approve.sh re-run in this worktree; `shasum -c .harness/.approved` OK for dod.sh and
+  GOAL.md, State IN_PROGRESS. Harness files committed (c6c70df); main 8e686b6 merged (d773027, docs only).
+Last verify (step 1): tests/server/test_auth.py and test_cli.py first failed on import ("Ran 2 tests ... FAILED
+  (errors=2)", no neurons.server). After the code: one failure on my own ordering (a 401's log line had no op, since
+  the token was checked before routing; now the route is matched first, its 404 held until after the token check),
+  then "Ran 18 tests ... OK"; full suite "Ran 408 tests ... OK (skipped=1)". dod.sh: imports, auth (403/401/200),
+  health, unknown brain and route, and the log-line checks pass; it fails only on the episode routes (steps 2-3), e.g.
+  "open: 404 {'error': 'no route POST /v1/brains/cafe/episodes', 'code': 'not_found'}".
+Reviewer (step 1): REJECT — rejections 1/3 — BLOCKER: the log-line test was flaky because the line was logged after
+  the response went out ("AssertionError: 4 != 5", 2/30 runs). MAJOR: the CLI SIGTERM test doesn't hit a request in
+  flight or show the server's own writes survive (deferred to step 2, which has write routes). MINORs: readiness
+  ignores lock_timeout (step 3), non-ASCII tokens could never match, the brain stayed open when binding failed, POST
+  bodies unread (step 2), sleeps in the shutdown test.
+Step 1 fixes: the line is logged before the response is sent (_respond computes, _handle logs then sends);
+  LogLineTest 0/30 failures after (the reviewer's 2/30 before; my own 30 runs on the old code also gave 0/30, so the
+  race was not reproduced here). Tokens must be printable ASCII without surrounding spaces, refused at start
+  (make_server ValueError, CLI exits non-zero naming NEURONS_BRAIN_TOKEN); the received header is compared as latin-1
+  bytes. The brain's log is closed when binding fails. The shutdown test waits on an Event set when the request
+  reaches the brain's lock instead of sleeping. Against the pre-fix server the new token tests fail ("FAILED
+  (failures=4, errors=1)"); the taken-port test passes on both (it pins the non-zero exit only). After:
+  server tests "Ran 22 tests ... OK" eight runs in a row; full suite "Ran 411 tests ... OK (skipped=1)".
+Reviewer (step 1, re-check): APPROVE — rejections 1/3 — "LogLineTest failures: 0/60"; "Ran 411 tests ... OK
+  (skipped=1)". One new minor for step 2: log.exception on a 500 writes a second record (a traceback that could carry
+  request data) to neurons.server; move it to a child logger or log only the exception type.
+Carried obligations: step 2 reads every POST body (Content-Length, the 64 KB cap) before answering, 401 included;
+  step 2 adds a CLI test that writes over HTTP and sends SIGTERM while a request is in flight; step 2 moves the 500
+  traceback off the neurons.server logger; step 3 puts every lock acquisition, readiness included, behind
+  lock_timeout and 503.
+Next action: step 2, the episode routes and the error mapping.
