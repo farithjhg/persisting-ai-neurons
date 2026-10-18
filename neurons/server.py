@@ -32,8 +32,8 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import __version__
-from .episodes import (CONSTRAINT, EPISODE, OUTCOMES, OWNER, SIGNAL, SIGNAL_ON, AlreadySettled, EpisodeBrain,
-                       EpisodeClosed, Vetoed, constraints, declare_constraint, declare_signal, signals)
+from .episodes import (CONSTRAINT, COUNTER, EPISODE, OUTCOMES, OWNER, SIGNAL, SIGNAL_ON, AlreadySettled,
+                       EpisodeBrain, EpisodeClosed, Vetoed, constraints, declare_constraint, declare_signal, signals)
 from .graph import EPISODIC, FACT, ProtectedError, ReferencedError, edge_key
 from .store import open_brain
 
@@ -385,6 +385,8 @@ class Api:
         kind = _id(body.get("type"), "'type'")
         if kind in RULES:
             raise ApiError(409, "conflict", f"a {kind} is declared through the {kind}s routes, not as a fact")
+        if nid == COUNTER:
+            raise ApiError(409, "conflict", f"{nid!r} is the episode counter's id: the library's, not a fact's")
         props = _props(body, NODE_RESERVED)
         request.key("admin.facts.declare")
         with self._locked():

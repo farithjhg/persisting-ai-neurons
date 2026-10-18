@@ -1,5 +1,5 @@
-State: IN_PROGRESS
-Step: 6/6 — Base: claude/tender-euler-d4cyyj@f8b67d9 (main after PR #6; neurons 0.2.0; the T8 harness COMPLETE)
+State: COMPLETE
+Step: 6/6 done — Base: claude/tender-euler-d4cyyj@f8b67d9 (main after PR #6; neurons 0.2.0; the T8 harness COMPLETE)
 Previous task (T8, the HTTP episode API and the TypeScript client, 0.2.0) COMPLETE: its harness files are in git
   history at f8b67d9. v0.2.0 tagged and pushed by the human on 2026-10-18 (54575a0 -> f8b67d9, verified with
   git ls-remote).
@@ -110,5 +110,19 @@ Reviewer (step 6): the human said "Approved" and then "commit now, I'll re-revie
   ("apply the doc fixes now"). Two scope notes for the human from that review: docs/PLATFORM.md's roadmap item 7
   prose was edited (GOAL allows "status rows only"; the old sentence would have been false), and
   package-lock.json's engines.node moved from >=18 to >=18.15, catching up with package.json as it was at Base.
-Next action: the final review on the full diff vs Base (running); COMPLETE only if dod.sh is green and the verdict
-  is APPROVE.
+Final review (full diff vs Base f8b67d9, at 5730023): "VERDICT: APPROVE" — rejections 0/3. Evidence quoted:
+  "bash .harness/dod.sh -> DOD PASS (exit 0)"; "python3 -m unittest discover -s tests -t tests -> Ran 540 tests
+  in 97.100s / OK (skipped=1) (Base: 463)"; scope clean (graph.py, store.py, privacy.py, waiter_brain, simulate.py,
+  demo.py, requirements.txt, .claude unchanged vs Base; GOAL.md and dod.sh identical to c1890fc); no Base test
+  removed, renamed or weakened; the four new test modules fail against Base's library and server (seen failing
+  first); about 250 probe requests on every admin route gave zero 5xx, no write after any refusal, no token or
+  content in a log line; the episode handlers are unchanged vs Base. The three recorded deviations (bare 0.2.0
+  rules list without `enforced`; unknown fields of a shape pass through; tenant-vs-tenant unrestricted) judged
+  acceptable under GOAL.md's own text. One minor of its own: a fact declared under `episodes:counter` on an
+  empty brain would block every later open; fixed after the verdict (409 `conflict`, with a test), dod.sh re-run:
+  "DOD PASS" (1m44s), server.test_admin_facts OK.
+Known issues left as GOAL's non-goals, untouched: learning overreacts (priors 0..1 vs LEARNED_MAX 5); the
+  `committed` signal scores an item in every context; suggestions never explore; `_known_key` reads the
+  library's internal `keys` prop. Not done by design: the engine for the kinds beyond path/absent, the on_fail
+  outcomes, a second (use case) admin token; the human tags v0.3.0 after review.
+Next action: none. The human reviews the branch, merges, and tags v0.3.0 (the install lines point at it).

@@ -105,6 +105,12 @@ class DeclareFactTest(FactsTest):
         self.refused(409, "conflict", "PUT", f"{A}/facts/{q(ep)}", {"type": "episode"})
         self.assertEqual(self.g.node("drink:tea").type, "drink")
 
+    def test_the_episode_counters_id_is_never_a_fact(self):
+        """On an empty brain the counter doesn't exist yet; a fact under its id would block every later open."""
+        self.refused(409, "conflict", "PUT", f"{A}/facts/{q('episodes:counter')}", {"type": "drink"})
+        self.assertEqual(self.srv.call("POST", f"{B}/episodes", body={"kind": "visit"})[0], 201)
+        self.refused(409, "conflict", "PUT", f"{A}/facts/{q('episodes:counter')}", {"type": "drink"})
+
     def test_rules_are_never_written_through_the_facts_routes(self):
         seed(self.g)
         before = self.g.node("constraint:allergens").props
