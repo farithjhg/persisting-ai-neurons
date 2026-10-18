@@ -112,7 +112,7 @@ episode's records, never learned weights.
 
 | Rule type | Vetoes or requires | Example | Status |
 |---|---|---|---|
-| Path hits a record | An option whose facts lead to something the episode declared | A dish containing a declared allergen | Designed; built in the current task |
+| Path hits a record | An option whose facts lead to something the episode declared | A dish containing a declared allergen | Built (`neurons` 0.1.0) |
 | Path misses a fact | An option whose prerequisites the subject lacks | A lesson before its prerequisite is mastered | Designed |
 | Reply omits a fact | A reply that reveals something it must not | A graded exercise's answer | Designed |
 | Disclosure | Revealing an entity's details unless it belongs to the subject or the subject is verified | Order details on WhatsApp | New |
@@ -164,19 +164,19 @@ they are built only when a reference use case needs them.
 | Knowledge graph in three layers, write-ahead persistence, snapshots, cold storage, masking | Built (`neurons/`) |
 | Learning: reinforcement, decay, long-term floor, evidence counts | Built |
 | A complete use case on the brain (the waiter), 22 conversation exceptions handled | Built, but its rules are code, not data |
-| Constraints and signals as data; episodes with suggest, commit, veto and close; a pip-installable library | The current task |
+| Constraints and signals as data; episodes with suggest, commit, veto and close; a pip-installable library | Built (`neurons` 0.1.0) |
 | The six-part definition with validation, provenance, changesets, version keys and release governance | Next |
 | Requests inside an episode; the resolution memory | Designed (`docs/BRAIN_SERVER_DESIGN.md`, T4) |
 | Live references with observations; late signals | New |
 | The new rule types; exploration; escalation with reason codes; the MCP server | New |
-| HTTP wrapper and admin API | Designed (T7, T8) |
-| Hosting: a container per brain first, serverless only after a store with one writer per brain | Planned (the ADR amendment in the current task) |
+| HTTP wrapper and admin API | HTTP wrapper and a TypeScript client built (`neurons` 0.2.0, T8); admin API designed (T7) |
+| Hosting: a container per brain first, serverless only after a store with one writer per brain | Planned (the ADR's library-first amendment) |
 
 ## Roadmap
 
 Each item is a harnessed task; the order follows the dependencies.
 
-1. **Episodes, constraints and signals as a library** (current task).
+1. **Episodes, constraints and signals as a library** (built: `neurons` 0.1.0).
 2. **Brain setup:** the six-part definition format, validation, provenance, changesets, templates, version as a key on
    facts, and release governance (a definition linter, simulations before a definition goes live, reviewer sign-off,
    an immutable snapshot per release, rollback). It starts with a short study of Salesforce Agent Script, Decagon's AOPs and
@@ -189,7 +189,8 @@ Each item is a harnessed task; the order follows the dependencies.
 5. **The new rule types**, each introduced with a reference use case that needs it, after the item 2 study.
 6. **The brain's MCP server:** the episode operations as tools generated from the definition, the rules' context as
    MCP resources and prompts, proposals validated by the brain; procedures optionally published as Agent Skills.
-7. **The HTTP wrapper and admin API**, for non-Python clients, and the first hosted deployment.
+7. **The HTTP wrapper and admin API**, for non-Python clients, and the first hosted deployment. The HTTP wrapper and
+   its TypeScript client are built (`neurons` 0.2.0, T8); the admin API (T7) and the deployment are not.
 8. **The waiter on a definition:** its 22 conversation exceptions expressed as data, and `waiter.py` shrinking to
    the channel and the phrasing. This is the platform's proof.
 9. **E-commerce support, sales calls and the study tutor as reference definitions**, built with no change to the brain

@@ -115,6 +115,8 @@ HTTP behind a TLS terminator, no horizontal scaling.
   - `ValueError` covers several rows of that table: a malformed field maps to 400, and a candidate, `for_item` or
     item naming a neuron that doesn't exist maps to 422. An idempotency key reused for another operation has no
     row yet. The wrapper task (T8) fixes the exact mapping, telling the cases apart before it calls the library.
+    Built in `neurons` 0.2.0: the mapping is the error table in `neurons/README.md` ("HTTP server"), with a key
+    reused for another operation answered 409 `idempotency_conflict`.
 
   It adds the brain token, the request limits and the logging. It adds no behaviour the library lacks. An MCP server
   (`docs/PLATFORM.md`, roadmap item 6) is another wrapper of the same kind.

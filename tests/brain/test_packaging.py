@@ -19,6 +19,7 @@ import neurons
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 README = os.path.join(REPO, "neurons", "README.md")
+VERSION = "0.2.0"
 
 
 def readme_blocks():
@@ -62,19 +63,21 @@ class PackagingTest(unittest.TestCase):
                               timeout=120)
 
     def test_the_version_is_0_1_0_everywhere(self):
-        self.assertEqual(neurons.__version__, "0.1.0")
+        """The current version, 0.2.0, everywhere (the name is kept from 0.1.0 so the test's history stays one)."""
+        self.assertEqual(neurons.__version__, VERSION)
         with open(os.path.join(REPO, "pyproject.toml"), encoding="utf-8") as f:
-            self.assertIn('version = "0.1.0"', f.read())
-        self.assertTrue(os.path.basename(self.wheel).startswith("neurons-0.1.0-"))
+            self.assertIn(f'version = "{VERSION}"', f.read())
+        self.assertTrue(os.path.basename(self.wheel).startswith(f"neurons-{VERSION}-"))
         out = self.run_outside("import importlib.metadata as m, neurons; print(m.version('neurons'), neurons.__version__)")
-        self.assertEqual(out.stdout.split(), ["0.1.0", "0.1.0"], out.stderr)
+        self.assertEqual(out.stdout.split(), [VERSION, VERSION], out.stderr)
 
     def test_the_wheel_holds_only_the_brain_and_has_no_dependencies(self):
         with zipfile.ZipFile(self.wheel) as z:
             tops = {name.split("/")[0] for name in z.namelist()}
-            self.assertEqual(tops, {"neurons", "neurons-0.1.0.dist-info"})
+            self.assertEqual(tops, {"neurons", f"neurons-{VERSION}.dist-info"})
             self.assertFalse([n for n in z.namelist() if n.endswith(".py") and not n.startswith("neurons/")])
-            meta = z.read("neurons-0.1.0.dist-info/METADATA").decode()
+            self.assertIn("neurons/server.py", z.namelist())
+            meta = z.read(f"neurons-{VERSION}.dist-info/METADATA").decode()
         self.assertNotIn("Requires-Dist", meta)
         self.assertIn("Requires-Python: >=3.10", meta)
         self.assertIn("EpisodeBrain", meta)  # the long description is neurons/README.md
@@ -89,10 +92,16 @@ class PackagingTest(unittest.TestCase):
     def test_the_readme_says_how_to_install_and_what_is_stable(self):
         with open(README, encoding="utf-8") as f:
             text = f.read()
-        for needed in ('pip install "neurons @ git+https://github.com/farithjhg/persisting-ai-neurons@v0.1.0"',
+        for needed in (f'pip install "neurons @ git+https://github.com/farithjhg/persisting-ai-neurons@v{VERSION}"',
                        "git+ssh://git@github.com/farithjhg/persisting-ai-neurons", "Semantic Versioning",
-                       '"format": 1', "EpisodeBrain", "CHANGELOG.md"):
+                       '"format": 1', "EpisodeBrain", "CHANGELOG.md",
+                       "python -m neurons.server", "NEURONS_BRAIN_TOKEN", "Idempotency-Key", "Retry-After",
+                       "clients/typescript"):
             self.assertIn(needed, text)
+        for code in ("bad_request", "unauthorized", "forbidden", "not_found", "vetoed", "episode_closed",
+                     "already_settled", "idempotency_conflict", "too_large", "timeout", "unknown_neuron", "bad_prior",
+                     "busy", "internal"):
+            self.assertIn(f"`{code}`", text, f"the README's error table lacks {code}")
 
     def test_the_readme_examples_run_as_written_outside_the_repository(self):
         blocks = readme_blocks()
@@ -101,6 +110,13 @@ class PackagingTest(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertIn("vetoed: drink:flat_white", out.stdout)
         self.assertIn("next time: drink:oat_latte", out.stdout)
+        self.assertIn("over HTTP: 201 visit:", out.stdout)  # the server example ran against the installed package
+
+    def test_the_server_runs_from_the_installed_package(self):
+        out = subprocess.run([self.python, "-I", "-m", "neurons.server", "--help"], capture_output=True, text=True,
+                             cwd=self.outside, timeout=60)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("NEURONS_BRAIN_TOKEN", out.stdout)
 
 
 if __name__ == "__main__":

@@ -613,7 +613,7 @@ Four customer agents scan the QR code and dine from arrival to payment. Latest `
   - Tables with several diners: seats, per-person allergies, split bills.
   - Returning-customer memory, which needs consent.
 
-The brain is an installable library: see [neurons/README.md](neurons/README.md) to install `neurons` from GitHub and use its episode API (declared constraints and signals, episodes the brain vetoes and learns from) in any Python project.
+The brain is an installable library: see [neurons/README.md](neurons/README.md) to install `neurons` from GitHub and use its episode API (declared constraints and signals, episodes the brain vetoes and learns from) in any Python project. Since 0.2.0 the same package serves that API over HTTP (`python -m neurons.server`, described in the same README), and [clients/typescript](clients/typescript/README.md) is a TypeScript client for it, for Node.js backends such as ai-waiter-pro.
 
 See [docs/DESIGN_VALIDATION.md](docs/DESIGN_VALIDATION.md) for the design rationale, the decisions taken and every bug the prototype caught.
 
@@ -621,7 +621,7 @@ See [docs/PLATFORM.md](docs/PLATFORM.md) for the goal and scope of the brain pla
 
 See [docs/BRAIN_INDEPENDENCE.md](docs/BRAIN_INDEPENDENCE.md) for a review of whether the brain is an independent module with its own goal, and the changes needed to reuse it beyond the waiter. Its first two changes are done: the brain is the `neurons` package, importable and tested on its own.
 
-See [docs/BRAIN_SERVER_DESIGN.md](docs/BRAIN_SERVER_DESIGN.md) for the design of the brain server: the episode API through which any use case, in-process or over HTTP, opens an episode, records what happens, asks for suggestions, commits and closes; and the resolution memory, what the brain learns from how a request was solved. The API contract is a one-way door recorded in [docs/adr/0001-episode-api-contract.md](docs/adr/0001-episode-api-contract.md) (status: accepted; its library-first amendment awaits the owner's review in the pull request).
+See [docs/BRAIN_SERVER_DESIGN.md](docs/BRAIN_SERVER_DESIGN.md) for the design of the brain server: the episode API through which any use case, in-process or over HTTP, opens an episode, records what happens, asks for suggestions, commits and closes; and the resolution memory, what the brain learns from how a request was solved. The API contract is a one-way door recorded in [docs/adr/0001-episode-api-contract.md](docs/adr/0001-episode-api-contract.md) (status: accepted, with a library-first amendment).
 
 See [docs/DESIGN_AUDIT.md](docs/DESIGN_AUDIT.md) for a requirement-by-requirement audit of the code against the original design proposal, and the prioritised list of changes it recommends. Changes 1 (masking personal data) and 2 (the staff channel with kitchen tickets) are implemented.
 
@@ -633,6 +633,7 @@ neurons/            the brain: standard library only, no use-case imports (pypro
   store.py          event log, snapshot, compaction, cold storage, wake-up
   privacy.py        masking of card numbers, phone numbers and email addresses
   episodes.py       declared constraints and signals; the episode API (EpisodeBrain)
+  server.py         the episode API over HTTP: python -m neurons.server
   README.md         the library's own README: install, quick start, API, stability policy
   CHANGELOG.md      what each release changed
 waiter_brain/       the virtual waiter: one use case of the brain

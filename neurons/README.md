@@ -7,7 +7,7 @@ the brain learns from once. Everything is written to an append-only log before i
 after a restart knowing what it learned.
 
 - Standard library only, no runtime dependencies, Python 3.10 or later.
-- Version 0.1.0. The changes are in [CHANGELOG.md](CHANGELOG.md).
+- Version 0.2.0. The changes are in [CHANGELOG.md](CHANGELOG.md).
 - Private package: the repository is private and the package has no license yet. Use it only with the owner's
   permission.
 
@@ -16,13 +16,13 @@ after a restart knowing what it learned.
 Pin a tag, so a later change on the default branch never reaches you by surprise:
 
 ```
-pip install "neurons @ git+https://github.com/farithjhg/persisting-ai-neurons@v0.1.0"
+pip install "neurons @ git+https://github.com/farithjhg/persisting-ai-neurons@v0.2.0"
 ```
 
 In a `requirements.txt` file:
 
 ```
-neurons @ git+https://github.com/farithjhg/persisting-ai-neurons@v0.1.0
+neurons @ git+https://github.com/farithjhg/persisting-ai-neurons@v0.2.0
 ```
 
 The repository is private, so pip needs credentials for GitHub. Use either of these:
@@ -30,7 +30,7 @@ The repository is private, so pip needs credentials for GitHub. Use either of th
 - **SSH**, with a key your GitHub account accepts:
 
   ```
-  pip install "neurons @ git+ssh://git@github.com/farithjhg/persisting-ai-neurons.git@v0.1.0"
+  pip install "neurons @ git+ssh://git@github.com/farithjhg/persisting-ai-neurons.git@v0.2.0"
   ```
 
 - **HTTPS with a token**: a fine-grained personal access token with read access to this repository's contents. (The
@@ -41,7 +41,7 @@ The repository is private, so pip needs credentials for GitHub. Use either of th
   ```
   GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.https://x-access-token:${NEURONS_TOKEN}@github.com/.insteadOf" \
       GIT_CONFIG_VALUE_0="https://github.com/" \
-      pip install "neurons @ git+https://github.com/farithjhg/persisting-ai-neurons@v0.1.0"
+      pip install "neurons @ git+https://github.com/farithjhg/persisting-ai-neurons@v0.2.0"
   ```
 
   In a Docker build, pass the token as a BuildKit secret (`RUN --mount=type=secret,id=neurons_token ...`) rather than
@@ -191,10 +191,126 @@ for `committed` ones.
 - One process writes to a brain directory at a time. Close a brain with `graph.log.close()` before another process
   opens the directory; `graph.log` is part of the public API for that.
 
-**Known limits in 0.1.0.**
+**Known limits.**
 - A close is at most once: it writes the outcome and its plan, then applies the reinforcements. A crash between the
   two loses that episode's learning rather than ever learning it twice.
 - Each write logs the episode's lists in full, so a long episode grows the log quadratically until the next `compact`.
+
+## HTTP server
+
+The same episode API over HTTP, for clients in other processes and languages. The server is a thin wrapper over the
+library: it authenticates, validates, maps errors to status codes and logs, and adds no behaviour of its own. It comes
+with the package (standard library only) and serves one brain per process:
+
+```
+NEURONS_BRAIN_TOKEN="$(openssl rand -hex 32)" python -m neurons.server --brain ./brain --name cafe --port 8000
+```
+
+- It prints one line, `{"listening": "http://127.0.0.1:8000"}`, then serves until SIGTERM or Ctrl-C. On SIGTERM it
+  finishes the requests in flight, flushes and closes the brain, and exits 0.
+- It binds `127.0.0.1` by default and speaks plain HTTP: anything beyond one machine puts a TLS terminator in front.
+- `--name` is the brain's name in the URL (default: the directory's base name). `--port 0` picks a free port.
+- `--lock-timeout` (default 2 s): how long a request waits for the brain before the server answers 503.
+- `--request-timeout` (default 5 s): how long a connection may stay silent. A body that stops arriving gets 408, and
+  an idle connection is closed. SIGTERM waits at most this long for an idle client, so keep it under your
+  supervisor's grace period (Docker's is 10 s).
+- **Seeding stays in Python.** There are no admin routes yet: declare the facts, constraints and signals with the
+  library (`open_brain`, `declare_constraint`, `declare_signal`, then `graph.log.close()`) before starting the server
+  on that directory.
+
+For TypeScript and Node.js there is a client: [`clients/typescript`](../clients/typescript/README.md) in the repository.
+
+**Authentication.** Every route, the health route included, needs `Authorization: Bearer <token>`. The token comes
+from the `NEURONS_BRAIN_TOKEN` environment variable only (never the command line, where other users could read it),
+must be printable ASCII, is compared in constant time and is never logged. Without it, every route answers 403. A
+request http.server can't parse, or a method it doesn't know (`BREW`), is answered before the token is read (400,
+404 or 413, the same for every path, so it reveals nothing about the routes).
+
+**Routes.** All under `/v1`. Request and response bodies are JSON objects; the responses are the library's return
+values (above). A body field that is `null` counts as absent when the field is optional; an unknown field is refused
+with 400, so nothing is silently dropped.
+
+| Route | Body | Answer |
+|---|---|---|
+| `GET /v1/health` | | `200 {"ok": true}` (liveness; takes no lock) |
+| `GET /v1/brains/{brain}` | | `200 {"brain", "version", "stats", "open_episodes"}` (readiness) |
+| `POST /v1/brains/{brain}/episodes` | `{"kind", "context"?, "subject"?}` | `201` the episode |
+| `GET /v1/brains/{brain}/episodes?status=&kind=&props.<key>=` | | `200 {"episodes": [...]}`, at most 200, oldest first |
+| `GET /v1/brains/{brain}/episodes/{id}` | | `200` the episode |
+| `POST .../episodes/{id}/record` | `{"kind", "data"?, "mentions"?}` | `200 {"record", "conflicts"}` |
+| `POST .../episodes/{id}/suggest` | `{"need", "candidates", "for"?}` | `200 {"suggestion", "winner", "ranked", "vetoed"}` |
+| `POST .../episodes/{id}/commit` | `{"item", "qty"?}` | `200 {"commitment"}` |
+| `POST .../episodes/{id}/commitments/{cid}/withdraw` | `{}` or none | `200` the episode |
+| `POST .../episodes/{id}/suggestions/{sid}` | `{"outcome"}` | `200 {"suggestion", "outcome"}` (settle) |
+| `POST .../episodes/{id}/close` | `{"outcome"}` | `200 {"episode", "learned"}` |
+
+Only the methods in the table are routes: HEAD and OPTIONS answer 404 like any other unknown route (HEAD does not
+mirror GET). Ids contain `:`, which may be sent as is or as `%3A`. `qty` is an integer from 1 to 2^53 - 1, so a JavaScript client
+holds it exactly. `context`, `props` filters and `data` follow the library's rules (masked strings; filters match
+string values).
+
+**Idempotency.** `record`, `commit`, `settle` and `close` take an `Idempotency-Key` header (1 to 128 printable ASCII
+characters). A repeated key returns the first result with `"replayed": true` and writes nothing, even after a restart
+and even if a neuron it mentioned has been deleted since. A key belongs to one operation of one episode. Once an
+episode is closed, only `close` replays: a retried `record`, `commit` or `settle` gets 409 `episode_closed`. The other
+writes refuse the header with 400 (`open` is not idempotent by key; `suggest` and `withdraw` are safe to repeat), and
+reads ignore it. Retry a write only with its key.
+
+**Errors.** Always `{"error": "<message>", "code": "<code>"}`. Codes never change meaning; new ones may be added.
+
+| Status | `code` | When |
+|---|---|---|
+| 400 | `bad_request` | A request line that can't be read, not a JSON object, nested over 32 levels, a number too large to store in `context` or `data`, a missing, mistyped or unknown field, a bad filter, a bad `Content-Length` or a chunked body, an `Idempotency-Key` that is malformed or sent to a route that takes none |
+| 401 | `unauthorized` | Missing or wrong token |
+| 403 | `forbidden` | The server has no token (`NEURONS_BRAIN_TOKEN` unset) |
+| 404 | `not_found` | Unknown route, method, brain, episode, commitment or suggestion |
+| 408 | `timeout` | The body didn't arrive within `--request-timeout` |
+| 409 | `vetoed` | A constraint forbids the commit; the body adds `"item"` and `"reason"` |
+| 409 | `episode_closed` | A write to a closed episode, or a close with another outcome |
+| 409 | `already_settled` | Settling a suggestion that already has an outcome |
+| 409 | `idempotency_conflict` | The key already answered another operation of the episode |
+| 413 | `too_large` | A body over 64 KB, more than 200 candidates, or a request line or header too long |
+| 422 | `unknown_neuron` | A candidate, `for`, mention or committed item that is not a neuron of the brain |
+| 422 | `bad_prior` | A prior that is not a finite number |
+| 500 | `internal` | A bug: the traceback goes to the `neurons.errors` logger, which may carry request data in an exception's message: keep its output as private as the brain directory |
+| 503 | `busy` | The brain stayed busy past `--lock-timeout`; nothing was written. `Retry-After: 1` |
+
+Vetoed candidates (`vetoed`), conflicts and error bodies are always JSON objects, so later releases can add fields to
+them without breaking clients.
+
+**Logs.** One JSON line per request on the `neurons.server` logger: `brain`, `episode`, `op`, `status`, `ms` and
+`replayed`. Never a body, data or token. The CLI writes them to stderr.
+
+**Limits worth knowing.** A body is read before the answer, so the client never sees a reset: up to 1 MB for a body
+over the 64 KB limit, and only up to 64 KB from a caller without the token. The request timeout applies to each read:
+a client that keeps sending a byte at a time holds its connection (and delays a SIGTERM) for longer, and there is no
+cap on connections or rate limit, so keep the server on localhost or behind a proxy that has them. One process serves
+one brain, and one process may write a brain directory at a time.
+
+The server can also run inside a Python program, which is how the tests drive it:
+
+```python
+import json
+import threading
+import urllib.request
+
+from neurons import FACT, Graph
+from neurons.server import make_server
+
+g = Graph()
+g.add_node("drink:tea", "drink", FACT)                     # seeded in Python, as always
+server = make_server(g, "a-long-random-token", "cafe", port=0)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+host, port = server.server_address[:2]
+request = urllib.request.Request(f"http://{host}:{port}/v1/brains/cafe/episodes", method="POST",
+                                 data=json.dumps({"kind": "visit"}).encode(),
+                                 headers={"Authorization": "Bearer a-long-random-token",
+                                          "Content-Type": "application/json"})
+with urllib.request.urlopen(request) as answer:
+    print("over HTTP:", answer.status, json.load(answer)["id"])
+server.shutdown()                                          # stop serving, then
+server.server_close()                                      # wait for the requests in flight
+```
 
 ## Stability policy
 
@@ -204,6 +320,10 @@ The package follows [Semantic Versioning](https://semver.org/).
   documented above. Everything else is internal and may change in any release. That includes `neurons.episodes`
   helpers such as `constraints`, `signals` and `violations`, `Graph` methods and attributes that start with `_`, and
   the event log's line format.
+- **HTTP API:** the `/v1` routes, their bodies and the error codes above, the `python -m neurons.server` options and
+  `NEURONS_BRAIN_TOKEN`, and `neurons.server.make_server`. Within `/v1` changes are additive only: new routes, new
+  optional fields, new error codes. A field is never removed or retyped and a code never changes meaning; a breaking
+  change opens `/v2`. Everything else in `neurons.server` is internal.
 - **On-disk format:** the snapshot's `format` number. A release that changes what a brain directory holds either reads
   the old format or bumps the number and refuses the old one with a clear error. It never silently misreads it. The
   current format is 1.
