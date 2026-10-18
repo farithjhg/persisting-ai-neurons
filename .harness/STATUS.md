@@ -1,5 +1,5 @@
 State: IN_PROGRESS
-Step: 5/6 — Base: claude/tender-euler-d4cyyj@f8b67d9 (main after PR #6; neurons 0.2.0; the T8 harness COMPLETE)
+Step: 6/6 — Base: claude/tender-euler-d4cyyj@f8b67d9 (main after PR #6; neurons 0.2.0; the T8 harness COMPLETE)
 Previous task (T8, the HTTP episode API and the TypeScript client, 0.2.0) COMPLETE: its harness files are in git
   history at f8b67d9. v0.2.0 tagged and pushed by the human on 2026-10-18 (54575a0 -> f8b67d9, verified with
   git ls-remote).
@@ -81,4 +81,15 @@ Reviewer (step 4): APPROVE — rejections 0/3 — "VERDICT: APPROVE"; four minor
   optional (Python-declared rules list without one; fixture `pythonRule` added) and the route test checks that
   only calls with a body send a Content-Type (fixed, "# pass 33 / # fail 0"); package-lock.json's version and
   package.json's description are step 6's (release).
-Step 4 committed (see git log). Next action: step 5, the end-to-end test seeding over HTTP (tests first).
+Step 4 committed as 75f9af0.
+Last verify (step 5): `cd clients/typescript && npm test` -> "# pass 35 / # fail 0" (33 before: the end-to-end
+  file now has four tests; it starts `python -m neurons.server` on an EMPTY directory with both tokens, declares
+  the café through the client's admin methods, builds DRINKS from `fact("cake:carrot")`'s pairs_with weights and
+  runs the T8 visit on top; test/seed_cafe.py is removed). Seen failing first: the end-to-end test depends on the
+  routes and methods steps 2 to 4 saw failing (404 on every admin route, no admin methods); it was not re-run
+  against the 0.2.0 server separately.
+Reviewer (step 5): APPROVE — rejections 0/3 — "VERDICT: APPROVE"; the reviewer re-ran the end-to-end test
+  against the Base 0.2.0 server (4 of 35 fail: no admin routes), covering the seen-failing-first gap above.
+  Three minors fixed before the commit (the README's opening line; the live constraint's key set compared with
+  the fixture; a tenant's own replace in the ownership test): "# pass 35 / # fail 0".
+Step 5 committed (see git log). Next action: step 6, release 0.3.0 and the docs.

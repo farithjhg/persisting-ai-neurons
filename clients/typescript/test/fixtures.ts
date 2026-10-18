@@ -86,6 +86,8 @@ export const ADMIN_SHAPES = {
   synapseOut: Object.keys(synapseOut).sort(),
   synapseIn: Object.keys(synapseIn).sort(),
   synapse: Object.keys(synapse).sort(),
+  constraint: Object.keys(constraint).sort(),
+  unenforced: Object.keys(unenforced).sort(),
   signal: Object.keys(signal).sort(),
   deleted: Object.keys(deleted).sort(),
 };
