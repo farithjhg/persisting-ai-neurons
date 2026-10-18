@@ -8,12 +8,13 @@ email addresses before anything is understood or stored.
 
 A use case declares its constraints and learning signals as data and works through episodes (``EpisodeBrain``):
 open, record, suggest, commit, close; the brain vetoes what a constraint forbids and learns once from each outcome.
+The same API, and an admin API to declare facts, constraints and signals, are served over HTTP by ``neurons.server``.
 
 Standard library only. The brain knows nothing about any use case; the virtual waiter in ``waiter_brain`` is one.
 See ``neurons/README.md`` for installing, the API and the stability policy.
 """
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 from .episodes import (AlreadySettled, EpisodeBrain, EpisodeClosed, Vetoed, constraints, declare_constraint,
                        declare_signal, signals)

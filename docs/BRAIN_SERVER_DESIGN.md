@@ -62,9 +62,18 @@ one JSON log line per request; `/v1/health` for liveness and `GET /v1/brains/{br
 that finishes the requests in flight. The error mapping, which the ADR left to T8, is the table in
 `neurons/README.md` ("HTTP server").
 
-Not built yet: tasks and `advance` (T2), the resolution memory (T4, so no `advice` or `request` keys), the other two
-constraint shapes, `query` suggestions, `depends_on`, `props` on writing operations, the admin API over a brain (T7:
-facts, constraints and signals are still seeded in Python), and the waiter on the contract (T9).
+`neurons` 0.3.0 adds T7, the admin API over a brain, under `/v1/brains/{brain}/admin` behind its own token
+(`NEURONS_ADMIN_TOKEN`): facts listed by type and read one at a time with their FACT synapses (so a client builds its
+candidates and priors from the brain), facts and synapses declared and deleted, constraints declared in the
+`constraint/v1` form of `docs/CONSTRAINT_CONTRACT.md` (`shape`, `engine`, `owner`, `on_fail` and the shape's fields,
+answered with `enforced`) and signals declared, listed and deleted; a tenant can't change or delete a use case's
+constraint. The TypeScript client gained the matching methods. The library's `declare_constraint` takes the same
+form, and `constraints`/`signals` are public. It stops short of this document's admin routes for memory
+(recall, forget, awareness, cycle), which stay the waiter's.
+
+Not built yet: tasks and `advance` (T2), the resolution memory (T4, so no `advice` or `request` keys), the evaluation
+of the constraint kinds beyond `path`/`absent` (they are stored and listed, not enforced), `query` suggestions,
+`depends_on`, `props` on writing operations, and the waiter on the contract (T9).
 
 Where the library differs from this document:
 
@@ -671,11 +680,11 @@ to `docs/BRAIN_INDEPENDENCE.md`; effort is in working days for one developer who
 | T4 | Learning from declared signals (change 6) and the resolution memory: request, strategy and resolution neurons, `solved_by`, strategy choice in `suggest`, advice in responses | T3 | 3–4 | learned `pairs_with`/`popular` weights after `demo.py`'s five nights are identical to today's; a new test shows a strategy overtaking another after rejections, and `tests/test_safety.py:36` still passes with a saturated memory |
 | T5 | Orchestrator and agenda for any episode (changes 7, 8), including request neurons in pruning and awareness | T4 | 2–2.5 | the orchestrator and proactive tests pass; awareness reports request patterns |
 | T6 | Generic understanding (change 9) | T1 | 2–3 | zero changes in the before/after intent diff over every test string |
-| T7 | Admin API over a brain, per brain (change 10) | T1 | 0.5–1 | admin tests pass with `/v1/brains/{brain}/admin/...` and the old routes as aliases |
-| T8 | **Built in `neurons` 0.2.0, as a thin wrapper over the library, with a TypeScript client (T7 not yet built: seeding stays in Python).** The HTTP episode API: routes, brain token, errors, idempotency store, limits, health, logging, `format` key in the snapshot | T3, T7, ADR accepted | 3–4 | a test client runs a visit end to end over HTTP with a declined and a lapsed suggestion, replays an idempotent commit, and is refused without the token |
+| T7 | **Built in `neurons` 0.3.0 for facts, synapses, constraints and signals (the memory routes stay the waiter's).** Admin API over a brain, per brain (change 10) | T1 | 0.5–1 | admin tests pass with `/v1/brains/{brain}/admin/...`; a client seeds a brain and reads its facts over HTTP |
+| T8 | **Built in `neurons` 0.2.0, as a thin wrapper over the library, with a TypeScript client.** The HTTP episode API: routes, brain token, errors, idempotency store, limits, health, logging, `format` key in the snapshot | T3, T7, ADR accepted | 3–4 | a test client runs a visit end to end over HTTP with a declined and a lapsed suggestion, replays an idempotent commit, and is refused without the token |
 | T9 | The waiter on the contract (change 11), in-process | T1–T7 | 1–2 | full suite, `simulate.py` and `demo.py` give the same results |
 | T10 | The study tutor over HTTP (change 12), with subjects and `summarize` | T4, T5, T8 | 2–3 | `tests/tutor/` passes with no brain change in the same commit |
 | T11 | **`neurons/README.md` built in 0.1.0.** Documentation (change 13): `neurons/README.md`, the top-level README brain-first, the design validation note | T10 | 0.5–1 | `neurons/README.md` builds the fake use case of `tests/brain/` end to end and the top-level README's quick start runs as written |
 
-About 21–30 days in total. T6 and T7 can run alongside T2–T5. T8 is built (`neurons` 0.2.0), a thin wrapper over the library. The first user-visible outcome
+About 21–30 days in total. T6 can run alongside T2–T5. T8 (`neurons` 0.2.0) and T7 (0.3.0) are built, as thin wrappers over the library. The first user-visible outcome
 comes with T4: the waiter choosing pairing or popularity from experience rather than by a fixed rule.

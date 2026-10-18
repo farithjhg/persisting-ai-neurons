@@ -92,4 +92,14 @@ Reviewer (step 5): APPROVE — rejections 0/3 — "VERDICT: APPROVE"; the review
   against the Base 0.2.0 server (4 of 35 fail: no admin routes), covering the seen-failing-first gap above.
   Three minors fixed before the commit (the README's opening line; the live constraint's key set compared with
   the fixture; a tenant's own replace in the ownership test): "# pass 35 / # fail 0".
-Step 5 committed (see git log). Next action: step 6, release 0.3.0 and the docs.
+Step 5 committed as 9f979b3.
+Last verify (step 6): `bash .harness/dod.sh` -> first "DOD FAIL: neurons/README.md doesn't mention /admin/facts"
+  (the table abbreviated the prefix; written out), then "DOD PASS" in 1m51s (real). It ran: the base checks,
+  the stdlib check, the admin probes, the CLI probe, the release/doc checks, npm ci + npm test (35 pass), the
+  offline tarball install with the admin methods, the Python suite (540 tests, OK, 1 skipped), simulate.py and
+  demo.py. Version 0.3.0 in pyproject.toml, neurons.__version__, package.json and package-lock.json; CHANGELOG
+  0.3.0; neurons/README.md documents the admin API, the constraint form, ownership, the limits and the new error
+  rows, and the README's new python block runs under the packaging test; the design, platform and contract docs
+  say what 0.3.0 built; README.md's test counts updated (540 tests, 179 in tests/brain).
+Reviewer (step 6): pending
+Next action: reviewer on step 6; commit after APPROVE; then the final review on the full diff vs Base.
