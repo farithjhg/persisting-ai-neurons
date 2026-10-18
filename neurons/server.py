@@ -2,18 +2,22 @@
 
 One brain per process, named at start. Every route lives under ``/v1`` and requires ``Authorization: Bearer
 <token>``, the health route included; the token comes from the ``NEURONS_BRAIN_TOKEN`` environment variable only, and
-without one every route answers 403. Errors are ``{"error": "...", "code": "..."}``. Each request writes one JSON line
+without one every route answers 403. The admin routes under ``/v1/brains/<name>/admin`` (facts and their synapses,
+constraints, signals) take their own token, from ``NEURONS_ADMIN_TOKEN``, and only it; the brain token opens no admin
+route and the admin token no other. Errors are ``{"error": "...", "code": "..."}``. Each request writes one JSON line
 to the ``neurons.server`` logger (brain, episode, op, status, ms, replayed), never a body, data or token.
 
 The wrapper adds no behaviour the library lacks: it authenticates, validates, maps errors to status codes and logs.
 
-Run:  NEURONS_BRAIN_TOKEN=... python -m neurons.server --brain ./brain [--name cafe] [--host 127.0.0.1] [--port 8000]
+Run:  NEURONS_BRAIN_TOKEN=... NEURONS_ADMIN_TOKEN=... python -m neurons.server --brain ./brain [--name cafe]
+      [--host 127.0.0.1] [--port 8000]
 
 Plain HTTP, bound to 127.0.0.1 by default: anything beyond one machine puts a TLS terminator in front.
 """
 
 import argparse
 import contextlib
+import copy
 import json
 import logging
 import math
@@ -28,11 +32,19 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import __version__
-from .episodes import EPISODE, OUTCOMES, AlreadySettled, EpisodeBrain, EpisodeClosed, Vetoed
-from .graph import EPISODIC
+from .episodes import CONSTRAINT, EPISODE, OUTCOMES, SIGNAL, AlreadySettled, EpisodeBrain, EpisodeClosed, Vetoed
+from .graph import EPISODIC, FACT, ProtectedError, ReferencedError, edge_key
 from .store import open_brain
 
 TOKEN_ENV = "NEURONS_BRAIN_TOKEN"
+ADMIN_ENV = "NEURONS_ADMIN_TOKEN"
+ADMIN_PATH = re.compile(r"/v1/brains/[^/]+/admin(?:/.*)?")  # the routes the admin token opens, routed or not
+MAX_ID = 200                # characters in a neuron id or a relation declared over HTTP
+LIST_LIMIT = 200            # facts per page by default
+MAX_LIMIT = 1000
+NODE_RESERVED = ("self", "id", "type", "layer")                    # a fact's props can't be named like the graph
+EDGE_RESERVED = ("self", "src", "rel", "dst", "layer", "weight")   # call's own parameters, nor a synapse's
+RULES = (CONSTRAINT, SIGNAL)  # neuron types the constraints and signals routes own; the facts routes never write them
 MAX_BODY = 64 * 1024        # bytes; larger bodies are read and discarded (up to DRAIN_LIMIT) and refused with 413
 DRAIN_LIMIT = 1024 * 1024   # beyond this the connection is closed without reading the rest
 STATUSES = ("open", "closed")
@@ -127,6 +139,27 @@ def _text(body, key, required=True):
     return value
 
 
+def _id(value, what):
+    """A neuron id or relation declared over HTTP: 1 to MAX_ID printable characters, no whitespace."""
+    if not isinstance(value, str) or not 1 <= len(value) <= MAX_ID or not value.isprintable() \
+            or any(c.isspace() for c in value):
+        raise _bad(f"{what} must be 1 to {MAX_ID} printable characters without whitespace")
+    return value
+
+
+def _props(body, reserved):
+    """The ``props`` of a declaration: an object (null or absent means empty) whose keys aren't the resource's own."""
+    props = body.get("props", {})
+    if not isinstance(props, dict):
+        raise _bad("'props' must be an object")
+    taken = sorted(set(props) & set(reserved))
+    if taken:
+        raise _bad(f"a prop can't be named {', '.join(taken)}")
+    if "" in props:
+        raise _bad("a prop's name can't be empty")
+    return _finite(props, "'props'")
+
+
 class Request:
     """What an operation needs from one HTTP request; ``line`` is its log line, filled as the request is understood."""
 
@@ -172,8 +205,16 @@ class Api:
         self.name = name
         self.lock_timeout = lock_timeout
         E = r"/v1/brains/([^/]+)/episodes/([^/]+)"
+        A = r"/v1/brains/([^/]+)/admin"
+        S = A + r"/facts/([^/]+)/synapses/([^/]+)/([^/]+)"
         # (method, pattern, op); the first group is the brain's name, the rest are URL-decoded path segments.
         self.routes = [
+            ("GET", A + r"/facts", "admin.facts.list"),
+            ("GET", A + r"/facts/([^/]+)", "admin.facts.read"),
+            ("PUT", A + r"/facts/([^/]+)", "admin.facts.declare"),
+            ("DELETE", A + r"/facts/([^/]+)", "admin.facts.delete"),
+            ("PUT", S, "admin.synapses.declare"),
+            ("DELETE", S, "admin.synapses.delete"),
             ("GET", r"/v1/health", "health"),
             ("GET", r"/v1/brains/([^/]+)", "brain"),
             ("POST", r"/v1/brains/([^/]+)/episodes", "open"),
@@ -275,6 +316,140 @@ class Api:
                 raise ApiError(422, "bad_prior", f"the prior of {item!r} must be a finite number")
             out.append({"item": item, "prior": prior})
         return out
+
+    # ------------------------------------------------------------------- routes
+
+    def _query(self, request, allowed):
+        """The query parameters, each given once with a value; one outside ``allowed`` is a 400."""
+        out = {}
+        for key, values in urllib.parse.parse_qs(request.query, keep_blank_values=True).items():
+            if key not in allowed:
+                raise _bad(f"unknown parameter {key!r}" + (f": use {', '.join(allowed)}" if allowed else ""))
+            if len(values) != 1 or not values[0]:
+                raise _bad(f"parameter {key!r} must be given once, with a value")
+            out[key] = values[0]
+        return out
+
+    # ------------------------------------------------------------- admin: facts
+
+    @staticmethod
+    def _fact(n):
+        return {"id": n.id, "type": n.type, "layer": n.layer, "props": copy.deepcopy(n.props)}
+
+    @staticmethod
+    def _synapse(e):
+        return {"src": e.src, "rel": e.rel, "dst": e.dst, "layer": e.layer, "weight": e.weight,
+                "props": copy.deepcopy(e.props)}
+
+    def _fact_node(self, nid, rules=True):
+        """The FACT neuron ``nid``, or None: a neuron of another layer is not a fact, and with ``rules=False``
+        neither is a constraint or a signal (a synapse never touches a rule neuron, so the rule routes can delete it)."""
+        n = self.graph.node(nid)
+        return n if n is not None and n.layer == FACT and (rules or n.type not in RULES) else None
+
+    def op_admin_facts_list(self, request):
+        q = self._query(request, ("type", "limit"))
+        limit = q.get("limit", str(LIST_LIMIT))
+        if not (limit.isascii() and limit.isdigit()) or not 1 <= int(limit) <= MAX_LIMIT:
+            raise _bad(f"'limit' must be an integer from 1 to {MAX_LIMIT}")
+        request.key("admin.facts.list")
+        with self._locked():
+            found = sorted(self.graph.find(type=q.get("type"), layer=FACT), key=lambda n: n.id)
+            return 200, {"facts": [self._fact(n) for n in found[:int(limit)]], "total": len(found)}
+
+    def op_admin_facts_read(self, request, nid):
+        self._query(request, ())
+        request.key("admin.facts.read")
+        with self._locked():
+            n = self._fact_node(nid)
+            if n is None:
+                raise _not_found(f"no fact {nid!r}")
+            out = [{"rel": e.rel, "dst": e.dst, "weight": e.weight, "props": copy.deepcopy(e.props)}
+                   for e in self.graph.out(nid, layer=FACT)]
+            inn = [{"src": e.src, "rel": e.rel, "weight": e.weight, "props": copy.deepcopy(e.props)}
+                   for e in self.graph.inn(nid, layer=FACT)]
+            return 200, {**self._fact(n), "out": out, "in": inn}
+
+    def op_admin_facts_declare(self, request, nid):
+        """Declare a FACT neuron, or replace its props: 201 when created, 200 when it existed."""
+        _id(nid, "the fact's id")
+        body = request.body(required=("type",), optional=("props",))
+        kind = _id(body.get("type"), "'type'")
+        if kind in RULES:
+            raise ApiError(409, "conflict", f"a {kind} is declared through the {kind}s routes, not as a fact")
+        props = _props(body, NODE_RESERVED)
+        request.key("admin.facts.declare")
+        with self._locked():
+            existing = self.graph.node(nid)
+            if existing is not None and (existing.layer != FACT or existing.type != kind):
+                raise ApiError(409, "conflict", f"{nid!r} exists as a {existing.layer} {existing.type!r} neuron")
+            stale = sorted(set(existing.props) - set(props)) if existing is not None else []
+            self.graph.add_node(nid, kind, FACT, **props)  # merges props: the stale ones go next
+            if stale:
+                self.graph.unset_props(nid, *stale)
+            return (200 if existing is not None else 201), self._fact(self.graph.node(nid))
+
+    def op_admin_facts_delete(self, request, nid):
+        q = self._query(request, ("cascade",))
+        cascade = q.get("cascade", "false")
+        if cascade not in ("true", "false"):
+            raise _bad("'cascade' must be true or false")
+        request.key("admin.facts.delete")
+        with self._locked():
+            n = self.graph.node(nid)
+            if n is None:
+                return 200, {"deleted": nid, "existed": False}
+            if n.layer != FACT:
+                raise ApiError(409, "conflict", f"{nid!r} is a {n.layer} neuron, not a fact")
+            if n.type in RULES:
+                raise ApiError(409, "conflict", f"{nid!r} is a {n.type}: delete it through the {n.type}s routes")
+            try:
+                self.graph.delete_node(nid, cascade=cascade == "true")
+            except ReferencedError as exc:
+                raise ApiError(409, "referenced", str(exc)) from None
+            except ProtectedError as exc:
+                raise ApiError(409, "protected", str(exc)) from None
+            return 200, {"deleted": nid, "existed": True}
+
+    def op_admin_synapses_declare(self, request, src, rel, dst):
+        """Declare a FACT synapse, or replace its weight and props. The graph has no unset for a synapse's props, so
+        a replacement that drops a prop deletes and re-adds the synapse, which resets its ``count`` and
+        ``updated_at``; the library reads neither on a FACT synapse."""
+        for value, what in ((src, "src"), (rel, "rel"), (dst, "dst")):
+            _id(value, what)
+        body = request.body(optional=("weight", "props"))
+        weight = body.get("weight", 1.0)
+        try:
+            finite = not isinstance(weight, bool) and isinstance(weight, (int, float)) and math.isfinite(float(weight))
+        except OverflowError:
+            finite = False
+        if not finite:
+            raise _bad("'weight' must be a finite number")
+        props = _props(body, EDGE_RESERVED)
+        request.key("admin.synapses.declare")
+        with self._locked():
+            for end, what in ((src, "src"), (dst, "dst")):
+                if self._fact_node(end, rules=False) is None:
+                    raise ApiError(422, "unknown_neuron", f"{what} {end!r} is not a fact of this brain")
+            existing = self.graph.edge(src, rel, dst, FACT)
+            if existing is None:
+                self.graph.add_edge(src, rel, dst, FACT, weight=float(weight), **props)
+            elif set(existing.props) - set(props):  # a prop to drop: the graph can only merge a synapse's props
+                self.graph.delete_edge(src, rel, dst, FACT)
+                self.graph.add_edge(src, rel, dst, FACT, weight=float(weight), **props)
+            else:
+                self.graph.update_edge(src, rel, dst, FACT, weight=float(weight), **props)
+            status = 200 if existing is not None else 201
+            return status, self._synapse(self.graph.edge(src, rel, dst, FACT))
+
+    def op_admin_synapses_delete(self, request, src, rel, dst):
+        self._query(request, ())
+        request.key("admin.synapses.delete")
+        with self._locked():
+            existed = self.graph.edge(src, rel, dst, FACT) is not None
+            if existed:
+                self.graph.delete_edge(src, rel, dst, FACT)
+            return 200, {"deleted": edge_key(src, rel, dst, FACT), "existed": existed}
 
     # ------------------------------------------------------------------- routes
 
@@ -406,8 +581,9 @@ class _TimedOut(Exception):
     """The client stopped sending before its request was complete."""
 
 
-def make_handler(api, token, request_timeout):
+def make_handler(api, token, request_timeout, admin_token=None):
     expected = f"Bearer {token}".encode() if token else None
+    expected_admin = f"Bearer {admin_token}".encode() if admin_token else None
 
     class Handler(BaseHTTPRequestHandler):
         server_version = f"neurons/{__version__}"
@@ -442,12 +618,15 @@ def make_handler(api, token, request_timeout):
             except OSError:
                 pass
 
-        def _authorize(self):
-            if expected is None:
-                raise ApiError(403, "forbidden", f"the episode API is disabled: set {TOKEN_ENV} for the server")
+        def _authorize(self, admin):
+            """The admin token on an admin path, the brain token anywhere else; never the other one."""
+            wanted = expected_admin if admin else expected
+            if wanted is None:
+                raise ApiError(403, "forbidden", f"the admin API is disabled: set {ADMIN_ENV} for the server" if admin
+                               else f"the episode API is disabled: set {TOKEN_ENV} for the server")
             given = (self.headers.get("Authorization") or "").encode("latin-1")  # http.server decodes as latin-1
-            if not secrets.compare_digest(given, expected):
-                raise ApiError(401, "unauthorized", "missing or wrong brain token")
+            if not secrets.compare_digest(given, wanted):
+                raise ApiError(401, "unauthorized", f"missing or wrong {'admin' if admin else 'brain'} token")
 
 
         def _read_body(self, drain_limit):
@@ -489,7 +668,7 @@ def make_handler(api, token, request_timeout):
                 except ApiError as exc:
                     unrouted = exc
                 try:
-                    self._authorize()
+                    self._authorize(ADMIN_PATH.fullmatch(url.path) is not None)
                     denied = None
                 except ApiError as exc:
                     denied = exc
@@ -502,7 +681,8 @@ def make_handler(api, token, request_timeout):
                 for refused in (denied, unrouted, unread):
                     if refused is not None:
                         raise refused
-                status, payload = getattr(api, f"op_{op}")(Request(raw, url.query, self.headers, line), *args)
+                handler = getattr(api, "op_" + op.replace(".", "_"))
+                status, payload = handler(Request(raw, url.query, self.headers, line), *args)
                 return status, payload, ()
             except ApiError as exc:
                 return exc.status, {"error": str(exc), "code": exc.code, **exc.extra}, exc.headers
@@ -554,22 +734,29 @@ def _valid_token(token):
     return not token or (token.isascii() and token.isprintable() and token.strip() == token)
 
 
-def make_server(graph, token, name, host="127.0.0.1", port=0, lock_timeout=2.0, request_timeout=5.0):
+def make_server(graph, token, name, host="127.0.0.1", port=0, lock_timeout=2.0, request_timeout=5.0,
+                admin_token=None):
     """A server for ``graph`` under ``/v1/brains/<name>``, not yet serving: call ``serve_forever``. ``token`` None or
-    empty disables every route (403); a token must be printable ASCII. On stopping, call ``shutdown`` then
-    ``server_close``, then close the brain."""
+    empty disables every episode route (403) and ``admin_token`` None or empty every admin route; a token must be
+    printable ASCII. On stopping, call ``shutdown`` then ``server_close``, then close the brain."""
     if not lock_timeout >= 0:
         raise ValueError(f"lock_timeout must be 0 or more seconds, got {lock_timeout!r}")
     if not request_timeout > 0:
         raise ValueError(f"request_timeout must be more than 0 seconds, got {request_timeout!r}")
     if not _valid_token(token):
         raise ValueError("the brain token must be printable ASCII without surrounding spaces")
-    return BrainServer((host, port), make_handler(Api(graph, name, lock_timeout), token, request_timeout))
+    if not _valid_token(admin_token):
+        raise ValueError("the admin token must be printable ASCII without surrounding spaces")
+    if token and admin_token and secrets.compare_digest(token.encode(), admin_token.encode()):
+        raise ValueError("the admin token must differ from the brain token: neither opens the other's routes")
+    return BrainServer((host, port), make_handler(Api(graph, name, lock_timeout), token, request_timeout,
+                                                  admin_token=admin_token))
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m neurons.server", description=__doc__.split("\n\n")[0],
-                                     epilog=f"The brain token comes from the {TOKEN_ENV} environment variable.")
+                                     epilog=f"The brain token comes from the {TOKEN_ENV} environment variable and the "
+                                            f"admin token from {ADMIN_ENV}; neither is taken on the command line.")
     parser.add_argument("--brain", required=True, help="the brain directory (snapshot.json, events.jsonl)")
     parser.add_argument("--name", help="the brain's name in the URL (default: the directory's base name)")
     parser.add_argument("--host", default="127.0.0.1")
@@ -587,6 +774,9 @@ def main(argv=None):
     token = os.environ.get(TOKEN_ENV) or None
     if token is None:
         print(f"{TOKEN_ENV} is not set: every route answers 403", file=sys.stderr, flush=True)
+    admin_token = os.environ.get(ADMIN_ENV) or None
+    if admin_token is None:
+        print(f"{ADMIN_ENV} is not set: every admin route answers 403", file=sys.stderr, flush=True)
 
     if not args.lock_timeout >= 0:
         parser.error("--lock-timeout must be 0 or more seconds")
@@ -594,11 +784,15 @@ def main(argv=None):
         parser.error("--request-timeout must be more than 0 seconds")
     if not _valid_token(token):
         parser.error(f"{TOKEN_ENV} must be printable ASCII without surrounding spaces")
+    if not _valid_token(admin_token):
+        parser.error(f"{ADMIN_ENV} must be printable ASCII without surrounding spaces")
+    if token and admin_token and secrets.compare_digest(token.encode(), admin_token.encode()):
+        parser.error(f"{ADMIN_ENV} must differ from {TOKEN_ENV}: neither token opens the other's routes")
 
     graph = open_brain(args.brain)
     try:
         server = make_server(graph, token, name, host=args.host, port=args.port, lock_timeout=args.lock_timeout,
-                             request_timeout=args.request_timeout)
+                             request_timeout=args.request_timeout, admin_token=admin_token)
     except BaseException:
         graph.log.close()  # the port is taken, or the like: leave the brain directory closed
         raise

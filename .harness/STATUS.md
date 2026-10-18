@@ -1,5 +1,5 @@
 State: IN_PROGRESS
-Step: 2/6 — Base: claude/tender-euler-d4cyyj@f8b67d9 (main after PR #6; neurons 0.2.0; the T8 harness COMPLETE)
+Step: 3/6 — Base: claude/tender-euler-d4cyyj@f8b67d9 (main after PR #6; neurons 0.2.0; the T8 harness COMPLETE)
 Previous task (T8, the HTTP episode API and the TypeScript client, 0.2.0) COMPLETE: its harness files are in git
   history at f8b67d9. v0.2.0 tagged and pushed by the human on 2026-10-18 (54575a0 -> f8b67d9, verified with
   git ls-remote).
@@ -37,4 +37,21 @@ Reviewer (step 1): APPROVE — rejections 0/3 — "VERDICT: APPROVE"; five minor
   The fifth (the listing shape for bare 0.2.0 rules deviates from GOAL's literal "plus enforced" because the
   Base test pins that shape) is the refinement above; the human is told at the commit; step 6 documents
   `c.get("enforced", True)` for Python callers.
-Step: 1/6 done (commit below). Next action: step 2, the admin token and the facts routes (tests first).
+Step 1 committed as 525b8f7.
+Last verify (step 2): `PYTHONPATH=tests python3 -m unittest server.test_admin_auth server.test_admin_facts` ->
+  before: setUp errors ("make_server() got an unexpected keyword argument 'admin_token'"), then
+  "Ran 40 tests in 20.896s / OK"; `python3 -m unittest discover -s tests -t tests` -> "Ran 519 tests in
+  86.462s / OK (skipped=1)". Note for dod.sh's budget: the suite is now ~86 s (CLI subprocess tests).
+Reviewer (step 2): REJECT — rejections 1/3 — three blocking: a prop named `self` made the graph call raise (500);
+  the facts routes could overwrite or delete constraint/signal neurons, bypassing the rules' checks and the
+  ownership rule; the synapse PUT merged props while the contract says PUT replaces. Fixed: `self` and the empty
+  name refused as prop keys; a type or an existing neuron of type constraint/signal is 409 `conflict` on the
+  facts declare and delete routes; the synapse PUT replaces weight and props (delete+add when a prop is dropped,
+  which resets count/updated_at: documented in the docstring, README at step 6). Minors: equal brain and admin
+  tokens refused by make_server and the CLI. Re-verified: step tests "Ran 42 tests in 22.226s / OK", suite
+  "Ran 521 tests in 84.748s / OK (skipped=1)".
+Reviewer (step 2, re-review): APPROVE — rejections 1/3 — "VERDICT: APPROVE"; three minors, two fixed before
+  the commit (a rule neuron is refused as a synapse end with 422, so the rule routes can always delete it; a
+  fact's type is validated like an id) and re-verified: step tests "Ran 42 tests in 21.946s / OK". The third
+  (the --admin-token CLI test passes on HEAD too, as a pin) needs no change.
+Step 2 committed (see git log). Next action: step 3, the constraints and signals routes with ownership (tests first).
