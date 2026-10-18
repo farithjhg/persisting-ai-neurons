@@ -15,7 +15,9 @@ from neurons import FACT, declare_constraint, declare_signal, open_brain
 from neurons.server import make_server
 
 TOKEN = "test-brain-token-7c1e"
+ADMIN = "test-admin-token-3b7d"
 NAME = "cafe"
+A = f"/v1/brains/{NAME}/admin"
 DRINKS = [{"item": "drink:flat_white", "prior": 1.0}, {"item": "drink:espresso", "prior": 0.7},
           {"item": "drink:oat_latte", "prior": 0.6}]
 
@@ -35,12 +37,16 @@ def seed(g):
 
 
 class Running:
-    """A seeded brain in a temporary directory, served on 127.0.0.1 until ``close``."""
+    """A seeded brain in a temporary directory, served on 127.0.0.1 until ``close``. ``seeded=False`` gives an empty
+    brain, for the admin tests that declare the café over HTTP."""
 
-    def __init__(self, token=TOKEN, name=NAME, lock_timeout=2.0):
+    def __init__(self, token=TOKEN, name=NAME, lock_timeout=2.0, admin_token=ADMIN, seeded=True):
         self.dir = tempfile.mkdtemp(prefix="neurons-server-")
-        self.graph = seed(open_brain(self.dir, durable=False))
-        self.server = make_server(self.graph, token, name, host="127.0.0.1", port=0, lock_timeout=lock_timeout)
+        self.graph = open_brain(self.dir, durable=False)
+        if seeded:
+            seed(self.graph)
+        self.server = make_server(self.graph, token, name, host="127.0.0.1", port=0, lock_timeout=lock_timeout,
+                                  admin_token=admin_token)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
 

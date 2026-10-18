@@ -288,3 +288,151 @@ test("the defaults: 10 s timeout, 3 retries, the platform fetch", () => {
   assert.throws(() => new BrainClient({ baseUrl: "http://x", brain: "", token: "t" }), /brain/);
   assert.throws(() => new BrainClient({ baseUrl: "http://x", brain: "b", token: "" }), /token/);
 });
+
+// ------------------------------------------------------------------------------------------- the admin methods
+
+const ADMIN = { adminToken: "adm1n-t0k" };
+const RULE = {
+  shape: "path" as const, expect: "absent" as const, paths: [["contains", "has_allergen"]], record: "declares_allergy",
+  engine: "constraint/v1", owner: "usecase:cafe" as const,
+  on_fail: { suggest: "drop" as const, act: "refuse_with_alternative" as const, recheck: "cancel" as const },
+};
+
+test("every admin method goes to its route with its body, the admin token and no key", async () => {
+  const ok = (body: unknown) => ({ status: 200, body });
+  const { fetch, calls } = scripted(ok({ facts: [], total: 0 }), ok({}), ok({}), ok({}), ok({}), ok({}),
+    ok({ constraints: [] }), ok({}), ok({}), ok({}), ok({ signals: [] }), ok({}), ok({}));
+  const { c } = client(fetch, ADMIN);
+  await c.facts({ type: "drink", limit: 2 });
+  await c.fact("cake:carrot");
+  await c.declareFact("drink:tea", { type: "drink", props: { name: "Tea" } });
+  await c.deleteFact("drink:tea", { cascade: true });
+  await c.declareSynapse("cake:carrot", "pairs_with", "drink:tea", { weight: 0.8, props: { by: "sommelier" } });
+  await c.deleteSynapse("cake:carrot", "pairs_with", "drink:tea");
+  await c.constraints();
+  await c.constraint("constraint:allergens");
+  await c.declareConstraint("constraint:allergens", RULE);
+  await c.deleteConstraint("constraint:allergens", { owner: "tenant:r1" });
+  await c.signals();
+  await c.declareSignal("signal:pairs", { on: "accepted", relation: "pairs_with", delta: 0.5 });
+  await c.deleteSignal("signal:pairs");
+  const A = "/v1/brains/cafe/admin";
+  assert.deepEqual(calls.map((x) => `${x.method} ${x.url.replace("http://brain.test:8000", "")}`), [
+    `GET ${A}/facts?type=drink&limit=2`,
+    `GET ${A}/facts/cake%3Acarrot`,
+    `PUT ${A}/facts/drink%3Atea`,
+    `DELETE ${A}/facts/drink%3Atea?cascade=true`,
+    `PUT ${A}/facts/cake%3Acarrot/synapses/pairs_with/drink%3Atea`,
+    `DELETE ${A}/facts/cake%3Acarrot/synapses/pairs_with/drink%3Atea`,
+    `GET ${A}/constraints`,
+    `GET ${A}/constraints/constraint%3Aallergens`,
+    `PUT ${A}/constraints/constraint%3Aallergens`,
+    `DELETE ${A}/constraints/constraint%3Aallergens?owner=tenant%3Ar1`,
+    `GET ${A}/signals`,
+    `PUT ${A}/signals/signal%3Apairs`,
+    `DELETE ${A}/signals/signal%3Apairs`,
+  ]);
+  assert.deepEqual(calls.map((x) => x.body), [
+    undefined, undefined, { type: "drink", props: { name: "Tea" } }, undefined,
+    { weight: 0.8, props: { by: "sommelier" } }, undefined, undefined, undefined, RULE, undefined, undefined,
+    { on: "accepted", relation: "pairs_with", delta: 0.5 }, undefined,
+  ]);
+  for (const call of calls) {
+    assert.equal(call.headers["authorization"], "Bearer adm1n-t0k", call.url);
+    assert.equal("idempotency-key" in call.headers, false, call.url);
+    assert.equal("content-type" in call.headers, call.body !== undefined, `${call.method} ${call.url}`);
+  }
+});
+
+test("facts keeps the total; constraints and signals unwrap their lists", async () => {
+  const facts = { facts: [{ id: "drink:tea", type: "drink", layer: "fact", props: {} }], total: 3 };
+  const constraints = { constraints: [{ ...RULE, id: "constraint:allergens", enforced: true }] };
+  const signals = { signals: [{ id: "signal:pairs", on: "accepted", relation: "pairs_with", delta: 0.5, src: null }] };
+  const { fetch } = scripted({ status: 200, body: facts }, { status: 200, body: constraints },
+    { status: 200, body: signals });
+  const { c } = client(fetch, ADMIN);
+  assert.deepEqual(await c.facts(), facts);
+  assert.deepEqual(await c.constraints(), constraints.constraints);
+  assert.deepEqual(await c.signals(), signals.signals);
+});
+
+test("optional parts are absent on the wire when not given", async () => {
+  const ok = { status: 200, body: {} };
+  const { fetch, calls } = scripted(ok, ok, ok, ok);
+  const { c } = client(fetch, ADMIN);
+  await c.facts();
+  await c.declareFact("drink:tea", { type: "drink" });
+  await c.deleteFact("drink:tea");
+  await c.declareSynapse("a", "r", "b");
+  assert.equal(calls[0]!.url, "http://brain.test:8000/v1/brains/cafe/admin/facts");
+  assert.deepEqual(calls[1]!.body, { type: "drink" });
+  assert.equal(calls[2]!.url, "http://brain.test:8000/v1/brains/cafe/admin/facts/drink%3Atea");
+  assert.deepEqual(calls[3]!.body, {});
+});
+
+test("without adminToken every admin method rejects with a TypeError and sends nothing", async () => {
+  const { fetch, calls } = scripted();
+  const { c } = client(fetch);
+  const methods: Array<(x: BrainClient) => Promise<unknown>> = [
+    (x) => x.facts(), (x) => x.fact("a"), (x) => x.declareFact("a", { type: "t" }), (x) => x.deleteFact("a"),
+    (x) => x.declareSynapse("a", "r", "b"), (x) => x.deleteSynapse("a", "r", "b"), (x) => x.constraints(),
+    (x) => x.constraint("a"), (x) => x.declareConstraint("a", RULE), (x) => x.deleteConstraint("a", { owner: "tenant:r1" }),
+    (x) => x.signals(), (x) => x.declareSignal("a", { on: "accepted", relation: "r", delta: 1 }), (x) => x.deleteSignal("a"),
+  ];
+  for (const call of methods) {
+    await assert.rejects(call(c), (err: unknown) => err instanceof TypeError && /adminToken/.test(String(err)));
+  }
+  assert.equal(calls.length, 0);
+  assert.throws(() => new BrainClient({ baseUrl: "http://x", brain: "b", token: "t", adminToken: "" }), /adminToken/);
+});
+
+test("the episode routes keep the brain token when an admin token is set, and never the other way round", async () => {
+  const ok = { status: 200, body: {} };
+  const { fetch, calls } = scripted(ok, ok, ok);
+  const { c } = client(fetch, ADMIN);
+  await c.health();
+  await c.record("visit:0001", "said");
+  await c.facts();
+  assert.deepEqual(calls.map((x) => x.headers["authorization"]), ["Bearer t0k", "Bearer t0k", "Bearer adm1n-t0k"]);
+});
+
+test("admin calls retry on 503 with Retry-After, on connection errors, timeouts and 408, like reads", async () => {
+  const busy = { status: 503, body: { code: "busy" }, headers: { "retry-after": "1" } };
+  for (const first of [busy, refused(new Error("ECONNRESET")), "hang" as const, { status: 408, body: { code: "timeout" } }]) {
+    const { fetch, calls } = scripted(first, { status: 200, body: {} });
+    const { c } = client(fetch, { ...ADMIN, timeoutMs: 20 });
+    await c.declareFact("drink:tea", { type: "drink" });
+    assert.equal(calls.length, 2, JSON.stringify(first));
+    assert.deepEqual(calls[0]!.body, calls[1]!.body, "a retried declaration sends the same body");
+    assert.equal("idempotency-key" in calls[1]!.headers, false);
+  }
+});
+
+test("an admin error answer is a BrainError, not retried", async () => {
+  for (const [status, code] of [[403, "not_owner"], [409, "conflict"], [409, "referenced"], [422, "unknown_neuron"],
+    [401, "unauthorized"], [403, "forbidden"], [400, "bad_request"]] as const) {
+    const { fetch, calls } = scripted({ status, body: { error: "no", code } }, { status: 200, body: {} });
+    const { c } = client(fetch, ADMIN);
+    await assert.rejects(c.deleteConstraint("constraint:allergens", { owner: "tenant:r1" }), (err: unknown) =>
+      err instanceof BrainError && err.status === status && err.code === code);
+    assert.equal(calls.length, 1, code);
+  }
+});
+
+test("the admin token stays out of the client's public state", async () => {
+  const { inspect } = await import("node:util");
+  const c = new BrainClient({ baseUrl: "http://127.0.0.1:8000", brain: "cafe", token: "t", adminToken: "secret-admin-xyz" });
+  assert.equal("adminToken" in c.options, false);
+  assert.doesNotMatch(JSON.stringify(c), /secret-admin-xyz/);
+  assert.doesNotMatch(inspect(c, { depth: 5 }), /secret-admin-xyz/);
+});
+
+test("ids and owners in admin paths are encoded", async () => {
+  const ok = { status: 200, body: {} };
+  const { fetch, calls } = scripted(ok, ok);
+  const { c } = client(fetch, ADMIN);
+  await c.declareSynapse("a/b", "has part", "c?d", {});
+  await c.deleteConstraint("x y", { owner: "usecase:café" });
+  assert.equal(calls[0]!.url, "http://brain.test:8000/v1/brains/cafe/admin/facts/a%2Fb/synapses/has%20part/c%3Fd");
+  assert.equal(calls[1]!.url, "http://brain.test:8000/v1/brains/cafe/admin/constraints/x%20y?owner=usecase%3Acaf%C3%A9");
+});

@@ -1,7 +1,11 @@
 # Constraint contract: `constraint/v1`
 
-Status: **proposed**. It extends what v0.1.0 built: the `path_hits_record` shape in `neurons/episodes.py` and the
-"Constraints as data" section of `docs/BRAIN_SERVER_DESIGN.md`. Nothing here is implemented yet.
+Status: **the form is built, the engine is proposed**. `neurons` 0.3.0 declares, stores and lists constraints in
+this form (`shape`, `engine`, `owner`, `on_fail`, the kinds' fields), in Python and over the admin API, with
+`enforced` saying what the engine evaluates: `path` with `expect: absent` (v0.1.0's `path_hits_record`), and nothing
+else yet. The check kinds beyond it, the outcomes, `as_of`, structured verdicts and the learning write policy are
+still proposals. It extends what v0.1.0 built: the `path_hits_record` shape in `neurons/episodes.py` and the
+"Constraints as data" section of `docs/BRAIN_SERVER_DESIGN.md`.
 
 It is written for the two products the brain serves: AI Waiter Pro and an e-commerce support chatbot (kept as a
 reference use case). The HTTP wrapper (T8) should expose constraints in a form that leaves room for the check kinds

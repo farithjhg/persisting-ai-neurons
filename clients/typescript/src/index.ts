@@ -1,11 +1,14 @@
 // A client for the neurons HTTP episode API (`python -m neurons.server`), for Node.js 18.15 or later.
 //
-// One method per route. An error answer throws a BrainError carrying the server's status, code and, for a veto, the
-// item and the reason. Each request has a timeout. A request is retried, with exponential backoff and full jitter,
+// One method per route, the admin routes included (`adminToken` opens them: facts and their synapses, constraints,
+// signals). An error answer throws a BrainError carrying the server's status, code and, for a veto, the item and the
+// reason. Each request has a timeout. A request is retried, with exponential backoff and full jitter,
 // only on 503 (honouring Retry-After, up to a cap), a timeout, a connection error or a 408, and only where a retry
 // can't do anything twice: reads, suggest and withdraw, and record/commit/settle/close, which always send an
 // Idempotency-Key (generated when the caller gives none) and send the same key on every retry. open is retried on 503
 // only, since the server writes nothing before answering 503 but a lost answer may hide an episode that was opened.
+// Every admin call is safe to repeat (reads, PUT declarations that replace, idempotent deletes), so each retries like
+// a read and none sends an Idempotency-Key.
 
 import { randomUUID } from "node:crypto";
 
@@ -18,6 +21,8 @@ export interface BrainClientOptions {
   brain: string;
   /** The brain token (the server's NEURONS_BRAIN_TOKEN). */
   token: string;
+  /** The admin token (the server's NEURONS_ADMIN_TOKEN). Without it the admin methods throw a TypeError. */
+  adminToken?: string;
   /** Per attempt, connection and answer together. Default 10 000. */
   timeoutMs?: number;
   /** Retries after the first attempt. Default 3. */
@@ -162,6 +167,105 @@ export interface EpisodeFilters {
   props?: Record<string, string>;
 }
 
+// ---------------------------------------------------------------------------------------------- admin resources
+
+/** A FACT neuron. */
+export interface Fact extends Open {
+  id: string;
+  type: string;
+  layer: "fact";
+  props: Record<string, unknown>;
+}
+
+/** A FACT synapse leaving the fact that was read. */
+export interface SynapseOut extends Open {
+  rel: string;
+  dst: string;
+  weight: number;
+  props: Record<string, unknown>;
+}
+
+/** A FACT synapse reaching the fact that was read. */
+export interface SynapseIn extends Open {
+  src: string;
+  rel: string;
+  weight: number;
+  props: Record<string, unknown>;
+}
+
+/** A fact with its FACT synapses in both directions, as `fact()` returns it. */
+export interface FactWithSynapses extends Fact {
+  out: SynapseOut[];
+  in: SynapseIn[];
+}
+
+export interface FactList extends Open {
+  facts: Fact[];
+  /** How many facts match, whatever the limit. */
+  total: number;
+}
+
+export interface Synapse extends Open {
+  src: string;
+  rel: string;
+  dst: string;
+  layer: "fact";
+  weight: number;
+  props: Record<string, unknown>;
+}
+
+/** Who declares, changes or deletes a constraint. A tenant can't change or delete a use case's constraint. */
+export type Owner = `usecase:${string}` | `tenant:${string}`;
+
+export type Shape = "path" | "membership" | "compare" | "count" | "required" | "scope" | "path_hits_record";
+
+export type Moment = "suggest" | "act" | "recheck";
+
+export type Outcome = "handover" | "refuse" | "refuse_with_alternative" | "cancel" | "confirm" | "drop" | "flag";
+
+/** A constraint in the constraint/v1 form: the shape's own fields ride along as given. */
+export interface ConstraintRule extends Open {
+  shape: Shape;
+  owner: Owner;
+  engine?: string;
+  on_fail?: Outcome | Partial<Record<Moment, Outcome>>;
+  /** `path`: absent, present or all_in; `membership`: in or not_in. */
+  expect?: "absent" | "present" | "all_in" | "in" | "not_in";
+  /** For `path` (and `path_hits_record`): the relation paths, and for `expect: "absent"` the record kind. */
+  paths?: string[][];
+  record?: string;
+}
+
+/** A constraint as the server lists it. `enforced` says whether this brain's engine evaluates it. A rule declared
+ * with the Python library may carry no `owner` (it counts as the use case's). */
+export interface Constraint extends Omit<ConstraintRule, "owner"> {
+  id: string;
+  enforced: boolean;
+  owner?: Owner;
+}
+
+export interface SignalRule extends Open {
+  on: "accepted" | "rejected" | "committed";
+  relation: string;
+  delta: number;
+  /** Required for a `committed` signal, refused for the others. */
+  src?: string;
+}
+
+export interface Signal extends Open {
+  id: string;
+  on: "accepted" | "rejected" | "committed";
+  relation: string;
+  delta: number;
+  src: string | null;
+}
+
+/** The answer of an admin delete: idempotent, so `existed` says whether there was anything to delete. */
+export interface Deleted extends Open {
+  deleted: string;
+  existed: boolean;
+}
+
 /** An error answer from the server (status and code as it sent them), or no answer at all (status 0, code
  * "timeout" or "unreachable"). */
 export class BrainError extends Error {
@@ -190,11 +294,13 @@ export class BrainError extends Error {
 type RetryPolicy = "safe" | "busy-only";
 
 interface Call {
-  method: "GET" | "POST";
+  method: "GET" | "POST" | "PUT" | "DELETE";
   path: string;
   body?: Record<string, unknown>;
   key?: string;
   retry: RetryPolicy;
+  /** Which token the request carries. Default: the brain token. */
+  token?: "brain" | "admin";
 }
 
 const seg = encodeURIComponent;
@@ -206,8 +312,9 @@ function defined(body: Record<string, unknown>): Record<string, unknown> {
 
 export class BrainClient {
   /** The settings in use, without the token (kept private, so logging a client never prints it). */
-  readonly options: Readonly<Omit<Required<BrainClientOptions>, "token">>;
+  readonly options: Readonly<Omit<Required<BrainClientOptions>, "token" | "adminToken">>;
   readonly #token: string;
+  readonly #adminToken: string | undefined;
 
   constructor(options: BrainClientOptions) {
     for (const key of ["baseUrl", "brain", "token"] as const) {
@@ -238,8 +345,12 @@ export class BrainClient {
     for (const key of ["backoffMs", "maxBackoffMs", "maxRetryAfterMs"] as const) {
       if (!nonNegative(options[key])) throw new TypeError(`BrainClient: ${key} must be a number, 0 or more`);
     }
-    const { token, ...rest } = options;
+    if (options.adminToken !== undefined && (typeof options.adminToken !== "string" || options.adminToken === "")) {
+      throw new TypeError("BrainClient: adminToken must be a non-empty string when given");
+    }
+    const { token, adminToken, ...rest } = options;
     this.#token = token;
+    this.#adminToken = adminToken;
     this.options = {
       timeoutMs: 10_000,
       retries: 3,
@@ -323,10 +434,104 @@ export class BrainClient {
     return this.keyed(`${this.episodePath(ep)}/close`, { outcome }, options.idempotencyKey);
   }
 
+  // -------------------------------------------------------------------------------------------------- admin: facts
+
+  /** FACT neurons, by type when given, in id order; at most `limit` (the server's default is 200, its most 1000). */
+  facts(filters: { type?: string; limit?: number } = {}): Promise<FactList> {
+    const query = new URLSearchParams();
+    if (filters.type !== undefined) query.set("type", filters.type);
+    if (filters.limit !== undefined) query.set("limit", String(filters.limit));
+    const q = query.toString();
+    return this.admin({ method: "GET", path: `${this.adminPath()}/facts${q ? `?${q}` : ""}` });
+  }
+
+  /** One fact with its FACT synapses in both directions: what a client builds candidates and priors from. */
+  fact(id: string): Promise<FactWithSynapses> {
+    return this.admin({ method: "GET", path: `${this.adminPath()}/facts/${seg(id)}` });
+  }
+
+  /** Declare a fact, or replace its props (the answer is the fact as stored). */
+  declareFact(id: string, fact: { type: string; props?: Record<string, unknown> }): Promise<Fact> {
+    const body = defined({ type: fact.type, props: fact.props });
+    return this.admin({ method: "PUT", path: `${this.adminPath()}/facts/${seg(id)}`, body });
+  }
+
+  /** Delete a fact; with `cascade` its synapses go too, without it a fact that still has synapses is refused. */
+  deleteFact(id: string, options: { cascade?: boolean } = {}): Promise<Deleted> {
+    const path = `${this.adminPath()}/facts/${seg(id)}${options.cascade ? "?cascade=true" : ""}`;
+    return this.admin({ method: "DELETE", path });
+  }
+
+  /** Declare a FACT synapse, or replace its weight (default 1) and props. */
+  declareSynapse(src: string, rel: string, dst: string,
+    synapse: { weight?: number; props?: Record<string, unknown> } = {}): Promise<Synapse> {
+    const body = defined({ weight: synapse.weight, props: synapse.props });
+    return this.admin({ method: "PUT", path: this.synapsePath(src, rel, dst), body });
+  }
+
+  deleteSynapse(src: string, rel: string, dst: string): Promise<Deleted> {
+    return this.admin({ method: "DELETE", path: this.synapsePath(src, rel, dst) });
+  }
+
+  // ------------------------------------------------------------------------------------ admin: constraints, signals
+
+  /** Every declared constraint, in id order, each saying whether it is enforced. */
+  async constraints(): Promise<Constraint[]> {
+    const found = await this.admin<{ constraints: Constraint[] }>({ method: "GET", path: `${this.adminPath()}/constraints` });
+    return found.constraints;
+  }
+
+  constraint(id: string): Promise<Constraint> {
+    return this.admin({ method: "GET", path: `${this.adminPath()}/constraints/${seg(id)}` });
+  }
+
+  /** Declare a constraint in the constraint/v1 form, or replace it. `rule.owner` says who acts: a tenant can't
+   * change a use case's constraint (BrainError 403 `not_owner`). */
+  declareConstraint(id: string, rule: ConstraintRule): Promise<Constraint> {
+    return this.admin({ method: "PUT", path: `${this.adminPath()}/constraints/${seg(id)}`, body: defined(rule) });
+  }
+
+  /** Delete a constraint as `owner`; idempotent. A tenant can't delete a use case's constraint. */
+  deleteConstraint(id: string, options: { owner: Owner }): Promise<Deleted> {
+    const path = `${this.adminPath()}/constraints/${seg(id)}?owner=${seg(options.owner)}`;
+    return this.admin({ method: "DELETE", path });
+  }
+
+  async signals(): Promise<Signal[]> {
+    const found = await this.admin<{ signals: Signal[] }>({ method: "GET", path: `${this.adminPath()}/signals` });
+    return found.signals;
+  }
+
+  /** Declare a learning signal, or replace it. */
+  declareSignal(id: string, signal: SignalRule): Promise<Signal> {
+    return this.admin({ method: "PUT", path: `${this.adminPath()}/signals/${seg(id)}`, body: defined(signal) });
+  }
+
+  deleteSignal(id: string): Promise<Deleted> {
+    return this.admin({ method: "DELETE", path: `${this.adminPath()}/signals/${seg(id)}` });
+  }
+
   // ---------------------------------------------------------------------------------------------------- plumbing
 
   private brainPath(): string {
     return `/v1/brains/${seg(this.options.brain)}`;
+  }
+
+  private adminPath(): string {
+    return `${this.brainPath()}/admin`;
+  }
+
+  private synapsePath(src: string, rel: string, dst: string): string {
+    return `${this.adminPath()}/facts/${seg(src)}/synapses/${seg(rel)}/${seg(dst)}`;
+  }
+
+  /** An admin call: the admin token, no key, and a retry wherever a read would retry (every admin call is safe to
+   * repeat). Without an admin token the promise rejects with a TypeError before anything is sent. */
+  private admin<T>(call: Omit<Call, "retry" | "token" | "key">): Promise<T> {
+    if (this.#adminToken === undefined) {
+      return Promise.reject(new TypeError("BrainClient: this call needs the adminToken option"));
+    }
+    return this.call({ ...call, retry: "safe", token: "admin" });
   }
 
   private episodePath(ep: string): string {
@@ -359,7 +564,8 @@ export class BrainClient {
 
   private async attempt(call: Call):
     Promise<{ ok: true; value: unknown } | { ok: false; error: BrainError; retryAfterMs?: number }> {
-    const headers: Record<string, string> = { Authorization: `Bearer ${this.#token}`, Accept: "application/json" };
+    const token = call.token === "admin" ? this.#adminToken ?? "" : this.#token;
+    const headers: Record<string, string> = { Authorization: `Bearer ${token}`, Accept: "application/json" };
     if (call.body !== undefined) headers["Content-Type"] = "application/json";
     if (call.key !== undefined) headers["Idempotency-Key"] = call.key;
     const controller = new AbortController();

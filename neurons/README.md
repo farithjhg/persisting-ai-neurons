@@ -7,7 +7,7 @@ the brain learns from once. Everything is written to an append-only log before i
 after a restart knowing what it learned.
 
 - Standard library only, no runtime dependencies, Python 3.10 or later.
-- Version 0.2.0. The changes are in [CHANGELOG.md](CHANGELOG.md).
+- Version 0.3.0. The changes are in [CHANGELOG.md](CHANGELOG.md).
 - Private package: the repository is private and the package has no license yet. Use it only with the owner's
   permission.
 
@@ -16,13 +16,13 @@ after a restart knowing what it learned.
 Pin a tag, so a later change on the default branch never reaches you by surprise:
 
 ```
-pip install "neurons @ git+https://github.com/farithjhg/persisting-ai-neurons@v0.2.0"
+pip install "neurons @ git+https://github.com/farithjhg/persisting-ai-neurons@v0.3.0"
 ```
 
 In a `requirements.txt` file:
 
 ```
-neurons @ git+https://github.com/farithjhg/persisting-ai-neurons@v0.2.0
+neurons @ git+https://github.com/farithjhg/persisting-ai-neurons@v0.3.0
 ```
 
 The repository is private, so pip needs credentials for GitHub. Use either of these:
@@ -30,7 +30,7 @@ The repository is private, so pip needs credentials for GitHub. Use either of th
 - **SSH**, with a key your GitHub account accepts:
 
   ```
-  pip install "neurons @ git+ssh://git@github.com/farithjhg/persisting-ai-neurons.git@v0.2.0"
+  pip install "neurons @ git+ssh://git@github.com/farithjhg/persisting-ai-neurons.git@v0.3.0"
   ```
 
 - **HTTPS with a token**: a fine-grained personal access token with read access to this repository's contents. (The
@@ -41,7 +41,7 @@ The repository is private, so pip needs credentials for GitHub. Use either of th
   ```
   GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.https://x-access-token:${NEURONS_TOKEN}@github.com/.insteadOf" \
       GIT_CONFIG_VALUE_0="https://github.com/" \
-      pip install "neurons @ git+https://github.com/farithjhg/persisting-ai-neurons@v0.2.0"
+      pip install "neurons @ git+https://github.com/farithjhg/persisting-ai-neurons@v0.3.0"
   ```
 
   In a Docker build, pass the token as a BuildKit secret (`RUN --mount=type=secret,id=neurons_token ...`) rather than
@@ -134,6 +134,8 @@ disk.log.close()
 - **A constraint** (`declare_constraint`) is a FACT neuron. A candidate or a commitment is vetoed when a path from the
   item, along any of the constraint's relation sequences, ends at a neuron that a record of the declared kind in the
   same episode mentions. Only FACT synapses are followed: a learned weight can never add, decide or lift a veto.
+  Since 0.3.0 a constraint can be declared in the `constraint/v1` form (`docs/CONSTRAINT_CONTRACT.md`): the kinds
+  beyond this one are stored and listed, with `enforced: False`, until the engine evaluates them.
 - **A signal** (`declare_signal`) is a FACT neuron that says what an outcome teaches. An `accepted` or `rejected`
   signal reinforces `suggestion.for -relation-> suggestion.item`. A `committed` signal reinforces
   `src -relation-> item` for every commitment that was not withdrawn.
@@ -146,7 +148,9 @@ Everything below is importable from `neurons`.
 
 | Call | Returns | Notes |
 |---|---|---|
-| `declare_constraint(graph, id, paths, record)` | the neuron id | `paths` is a list of relation lists, e.g. `[["contains", "has_allergen"]]`. `id` is the neuron id; `constraint:` is prefixed when missing. Declaring again replaces the rule. |
+| `declare_constraint(graph, id, paths=None, record=None, *, shape=None, **fields)` | the neuron id | Without `shape`, 0.2.0's call: `paths` is a list of relation lists, e.g. `[["contains", "has_allergen"]]`, and `record` the kind whose mentions end a forbidden path. With `shape`, the `constraint/v1` form (below). `id` is the neuron id; `constraint:` is prefixed when missing. Declaring again replaces the whole rule. |
+| `constraints(graph)` | list | Every declared constraint, in id order, with its id and stored fields. A rule in the `constraint/v1` form carries `enforced`; a rule declared as 0.2.0 declared it is listed as 0.2.0 listed it, without the key, and is enforced: read `c.get("enforced", True)`. |
+| `signals(graph, on=None)` | list | The declared signals, in id order (`id`, `on`, `relation`, `delta`, `src`); only those for outcome `on` when given. |
 | `declare_signal(graph, id, on, relation, delta, src=None)` | the neuron id | `on` is `accepted`, `rejected` or `committed`. `delta` is a finite non-zero number. A `committed` signal needs an existing `src`; an `accepted`/`rejected` one takes none (it learns from the suggestion's `for`). `signal:` is prefixed when missing. |
 | `EpisodeBrain(graph)` | | The episode API over a brain. |
 | `open_episode(kind, context=None, subject=None)` | `"<kind>:<nnnn>"` | Ids are never reused, even after restarts or archiving episodes, as long as the `episodes:counter` neuron that holds the numbers is never archived or deleted. String values in `context` are masked (card numbers, phone numbers, email addresses); keys are kept as given. |
@@ -158,6 +162,31 @@ Everything below is importable from `neurons`.
 | `close_episode(ep, outcome, idempotency_key=None)` | `{"episode", "learned"}` | Learns once (below). Closing again with the same outcome returns the same result; another outcome raises `EpisodeClosed`. |
 | `episode(ep)` | dict | `id`, `kind`, `status`, `outcome`, `opened_at`, `closed_at`, `subject`, `props` (the masked context), `pending_suggestion`, `suggestions`, `commitments`, `records`. A copy: changing it changes nothing. |
 | `episodes(status=None, kind=None, props=None)` | list | At most 200 episodes in memory, oldest first. `props` matches context values. |
+
+**Constraints in the `constraint/v1` form** (`docs/CONSTRAINT_CONTRACT.md`). `declare_constraint` takes
+`shape`, one of `path`, `membership`, `compare`, `count`, `required`, `scope` or 0.2.0's `path_hits_record`, which is
+`path` with `expect="absent"`. A `path` rule takes `expect` (`absent`, `present` or `all_in`) and `paths`, and for
+`absent` the `record` kind. `engine` (a string), `owner` (`usecase:<name>` or `tenant:<id>`) and `on_fail` (one of
+`handover`, `refuse`, `refuse_with_alternative`, `cancel`, `confirm`, `drop`, `flag`, or a map from the moments
+`suggest`, `act`, `recheck` to one of them) are validated and stored; a malformed one raises `ValueError` and writes
+nothing. Any other field of a shape (`against`, `values`, `allowed`, `left`, `op`, `right`, `set`, `min`, `max`,
+`ref`, `a`, `b`, `keys`, ...) is stored as given, in its JSON form, as long as JSON can hold it; a field that is None
+counts as absent; `enforced`, `type`, `layer`, `self` and the empty name are refused. This engine evaluates
+`path_hits_record` and `path`/`absent` exactly as 0.2.0 evaluates `path_hits_record`; every other kind is stored and
+listed with `enforced: False` and takes part in no veto or re-check until a later release evaluates it. These blocks
+run after the ones above:
+
+```python
+from neurons import constraints, signals
+
+declare_constraint(g, "constraint:allergens", paths=[["contains", "has_allergen"]], record="declares_allergy",
+                   shape="path", expect="absent", engine="constraint/v1", owner="usecase:cafe",
+                   on_fail={"suggest": "drop", "act": "refuse_with_alternative", "recheck": "cancel"})
+declare_constraint(g, "constraint:categories", shape="membership", values="subject.category",
+                   allowed=["drink", "cake"], expect="in", owner="tenant:r1", on_fail="drop")
+print([(c["id"], c.get("enforced", True)) for c in constraints(g)])   # allergens True, categories False
+print([x["id"] for x in signals(g)])
+```
 
 **Learned score.** For each candidate, learned is the sum of the effective LEARNED weights into it, for each distinct
 (source, relation) pair of the declared signals. The source is `for_item` for `accepted`/`rejected` signals and `src`
@@ -203,7 +232,8 @@ library: it authenticates, validates, maps errors to status codes and logs, and 
 with the package (standard library only) and serves one brain per process:
 
 ```
-NEURONS_BRAIN_TOKEN="$(openssl rand -hex 32)" python -m neurons.server --brain ./brain --name cafe --port 8000
+NEURONS_BRAIN_TOKEN="$(openssl rand -hex 32)" NEURONS_ADMIN_TOKEN="$(openssl rand -hex 32)" \
+    python -m neurons.server --brain ./brain --name cafe --port 8000
 ```
 
 - It prints one line, `{"listening": "http://127.0.0.1:8000"}`, then serves until SIGTERM or Ctrl-C. On SIGTERM it
@@ -214,9 +244,9 @@ NEURONS_BRAIN_TOKEN="$(openssl rand -hex 32)" python -m neurons.server --brain .
 - `--request-timeout` (default 5 s): how long a connection may stay silent. A body that stops arriving gets 408, and
   an idle connection is closed. SIGTERM waits at most this long for an idle client, so keep it under your
   supervisor's grace period (Docker's is 10 s).
-- **Seeding stays in Python.** There are no admin routes yet: declare the facts, constraints and signals with the
-  library (`open_brain`, `declare_constraint`, `declare_signal`, then `graph.log.close()`) before starting the server
-  on that directory.
+- **Seeding over HTTP.** The admin API (below) declares facts, synapses, constraints and signals and reads facts, so
+  a client needs no Python to set a brain up or to build its candidates and priors. Seeding with the library before
+  the server starts (`open_brain`, `declare_constraint`, `declare_signal`, then `graph.log.close()`) still works.
 
 For TypeScript and Node.js there is a client: [`clients/typescript`](../clients/typescript/README.md) in the repository.
 
@@ -224,7 +254,10 @@ For TypeScript and Node.js there is a client: [`clients/typescript`](../clients/
 from the `NEURONS_BRAIN_TOKEN` environment variable only (never the command line, where other users could read it),
 must be printable ASCII, is compared in constant time and is never logged. Without it, every route answers 403. A
 request http.server can't parse, or a method it doesn't know (`BREW`), is answered before the token is read (400,
-404 or 413, the same for every path, so it reveals nothing about the routes).
+404 or 413, the same for every path, so it reveals nothing about the routes). The admin routes under
+`/v1/brains/{brain}/admin` take the admin token from `NEURONS_ADMIN_TOKEN` instead, under the same rules, and only
+it: the brain token opens no admin route, the admin token no other (401 either way), the two must differ, and without
+an admin token every admin route answers 403 while the rest serves.
 
 **Routes.** All under `/v1`. Request and response bodies are JSON objects; the responses are the library's return
 values (above). A body field that is `null` counts as absent when the field is optional; an unknown field is refused
@@ -256,21 +289,67 @@ episode is closed, only `close` replays: a retried `record`, `commit` or `settle
 writes refuse the header with 400 (`open` is not idempotent by key; `suggest` and `withdraw` are safe to repeat), and
 reads ignore it. Retry a write only with its key.
 
+**Admin API.** All under `/v1/brains/{brain}/admin` (`...` below), with the admin token. Declaring is `PUT` by id and
+replaces what was there: `201` when it was created, `200` when it was replaced. Deleting is idempotent:
+`200 {"deleted": <id>, "existed": true|false}`. No admin route takes an `Idempotency-Key` (400 if sent): every admin
+call is safe to repeat as it is. Reads and writes take the brain's lock with the same 503 budget as the episode
+routes, and each request logs one line whose `op` is `admin.<resource>.<verb>` (`admin.facts.declare`, ...).
+
+| Route | Body | Answer |
+|---|---|---|
+| `GET .../admin/facts?type=&limit=` | | `200 {"facts": [...], "total"}`: FACT-layer neurons (constraints and signals are FACT neurons too), id order, at most `limit` (default 200, at most 1000) |
+| `GET .../admin/facts/{id}` | | `200 {"id", "type", "layer", "props", "out": [{"rel", "dst", "weight", "props"}], "in": [{"src", "rel", "weight", "props"}]}`, FACT synapses only; 404 unless `id` is a FACT neuron |
+| `PUT .../admin/facts/{id}` | `{"type", "props"?}` | `201`/`200 {"id", "type", "layer": "fact", "props"}`; the props replace the old ones |
+| `DELETE .../admin/facts/{id}?cascade=true` | | `200 {"deleted", "existed"}`; 409 `referenced` while synapses remain and `cascade` isn't set, 409 `protected` when the library refuses |
+| `PUT .../admin/facts/{src}/synapses/{rel}/{dst}` | `{"weight"?, "props"?}` | `201`/`200 {"src", "rel", "dst", "layer": "fact", "weight", "props"}`; weight (default 1) and props replace the old ones |
+| `DELETE .../admin/facts/{src}/synapses/{rel}/{dst}` | | `200 {"deleted", "existed"}` |
+| `GET .../admin/constraints` | | `200 {"constraints": [...]}`, id order, each with `enforced` |
+| `GET .../admin/constraints/{id}` | | `200` the constraint |
+| `PUT .../admin/constraints/{id}` | `{"shape", "owner", "engine"?, "on_fail"?, ...the shape's fields}` | `201`/`200` the constraint, with `enforced` |
+| `DELETE .../admin/constraints/{id}?owner=` | | `200 {"deleted", "existed"}`; `owner` (required) says who deletes |
+| `GET .../admin/signals` | | `200 {"signals": [...]}`, id order |
+| `PUT .../admin/signals/{id}` | `{"on", "relation", "delta", "src"?}` | `201`/`200 {"id", "on", "relation", "delta", "src"}` |
+| `DELETE .../admin/signals/{id}` | | `200 {"deleted", "existed"}` |
+
+- Ids and relations declared over HTTP are 1 to 200 printable characters without whitespace; `constraint:` and
+  `signal:` are prefixed when missing, and `:` may be sent as `%3A`. A fact's `type` follows the same rule. A prop
+  can't be named `id`, `type`, `layer` or `self` (a synapse's: `src`, `rel`, `dst`, `layer`, `weight`, `self`), nor
+  be empty: those are the graph's own parameters.
+- Constraint and signal neurons are the rule routes': the facts routes read and list them but refuse to declare or
+  delete them (409 `conflict`), and a synapse never touches a rule neuron (422). An id held by a neuron of another
+  type or layer is a 409 `conflict` on every declare and delete.
+- A synapse declared again with a prop dropped is deleted and re-added, which resets its `count` and `updated_at`;
+  the library reads neither on a FACT synapse.
+- A constraint comes back as the library lists it plus `enforced` (true for a rule declared with 0.2.0's library,
+  which lists without the key there). The form, the kinds and what is enforced are the library's (above): unknown
+  fields of a shape pass through; an unknown shape, `expect`, `owner`, `on_fail` value or a reserved name (the
+  library's, plus `id` and `graph` over HTTP) is a 400.
+- Ownership: a constraint owned by `usecase:<name>`, or declared with the library without an owner, is not changed or
+  deleted by a `tenant:<id>` actor: the `PUT` body's `owner` and the `DELETE`'s `?owner=` say who acts, and the answer
+  is 403 `not_owner` with nothing written. That is the only ownership rule: a use case may change anything, and one
+  tenant may change another's rule, since a brain serves one tenant with one admin token. The brain enforces the rule
+  on the owner the caller declares; with one admin token per brain, the product's backend is what keeps a tenant from
+  claiming to be the use case.
+
 **Errors.** Always `{"error": "<message>", "code": "<code>"}`. Codes never change meaning; new ones may be added.
 
 | Status | `code` | When |
 |---|---|---|
 | 400 | `bad_request` | A request line that can't be read, not a JSON object, nested over 32 levels, a number too large to store in `context` or `data`, a missing, mistyped or unknown field, a bad filter, a bad `Content-Length` or a chunked body, an `Idempotency-Key` that is malformed or sent to a route that takes none |
 | 401 | `unauthorized` | Missing or wrong token |
-| 403 | `forbidden` | The server has no token (`NEURONS_BRAIN_TOKEN` unset) |
-| 404 | `not_found` | Unknown route, method, brain, episode, commitment or suggestion |
+| 403 | `forbidden` | The server has no token (`NEURONS_BRAIN_TOKEN` unset), or no admin token (`NEURONS_ADMIN_TOKEN` unset) on an admin route |
+| 403 | `not_owner` | A `tenant:` actor changing or deleting a use case's constraint |
+| 404 | `not_found` | Unknown route, method, brain, episode, commitment, suggestion, fact or constraint |
 | 408 | `timeout` | The body didn't arrive within `--request-timeout` |
 | 409 | `vetoed` | A constraint forbids the commit; the body adds `"item"` and `"reason"` |
 | 409 | `episode_closed` | A write to a closed episode, or a close with another outcome |
 | 409 | `already_settled` | Settling a suggestion that already has an outcome |
 | 409 | `idempotency_conflict` | The key already answered another operation of the episode |
+| 409 | `conflict` | A fact, constraint or signal declared or deleted under an id that another kind of neuron holds, or a rule neuron through the facts routes |
+| 409 | `referenced` | Deleting a fact that still has synapses, without `cascade=true` |
+| 409 | `protected` | The library refuses the delete (`ProtectedError`: episode history depends on it, or an allergen still linked to food) |
 | 413 | `too_large` | A body over 64 KB, more than 200 candidates, or a request line or header too long |
-| 422 | `unknown_neuron` | A candidate, `for`, mention or committed item that is not a neuron of the brain |
+| 422 | `unknown_neuron` | A candidate, `for`, mention or committed item that is not a neuron of the brain; a synapse end that is not a fact; a `committed` signal's `src` that is not a neuron |
 | 422 | `bad_prior` | A prior that is not a finite number |
 | 500 | `internal` | A bug: the traceback goes to the `neurons.errors` logger, which may carry request data in an exception's message: keep its output as private as the brain directory |
 | 503 | `busy` | The brain stayed busy past `--lock-timeout`; nothing was written. `Retry-After: 1` |
@@ -279,7 +358,7 @@ Vetoed candidates (`vetoed`), conflicts and error bodies are always JSON objects
 them without breaking clients.
 
 **Logs.** One JSON line per request on the `neurons.server` logger: `brain`, `episode`, `op`, `status`, `ms` and
-`replayed`. Never a body, data or token. The CLI writes them to stderr.
+`replayed`. Never a body, data, prop value, rule content or token. The CLI writes them to stderr.
 
 **Limits worth knowing.** A body is read before the answer, so the client never sees a reset: up to 1 MB for a body
 over the 64 KB limit, and only up to 64 KB from a caller without the token. The request timeout applies to each read:
@@ -317,13 +396,14 @@ server.server_close()                                      # wait for the reques
 The package follows [Semantic Versioning](https://semver.org/).
 
 - **Public API:** the names exported from `neurons` (`neurons.__all__`), with the signatures, return shapes and errors
-  documented above. Everything else is internal and may change in any release. That includes `neurons.episodes`
-  helpers such as `constraints`, `signals` and `violations`, `Graph` methods and attributes that start with `_`, and
-  the event log's line format.
-- **HTTP API:** the `/v1` routes, their bodies and the error codes above, the `python -m neurons.server` options and
-  `NEURONS_BRAIN_TOKEN`, and `neurons.server.make_server`. Within `/v1` changes are additive only: new routes, new
-  optional fields, new error codes. A field is never removed or retyped and a code never changes meaning; a breaking
-  change opens `/v2`. Everything else in `neurons.server` is internal.
+  documented above (`constraints` and `signals` since 0.3.0). Everything else is internal and may change in any
+  release. That includes `neurons.episodes` helpers such as `violations`, `Graph` methods and attributes that start
+  with `_`, and the event log's line format.
+- **HTTP API:** the `/v1` routes, the admin routes included, their bodies and the error codes above, the
+  `python -m neurons.server` options, `NEURONS_BRAIN_TOKEN` and `NEURONS_ADMIN_TOKEN`, and
+  `neurons.server.make_server`. Within `/v1` changes are additive only: new routes, new optional fields, new error
+  codes. A field is never removed or retyped and a code never changes meaning; a breaking change opens `/v2`.
+  Everything else in `neurons.server` is internal.
 - **On-disk format:** the snapshot's `format` number. A release that changes what a brain directory holds either reads
   the old format or bumps the number and refuses the old one with a clear error. It never silently misreads it. The
   current format is 1.

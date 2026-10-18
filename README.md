@@ -19,8 +19,8 @@ It's a design-validation prototype: the aim is to prove the design covers everyt
 ## Quick start
 
 ```
-python3 -m unittest discover -s tests -t tests    # 390 tests
-python3 -m unittest discover -s tests/brain -t tests  # the 162 brain-only tests, no waiter involved
+python3 -m unittest discover -s tests -t tests    # 540 tests
+python3 -m unittest discover -s tests/brain -t tests  # the 179 brain-only tests, no waiter involved
 python3 simulate.py                               # four customer agents dine, then the brain sleeps on it
 python3 demo.py                                   # five nights of service with restarts and learning
 ```
@@ -613,7 +613,7 @@ Four customer agents scan the QR code and dine from arrival to payment. Latest `
   - Tables with several diners: seats, per-person allergies, split bills.
   - Returning-customer memory, which needs consent.
 
-The brain is an installable library: see [neurons/README.md](neurons/README.md) to install `neurons` from GitHub and use its episode API (declared constraints and signals, episodes the brain vetoes and learns from) in any Python project. Since 0.2.0 the same package serves that API over HTTP (`python -m neurons.server`, described in the same README), and [clients/typescript](clients/typescript/README.md) is a TypeScript client for it, for Node.js backends such as ai-waiter-pro.
+The brain is an installable library: see [neurons/README.md](neurons/README.md) to install `neurons` from GitHub and use its episode API (declared constraints and signals, episodes the brain vetoes and learns from) in any Python project. Since 0.2.0 the same package serves that API over HTTP (`python -m neurons.server`, described in the same README), and [clients/typescript](clients/typescript/README.md) is a TypeScript client for it, for Node.js backends such as ai-waiter-pro. Since 0.3.0 the server also has an admin API, behind its own token, to declare facts, synapses, constraints (in the `constraint/v1` form) and signals and to read facts, so such a backend needs no Python at all.
 
 See [docs/DESIGN_VALIDATION.md](docs/DESIGN_VALIDATION.md) for the design rationale, the decisions taken and every bug the prototype caught.
 
@@ -633,7 +633,7 @@ neurons/            the brain: standard library only, no use-case imports (pypro
   store.py          event log, snapshot, compaction, cold storage, wake-up
   privacy.py        masking of card numbers, phone numbers and email addresses
   episodes.py       declared constraints and signals; the episode API (EpisodeBrain)
-  server.py         the episode API over HTTP: python -m neurons.server
+  server.py         the episode API and the admin API over HTTP: python -m neurons.server
   README.md         the library's own README: install, quick start, API, stability policy
   CHANGELOG.md      what each release changed
 waiter_brain/       the virtual waiter: one use case of the brain
@@ -655,7 +655,7 @@ waiter_brain/       the virtual waiter: one use case of the brain
   staff.py          staff API: kitchen tickets and alerts
 simulate.py         seat customer agents and print a service report
 demo.py             five nights of service with restarts
-tests/              390 tests; tests/brain/ are the 162 brain-only ones on a fake domain
+tests/              540 tests; tests/brain/ are the 179 brain-only ones on a fake domain
 docs/DESIGN_VALIDATION.md
 docs/DESIGN_AUDIT.md
 docs/BRAIN_INDEPENDENCE.md

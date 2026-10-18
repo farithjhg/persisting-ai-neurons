@@ -169,7 +169,7 @@ they are built only when a reference use case needs them.
 | Requests inside an episode; the resolution memory | Designed (`docs/BRAIN_SERVER_DESIGN.md`, T4) |
 | Live references with observations; late signals | New |
 | The new rule types; exploration; escalation with reason codes; the MCP server | New |
-| HTTP wrapper and admin API | HTTP wrapper and a TypeScript client built (`neurons` 0.2.0, T8); admin API designed (T7) |
+| HTTP wrapper and admin API | Built: the HTTP wrapper and a TypeScript client (`neurons` 0.2.0, T8), the admin API with fact reads and constraints in the `constraint/v1` form (0.3.0, T7) |
 | Hosting: a container per brain first, serverless only after a store with one writer per brain | Planned (the ADR's library-first amendment) |
 
 ## Roadmap
@@ -189,8 +189,8 @@ Each item is a harnessed task; the order follows the dependencies.
 5. **The new rule types**, each introduced with a reference use case that needs it, after the item 2 study.
 6. **The brain's MCP server:** the episode operations as tools generated from the definition, the rules' context as
    MCP resources and prompts, proposals validated by the brain; procedures optionally published as Agent Skills.
-7. **The HTTP wrapper and admin API**, for non-Python clients, and the first hosted deployment. The HTTP wrapper and
-   its TypeScript client are built (`neurons` 0.2.0, T8); the admin API (T7) and the deployment are not.
+7. **The HTTP wrapper and admin API**, for non-Python clients, and the first hosted deployment. The HTTP wrapper,
+   its TypeScript client (`neurons` 0.2.0, T8) and the admin API (0.3.0, T7) are built; the deployment is not.
 8. **The waiter on a definition:** its 22 conversation exceptions expressed as data, and `waiter.py` shrinking to
    the channel and the phrasing. This is the platform's proof.
 9. **E-commerce support, sales calls and the study tutor as reference definitions**, built with no change to the brain

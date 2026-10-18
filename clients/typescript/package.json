@@ -1,7 +1,7 @@
 {
   "name": "@neurons/client",
-  "version": "0.2.0",
-  "description": "TypeScript client for the neurons HTTP episode API (python -m neurons.server).",
+  "version": "0.3.0",
+  "description": "TypeScript client for the neurons HTTP episode and admin APIs (python -m neurons.server).",
   "type": "module",
   "private": true,
   "engines": {

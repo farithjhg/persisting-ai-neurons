@@ -3,7 +3,45 @@
 All notable changes to the `neurons` package. The format follows [Keep a Changelog](https://keepachangelog.com/), and
 the package follows [Semantic Versioning](https://semver.org/) (see the stability policy in [README.md](README.md)).
 
-## 0.2.0 — unreleased (tagged `v0.2.0` after the pull request merges)
+## 0.3.0 — unreleased (tagged `v0.3.0` after the pull request merges)
+
+The admin API over HTTP, fact reads, and constraints in the `constraint/v1` form. Additive: nothing in 0.2.0's
+public API, HTTP API or on-disk format changes.
+
+### Added
+- The admin API in `neurons/server.py`, under `/v1/brains/{brain}/admin`, behind its own token from
+  `NEURONS_ADMIN_TOKEN` (`make_server(..., admin_token=)`): facts listed by type, one fact with its FACT synapses in
+  both directions (what a client builds candidates and priors from), facts and synapses declared with `PUT` (which
+  replaces) and deleted idempotently, constraints and signals declared, listed and deleted. The brain token opens no
+  admin route and the admin token no other; without an admin token every admin route answers 403. The error codes
+  `not_owner`, `conflict`, `referenced` and `protected`. See [README.md](README.md#http-server).
+- `declare_constraint` takes the `constraint/v1` form (`docs/CONSTRAINT_CONTRACT.md`): `shape` (`path` with
+  `expect` absent/present/all_in, `membership`, `compare`, `count`, `required`, `scope`, or 0.2.0's
+  `path_hits_record`), `engine`, `owner` and `on_fail`, validated and stored, and any other field of a shape stored
+  as given. `path_hits_record` and `path`/`absent` are evaluated as before; the other kinds are stored and listed
+  with `enforced: False` and take part in no veto until a later release evaluates them. Redeclaring replaces the
+  whole rule, stale fields included.
+- `constraints(graph)` and `signals(graph)` are public (`neurons.__all__`). A constraint in the v1 form lists with
+  every stored field plus `enforced`; a rule declared as 0.2.0 declared it keeps 0.2.0's listing shape (read
+  `c.get("enforced", True)`).
+- Ownership over HTTP: a constraint owned by `usecase:<name>`, or declared with the library without an owner, is not
+  changed or deleted by a `tenant:<id>` actor (403 `not_owner`).
+- `clients/typescript` 0.3.0: `adminToken` and the admin methods (`facts`, `fact`, `declareFact`, `deleteFact`,
+  `declareSynapse`, `deleteSynapse`, `constraints`, `constraint`, `declareConstraint`, `deleteConstraint`,
+  `signals`, `declareSignal`, `deleteSignal`), retried like reads and never keyed; its end-to-end test seeds the
+  café over HTTP.
+
+### Changed
+- A field of a constraint declared with the library is stored in its JSON form (a tuple becomes a list), as a
+  replay gives it back.
+
+### Not in this release
+- Evaluating the kinds beyond `path`/`absent`, the `on_fail` outcomes, `as_of`, structured verdicts, the learning
+  write policy; reading or editing learned synapses over HTTP; a second (use case) admin token; tasks and
+  `advance`, the resolution memory. The `_known_key` check in the server still reads the episode's internal `keys`
+  prop; it becomes a library error type in a later release.
+
+## 0.2.0 — tagged `v0.2.0` (f8b67d9)
 
 The episode API over HTTP, and a TypeScript client. Additive: nothing in 0.1.0's public API or on-disk format changes.
 

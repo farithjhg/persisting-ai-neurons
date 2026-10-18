@@ -19,7 +19,7 @@ import neurons
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 README = os.path.join(REPO, "neurons", "README.md")
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 
 
 def readme_blocks():
@@ -63,7 +63,7 @@ class PackagingTest(unittest.TestCase):
                               timeout=120)
 
     def test_the_version_is_0_1_0_everywhere(self):
-        """The current version, 0.2.0, everywhere (the name is kept from 0.1.0 so the test's history stays one)."""
+        """The current version, 0.3.0, everywhere (the name is kept from 0.1.0 so the test's history stays one)."""
         self.assertEqual(neurons.__version__, VERSION)
         with open(os.path.join(REPO, "pyproject.toml"), encoding="utf-8") as f:
             self.assertIn(f'version = "{VERSION}"', f.read())
@@ -84,7 +84,7 @@ class PackagingTest(unittest.TestCase):
 
     def test_it_imports_from_the_installed_package_with_the_episode_api(self):
         names = ["EpisodeBrain", "Vetoed", "EpisodeClosed", "AlreadySettled", "declare_constraint", "declare_signal",
-                 "Graph", "open_brain", "compact", "mask", "FACT", "EPISODIC", "LEARNED"]
+                 "constraints", "signals", "Graph", "open_brain", "compact", "mask", "FACT", "EPISODIC", "LEARNED"]
         out = self.run_outside(f"import neurons; print(neurons.__file__); from neurons import {', '.join(names)}")
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertFalse(out.stdout.strip().startswith(REPO), out.stdout)
@@ -95,12 +95,13 @@ class PackagingTest(unittest.TestCase):
         for needed in (f'pip install "neurons @ git+https://github.com/farithjhg/persisting-ai-neurons@v{VERSION}"',
                        "git+ssh://git@github.com/farithjhg/persisting-ai-neurons", "Semantic Versioning",
                        '"format": 1', "EpisodeBrain", "CHANGELOG.md",
-                       "python -m neurons.server", "NEURONS_BRAIN_TOKEN", "Idempotency-Key", "Retry-After",
-                       "clients/typescript"):
+                       "python -m neurons.server", "NEURONS_BRAIN_TOKEN", "NEURONS_ADMIN_TOKEN", "Idempotency-Key",
+                       "Retry-After", "clients/typescript", "/admin/facts", "/admin/constraints", "/admin/signals",
+                       "constraint/v1"):
             self.assertIn(needed, text)
         for code in ("bad_request", "unauthorized", "forbidden", "not_found", "vetoed", "episode_closed",
                      "already_settled", "idempotency_conflict", "too_large", "timeout", "unknown_neuron", "bad_prior",
-                     "busy", "internal"):
+                     "busy", "internal", "not_owner", "conflict", "referenced", "protected"):
             self.assertIn(f"`{code}`", text, f"the README's error table lacks {code}")
 
     def test_the_readme_examples_run_as_written_outside_the_repository(self):
@@ -111,6 +112,7 @@ class PackagingTest(unittest.TestCase):
         self.assertIn("vetoed: drink:flat_white", out.stdout)
         self.assertIn("next time: drink:oat_latte", out.stdout)
         self.assertIn("over HTTP: 201 visit:", out.stdout)  # the server example ran against the installed package
+        self.assertIn("[('constraint:allergens', True), ('constraint:categories', False)]", out.stdout)
 
     def test_the_server_runs_from_the_installed_package(self):
         out = subprocess.run([self.python, "-I", "-m", "neurons.server", "--help"], capture_output=True, text=True,

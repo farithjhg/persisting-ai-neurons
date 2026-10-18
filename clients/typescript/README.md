@@ -1,10 +1,12 @@
 # @neurons/client
 
-A TypeScript client for the neurons HTTP episode API (`python -m neurons.server`, see
+A TypeScript client for the neurons HTTP episode and admin APIs (`python -m neurons.server`, see
 [neurons/README.md](../../neurons/README.md#http-server)). It has no runtime dependencies and runs on Node.js 18.15 or
 later.
 
-- One method per route. Every response type is open (`[key: string]: unknown`), so fields the server adds later reach
+- One method per route, the admin routes included: with an `adminToken` the client declares facts, synapses,
+  constraints and signals, and reads facts, so a backend seeds a brain and builds its candidates and priors from it
+  without any Python. Every response type is open (`[key: string]: unknown`), so fields the server adds later reach
   you untouched.
 - A server error answer throws a `BrainError` with the server's `status` and `code`, and for a veto its `item` and
   `reason`. No answer at all throws a `BrainError` with status 0 and code `timeout` or `unreachable`.
@@ -17,14 +19,16 @@ later.
     generates one per call when you give none, and sends the same key on every retry of that call.
 - `openEpisode` is retried on 503 only. The server writes nothing before a 503, but a lost answer may hide an episode
   that was opened.
+- Every admin call is safe to repeat (reads, declarations that replace what was there, deletes that answer `existed`),
+  so each is retried like a read and none sends an `Idempotency-Key`.
 
 ## Install
 
 The package isn't published to a registry yet. Build a tarball from this directory and install that:
 
 ```sh
-cd clients/typescript && npm ci && npm pack        # writes neurons-client-0.2.0.tgz
-cd /path/to/your/app && npm install /path/to/neurons-client-0.2.0.tgz
+cd clients/typescript && npm ci && npm pack        # writes neurons-client-0.3.0.tgz
+cd /path/to/your/app && npm install /path/to/neurons-client-0.3.0.tgz
 ```
 
 It is an ES module. From CommonJS, use `await import("@neurons/client")`, or `require` on Node.js 20.19 or 22.12 and
@@ -77,11 +81,66 @@ const { learned } = await brain.closeEpisode(visit.id, "paid");
 | `settle(id, suggestionId, outcome, { idempotencyKey? })` | `POST .../suggestions/{sid}` |
 | `closeEpisode(id, outcome, { idempotencyKey? })` | `POST .../close` |
 
+## Admin
+
+The admin routes take the server's admin token (`NEURONS_ADMIN_TOKEN`), never the brain token, and a client without
+`adminToken` rejects every admin call with a `TypeError` before sending anything. Declaring is `PUT` by id and replaces
+what was there; deleting is idempotent and answers `{ deleted, existed }`. With them a backend seeds a brain once and
+reads its facts to build the candidates and priors for `suggest`:
+
+```ts
+const brain = new BrainClient({
+  baseUrl: "http://127.0.0.1:8000",
+  brain: "cafe",
+  token: process.env.NEURONS_BRAIN_TOKEN!,
+  adminToken: process.env.NEURONS_ADMIN_TOKEN!,
+});
+
+await brain.declareFact("cake:carrot", { type: "cake" });
+await brain.declareFact("drink:espresso", { type: "drink", props: { price: 2 } });
+await brain.declareSynapse("cake:carrot", "pairs_with", "drink:espresso", { weight: 0.7 });   // a sommelier prior
+await brain.declareConstraint("constraint:allergens", {
+  shape: "path", expect: "absent", paths: [["contains", "has_allergen"]], record: "declares_allergy",
+  engine: "constraint/v1", owner: "usecase:cafe",
+  on_fail: { suggest: "drop", act: "refuse_with_alternative", recheck: "cancel" },
+});
+await brain.declareSignal("signal:pairs", { on: "accepted", relation: "pairs_with", delta: 0.5 });
+
+// Candidates and priors from the brain, not from a copy of the menu in the backend:
+const carrot = await brain.fact("cake:carrot");
+const drinks = carrot.out.filter((s) => s.rel === "pairs_with").map((s) => ({ item: s.dst, prior: s.weight }));
+const s = await brain.suggest(visit.id, "drink", drinks, { for: "cake:carrot" });
+```
+
+| Method | Route |
+|---|---|
+| `facts({ type?, limit? })` | `GET .../admin/facts?type=&limit=` (returns `{ facts, total }`) |
+| `fact(id)` | `GET .../admin/facts/{id}` (the fact with its FACT synapses, `out` and `in`) |
+| `declareFact(id, { type, props? })` | `PUT .../admin/facts/{id}` |
+| `deleteFact(id, { cascade? })` | `DELETE .../admin/facts/{id}?cascade=true` |
+| `declareSynapse(src, rel, dst, { weight?, props? })` | `PUT .../admin/facts/{src}/synapses/{rel}/{dst}` |
+| `deleteSynapse(src, rel, dst)` | `DELETE .../admin/facts/{src}/synapses/{rel}/{dst}` |
+| `constraints()` | `GET .../admin/constraints` (returns the array) |
+| `constraint(id)` | `GET .../admin/constraints/{id}` |
+| `declareConstraint(id, rule)` | `PUT .../admin/constraints/{id}` |
+| `deleteConstraint(id, { owner })` | `DELETE .../admin/constraints/{id}?owner=` |
+| `signals()` | `GET .../admin/signals` (returns the array) |
+| `declareSignal(id, { on, relation, delta, src? })` | `PUT .../admin/signals/{id}` |
+| `deleteSignal(id)` | `DELETE .../admin/signals/{id}` |
+
+A constraint is declared in the `constraint/v1` form (`shape`, `owner`, `engine?`, `on_fail?` and the shape's own
+fields) and comes back with `enforced`: whether this brain's engine evaluates it. Today that is `path_hits_record`
+and `path` with `expect: "absent"`; every other kind is stored and listed but takes part in no veto, so check
+`enforced` before relying on a rule. `owner` is `usecase:<name>` or `tenant:<id>`, and a tenant can't change or delete
+a use case's constraint (`BrainError` 403 `not_owner`). The error codes are the server's (`neurons/README.md`):
+`conflict`, `referenced`, `protected`, `not_owner`, `unknown_neuron` among them.
+
 ## Options
 
 | Option | Default | |
 |---|---|---|
 | `baseUrl`, `brain`, `token` | required | `baseUrl` is an absolute `http(s)` URL without a query or fragment. The token is kept private: it is not in `client.options` and never printed. |
+| `adminToken` | none | The admin token, for the admin methods. Kept private like `token`. |
 | `timeoutMs` | `10000` | Per attempt, connection and answer together. |
 | `retries` | `3` | After the first attempt. |
 | `backoffMs`, `maxBackoffMs` | `100`, `2000` | The first backoff ceiling, which doubles per retry, and its cap. The wait is random below the ceiling. |
@@ -95,5 +154,6 @@ npm ci
 npm test        # builds, then the unit tests, the type fixtures and an end-to-end test against a real server
 ```
 
-The end-to-end test runs `python3` (or `$PYTHON`) from the repository: it seeds a café brain with the library, starts
-`python -m neurons.server` on it, and drives a visit through the client.
+The end-to-end test runs `python3` (or `$PYTHON`) from the repository: it starts `python -m neurons.server` on an
+empty brain directory, declares a café through the admin methods, builds the drinks' priors from the brain's own
+synapses, and drives a visit through the client.
