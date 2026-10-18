@@ -101,5 +101,14 @@ Last verify (step 6): `bash .harness/dod.sh` -> first "DOD FAIL: neurons/README.
   0.3.0; neurons/README.md documents the admin API, the constraint form, ownership, the limits and the new error
   rows, and the README's new python block runs under the packaging test; the design, platform and contract docs
   say what 0.3.0 built; README.md's test counts updated (540 tests, 179 in tests/brain).
-Reviewer (step 6): pending
-Next action: reviewer on step 6; commit after APPROVE; then the final review on the full diff vs Base.
+Reviewer (step 6): the human said "Approved" and then "commit now, I'll re-review after" while the reviewer was
+  still reading the diff (2026-10-18): step 6 was committed on the human's word as f005601. The reviewer's verdict
+  then came back REJECT — rejections 1/3 — one blocking, doc-only: README.md's quick-start comments still said
+  390/162 tests (the layout line had been updated). Fixed (540/179) together with its minors (the DELETE
+  constraint's `owner` is required; 404 covers facts and constraints; `id`/`graph` are reserved over HTTP; the T7
+  row says the waiter's route aliases were left out) in the follow-up commit 43511a7, on the human's instruction
+  ("apply the doc fixes now"). Two scope notes for the human from that review: docs/PLATFORM.md's roadmap item 7
+  prose was edited (GOAL allows "status rows only"; the old sentence would have been false), and
+  package-lock.json's engines.node moved from >=18 to >=18.15, catching up with package.json as it was at Base.
+Next action: the final review on the full diff vs Base (running); COMPLETE only if dod.sh is green and the verdict
+  is APPROVE.
