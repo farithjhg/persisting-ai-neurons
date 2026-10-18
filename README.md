@@ -4,7 +4,7 @@ When you work on a project with an AI agent, you generate a tremendous amount of
 
 This repository explores *persisting neurons*: a brain made of a knowledge graph that grows with every interaction, is kept on disk, and wakes up after a restart knowing everything it learned. The use case is a **virtual waiter** that looks after a restaurant table from the moment guests scan the QR code until they pay, and gets better with every guest.
 
-It's a design-validation prototype: the aim is to prove the design covers everything a real waiter needs before building the product. The brain uses Python's standard library only. Only the optional LLM layer needs the Anthropic SDK. ANTHROPIC_API_KEY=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
+It's a design-validation prototype: the aim is to prove the design covers everything a real waiter needs before building the product. The brain uses Python's standard library only. The command-line tools read the API key from a `.env` file with python-dotenv, and only the optional LLM layer needs the Anthropic SDK. 
 
 ## Contents
 
@@ -19,6 +19,7 @@ It's a design-validation prototype: the aim is to prove the design covers everyt
 ## Quick start
 
 ```
+pip install -r requirements.txt                   # python-dotenv for .env; the Anthropic SDK for the LLM layer
 python3 -m unittest discover -s tests -t tests    # 540 tests
 python3 -m unittest discover -s tests/brain -t tests  # the 179 brain-only tests, no waiter involved
 python3 simulate.py                               # four customer agents dine, then the brain sleeps on it
@@ -28,8 +29,7 @@ python3 demo.py                                   # five nights of service with 
 Run the waiter as a server:
 
 ```
-pip install -r requirements.txt                   # only for the LLM layer
-export ANTHROPIC_API_KEY=...                      # Claude understands the guests
+echo "ANTHROPIC_API_KEY=..." > .env               # or export it; .env is git-ignored, the real environment wins
 python3 -m waiter_brain.server --brain ./brain --print-qr --admin-token "$TOKEN" --staff-token "$STAFF_TOKEN"
 python3 -m waiter_brain.server --brain ./brain --nlu rules   # offline: keyword matcher instead of Claude
 ```

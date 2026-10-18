@@ -6,6 +6,8 @@
     python3 simulate.py --llm-waiter             # Claude understands the guests
     python3 simulate.py --brain ./brain          # keep what the waiter learns
 
+ANTHROPIC_API_KEY is read from the environment or from a .env file (current directory or a parent).
+
 Against a running server (a real HTTP client, like the phone that scanned the QR code):
 
     python3 -m waiter_brain.server --brain ./brain --speed 60 --print-qr --nlu rules
@@ -43,6 +45,9 @@ def report(waiter, vid, transcript):
 
 
 def main():
+    from dotenv import find_dotenv, load_dotenv
+
+    load_dotenv(find_dotenv(usecwd=True))
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--persona", choices=sorted(PERSONAS), action="append",
                     help="who comes to dinner (repeatable; default: everyone)")

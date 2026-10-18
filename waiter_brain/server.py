@@ -212,6 +212,9 @@ def parse_args(argv=None):
 
 
 def main():
+    from dotenv import find_dotenv, load_dotenv
+
+    load_dotenv(find_dotenv(usecwd=True))  # before parse_args: .env may also hold WAITER_ADMIN_TOKEN / WAITER_STAFF_TOKEN
     args = parse_args()
     logging.basicConfig(level=logging.INFO)
     clock = ScaledClock(args.speed) if args.speed != 1.0 else time.time

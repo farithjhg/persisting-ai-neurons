@@ -7,5 +7,7 @@
 # Python
 __pycache__/
 
+# Local secrets (ANTHROPIC_API_KEY, tokens)
+
 # Local brains created by the server or demo (root only: tests/brain/ is the brain-only test suite)
 /brain/
