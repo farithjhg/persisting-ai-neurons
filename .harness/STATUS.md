@@ -1,5 +1,5 @@
 State: IN_PROGRESS
-Step: 3/6 — Base: claude/tender-euler-d4cyyj@f8b67d9 (main after PR #6; neurons 0.2.0; the T8 harness COMPLETE)
+Step: 4/6 — Base: claude/tender-euler-d4cyyj@f8b67d9 (main after PR #6; neurons 0.2.0; the T8 harness COMPLETE)
 Previous task (T8, the HTTP episode API and the TypeScript client, 0.2.0) COMPLETE: its harness files are in git
   history at f8b67d9. v0.2.0 tagged and pushed by the human on 2026-10-18 (54575a0 -> f8b67d9, verified with
   git ls-remote).
@@ -54,4 +54,23 @@ Reviewer (step 2, re-review): APPROVE — rejections 1/3 — "VERDICT: APPROVE";
   the commit (a rule neuron is refused as a synapse end with 422, so the rule routes can always delete it; a
   fact's type is validated like an id) and re-verified: step tests "Ran 42 tests in 21.946s / OK". The third
   (the --admin-token CLI test passes on HEAD too, as a pin) needs no change.
-Step 2 committed (see git log). Next action: step 3, the constraints and signals routes with ownership (tests first).
+Step 2 committed as 8322c29.
+Last verify (step 3): `PYTHONPATH=tests python3 -m unittest server.test_admin_rules` -> before: "Ran 19 tests
+  / FAILED (failures=84)" (404 on every rule route), then "Ran 19 tests in 11.128s / OK"; full suite
+  "Ran 540 tests in 97.072s / OK (skipped=1)"; `bash .harness/dod.sh` -> "DOD FAIL (server): neurons.__version__
+  is 0.2.0" and nothing else: every probe of section 2 passes; the version is step 6's (section 3, the CLI
+  probe, is then reached; the CLI with both tokens is covered by tests/server/test_admin_auth.py meanwhile).
+Reviewer (step 3): REJECT — rejections 1/3 — one blocking: a constraint field named `self` reached the graph
+  call (500). Fixed in the library (`_rule` refuses `self` and the empty name with ValueError; episodes.py is in
+  scope additively) and in the wrapper (`id`, `graph`, `self`, `""` are 400). Minors fixed: the id length counts
+  the prefix; a `src` on an accepted/rejected signal is 400 before the 422 existence check. Minors noted for
+  step 6's docs: a tenant may replace or delete another tenant's rule (one tenant per brain; only
+  usecase-vs-tenant is contracted) and the delete's `owner` is declarative with one admin token. Re-verified:
+  brain.test_constraint_form + server.test_admin_rules "Ran 35 tests in 11.183s / OK"; suite "Ran 540 tests
+  in 95.069s / OK (skipped=1)"; dod.sh fails only on the version.
+Reviewer (step 3, re-review): APPROVE — rejections 1/3 — "VERDICT: APPROVE"; three minors: a rule neuron as
+  a committed signal's src is now 422 (fixed, tested); AC3's "fields the contract doesn't name are 400" is to be
+  read with the contract section's pass-through rule (unknown fields of a shape pass through; unknown shapes,
+  expects, owners, on_fail values and reserved names are 400): to be stated in step 6's docs and at the final
+  review; tenant-vs-tenant stays documented at step 6.
+Step 3 committed (see git log). Next action: step 4, the TypeScript client's admin methods (tests first).

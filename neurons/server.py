@@ -32,7 +32,8 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import __version__
-from .episodes import CONSTRAINT, EPISODE, OUTCOMES, SIGNAL, AlreadySettled, EpisodeBrain, EpisodeClosed, Vetoed
+from .episodes import (CONSTRAINT, EPISODE, OUTCOMES, OWNER, SIGNAL, SIGNAL_ON, AlreadySettled, EpisodeBrain,
+                       EpisodeClosed, Vetoed, constraints, declare_constraint, declare_signal, signals)
 from .graph import EPISODIC, FACT, ProtectedError, ReferencedError, edge_key
 from .store import open_brain
 
@@ -215,6 +216,13 @@ class Api:
             ("DELETE", A + r"/facts/([^/]+)", "admin.facts.delete"),
             ("PUT", S, "admin.synapses.declare"),
             ("DELETE", S, "admin.synapses.delete"),
+            ("GET", A + r"/constraints", "admin.constraints.list"),
+            ("GET", A + r"/constraints/([^/]+)", "admin.constraints.read"),
+            ("PUT", A + r"/constraints/([^/]+)", "admin.constraints.declare"),
+            ("DELETE", A + r"/constraints/([^/]+)", "admin.constraints.delete"),
+            ("GET", A + r"/signals", "admin.signals.list"),
+            ("PUT", A + r"/signals/([^/]+)", "admin.signals.declare"),
+            ("DELETE", A + r"/signals/([^/]+)", "admin.signals.delete"),
             ("GET", r"/v1/health", "health"),
             ("GET", r"/v1/brains/([^/]+)", "brain"),
             ("POST", r"/v1/brains/([^/]+)/episodes", "open"),
@@ -450,6 +458,153 @@ class Api:
             if existed:
                 self.graph.delete_edge(src, rel, dst, FACT)
             return 200, {"deleted": edge_key(src, rel, dst, FACT), "existed": existed}
+
+    # ------------------------------------------------- admin: constraints and signals
+
+    @staticmethod
+    def _rule_id(value, kind):
+        """The full neuron id of the rule named ``value``, as the library names it: the prefix is added when missing."""
+        full = value if isinstance(value, str) and value.startswith(f"{kind}:") else f"{kind}:{value}"
+        _id(full, f"the {kind}'s id")
+        return full
+
+    def _rule_node(self, nid, kind):
+        """The neuron ``nid`` when it is a FACT neuron of type ``kind``, None when there is none; 409 when another kind
+        of neuron holds the id."""
+        n = self.graph.node(nid)
+        if n is not None and (n.type, n.layer) != (kind, FACT):
+            raise ApiError(409, "conflict", f"{nid!r} exists as a {n.layer} {n.type!r} neuron")
+        return n
+
+    @staticmethod
+    def _listed(rules):
+        """Constraints as the API shows them: ``enforced`` on every entry. The library lists a rule declared as 0.2.0
+        declared it without the key; such a rule is enforced."""
+        return [dict(c, enforced=c.get("enforced", True)) for c in rules]
+
+    def _constraint(self, nid):
+        return next((c for c in self._listed(constraints(self.graph)) if c["id"] == nid), None)
+
+    @staticmethod
+    def _actor(owner, what="'owner'"):
+        """Who acts: ``usecase:<name>`` or ``tenant:<id>``."""
+        if not isinstance(owner, str) or not OWNER.fullmatch(owner):
+            raise _bad(f"{what} must be usecase:<name> or tenant:<id>")
+        return owner
+
+    @staticmethod
+    def _owned(n, actor, verb):
+        """403 when a tenant would change or delete a rule the use case owns. A rule without an owner (declared with
+        the library) is the use case's: not a tenant's to change."""
+        owner = n.props.get("owner")
+        if actor.startswith("tenant:") and not (isinstance(owner, str) and owner.startswith("tenant:")):
+            raise ApiError(403, "not_owner", f"{n.id} is owned by {owner or 'the use case'}: a tenant can't {verb} it")
+
+    def op_admin_constraints_list(self, request):
+        self._query(request, ())
+        request.key("admin.constraints.list")
+        with self._locked():
+            return 200, {"constraints": self._listed(constraints(self.graph))}
+
+    def op_admin_constraints_read(self, request, cid):
+        self._query(request, ())
+        request.key("admin.constraints.read")
+        nid = self._rule_id(cid, CONSTRAINT)
+        with self._locked():
+            found = self._constraint(nid)
+            if found is None:
+                raise _not_found(f"no constraint {nid!r}")
+            return 200, found
+
+    def op_admin_constraints_declare(self, request, cid):
+        """Declare a constraint in the constraint/v1 form, or replace it: the body's ``shape`` and ``owner`` are
+        required, ``paths`` and ``record`` are the path kinds' operands, every other field is the library's to
+        validate (``engine``, ``on_fail``) or store as given."""
+        nid = self._rule_id(cid, CONSTRAINT)
+        body = _parse(request.raw)
+        for key in ("shape", "owner"):
+            if body.get(key) is None:
+                raise _bad(f"missing field(s): {key}")
+        taken = sorted(set(body) & {"id", "graph", "self", ""})  # the declare call's own names, and the empty name
+        if taken:
+            raise _bad("a constraint's field can't be named " + ", ".join(repr(k) for k in taken))
+        actor = self._actor(body["owner"])
+        _finite(body, "the constraint")
+        fields = {k: v for k, v in body.items() if k not in ("shape", "paths", "record")}
+        request.key("admin.constraints.declare")
+        with self._locked():
+            existing = self._rule_node(nid, CONSTRAINT)
+            if existing is not None:
+                self._owned(existing, actor, "change")
+            self._library(declare_constraint, self.graph, nid, body.get("paths"), body.get("record"),
+                          shape=body["shape"], **fields)
+            return (200 if existing is not None else 201), self._constraint(nid)
+
+    def op_admin_constraints_delete(self, request, cid):
+        q = self._query(request, ("owner",))
+        if "owner" not in q:
+            raise _bad("'owner' is required: who deletes, usecase:<name> or tenant:<id>")
+        actor = self._actor(q["owner"])
+        request.key("admin.constraints.delete")
+        nid = self._rule_id(cid, CONSTRAINT)
+        with self._locked():
+            n = self._rule_node(nid, CONSTRAINT)
+            if n is None:
+                return 200, {"deleted": nid, "existed": False}
+            self._owned(n, actor, "delete")
+            self._delete_rule(nid)
+            return 200, {"deleted": nid, "existed": True}
+
+    def _delete_rule(self, nid):
+        try:
+            self.graph.delete_node(nid)
+        except ReferencedError as exc:
+            raise ApiError(409, "referenced", str(exc)) from None
+        except ProtectedError as exc:
+            raise ApiError(409, "protected", str(exc)) from None
+
+    def op_admin_signals_list(self, request):
+        self._query(request, ())
+        request.key("admin.signals.list")
+        with self._locked():
+            return 200, {"signals": signals(self.graph)}
+
+    def op_admin_signals_declare(self, request, sid):
+        nid = self._rule_id(sid, SIGNAL)
+        body = request.body(required=("on", "relation", "delta"), optional=("src",))
+        if body["on"] not in SIGNAL_ON:
+            raise _bad(f"'on' must be one of {', '.join(SIGNAL_ON)}")
+        _id(body["relation"], "'relation'")
+        delta = body["delta"]
+        try:
+            finite = not isinstance(delta, bool) and isinstance(delta, (int, float)) and math.isfinite(float(delta))
+        except OverflowError:
+            finite = False
+        if not finite or delta == 0:
+            raise _bad("'delta' must be a finite non-zero number")
+        src = body.get("src")
+        if src is not None and (not isinstance(src, str) or not src):
+            raise _bad("'src' must be a non-empty neuron id")
+        if (body["on"] == "committed") != (src is not None):
+            raise _bad("a committed signal needs a 'src'; an accepted or rejected one takes none")
+        request.key("admin.signals.declare")
+        with self._locked():
+            existing = self._rule_node(nid, SIGNAL)
+            if src is not None and (self.graph.node(src) is None or self.graph.node(src).type in RULES):
+                raise ApiError(422, "unknown_neuron", f"'src' {src!r} is not a neuron of this brain, or is a rule")
+            self._library(declare_signal, self.graph, nid, on=body["on"], relation=body["relation"], delta=delta, src=src)
+            return (200 if existing is not None else 201), next(s for s in signals(self.graph) if s["id"] == nid)
+
+    def op_admin_signals_delete(self, request, sid):
+        self._query(request, ())
+        request.key("admin.signals.delete")
+        nid = self._rule_id(sid, SIGNAL)
+        with self._locked():
+            n = self._rule_node(nid, SIGNAL)
+            if n is None:
+                return 200, {"deleted": nid, "existed": False}
+            self._delete_rule(nid)
+            return 200, {"deleted": nid, "existed": True}
 
     # ------------------------------------------------------------------- routes
 

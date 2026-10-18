@@ -35,7 +35,7 @@ EXPECTS = ("absent", "present", "all_in")  # of a `path` rule
 MOMENTS = ("suggest", "act", "recheck")
 ON_FAIL = ("handover", "refuse", "refuse_with_alternative", "cancel", "confirm", "drop", "flag")
 OWNER = re.compile(r"(usecase|tenant):\S+")  # usecase:<name> or tenant:<id>
-RESERVED = ("enforced", "type", "layer")  # the listing's own key and the neuron's own; never a stored field
+RESERVED = ("enforced", "type", "layer", "self", "")  # the listing's key, the graph call's own names, the empty name
 SIGNAL_ON = ("accepted", "rejected", "committed")
 EPISODE = "episode"
 COUNTER = "episodes:counter"  # an EPISODIC neuron holding the next number per kind, so ids are never reused
@@ -96,7 +96,7 @@ def _rule(shape, paths, record, fields):
     fields = {k: v for k, v in fields.items() if v is not None}
     for key in RESERVED:
         if key in fields:
-            raise ValueError(f"{key!r} is the listing's own field, not one of the rule's")
+            raise ValueError(f"a rule's field can't be named {key!r}")
     props = {"shape": shape}
     if shape in (PATH_HITS_RECORD, PATH):
         props["paths"] = _relations(paths)

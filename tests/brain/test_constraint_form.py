@@ -126,7 +126,7 @@ class DeclareV1Test(unittest.TestCase):
             dict(V1, owner=["usecase:x"]), dict(V1, owner="customer:1"),
             dict(V1, on_fail="explode"), dict(V1, on_fail={"suggest": "explode"}), dict(V1, on_fail={"reply": "drop"}),
             dict(V1, on_fail={}), dict(V1, on_fail=3), dict(V1, on_fail=["drop"]),
-            dict(V1, enforced=True), dict(V1, type="rule"), dict(V1, layer="fact"),
+            dict(V1, enforced=True), dict(V1, type="rule"), dict(V1, layer="fact"), dict(V1, self=1), dict(V1, **{"": 1}),
             dict(V1, note={1, 2}), dict(V1, note=float("nan")), dict(V1, note=object()),
             {"shape": "membership", "values": "x", "paths": [["carries"]], "record": "sensitivity"},
         ]
