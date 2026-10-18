@@ -2,9 +2,13 @@
 
 A constraint and a signal are FACT neurons, so they are curated data, logged, snapshotted and never learned.
 
-- A constraint (shape ``path_hits_record``) vetoes an item when a path from it, along any of its declared relation
-  sequences, ends at a neuron that a record of the declared kind in the same episode mentions. The evaluator follows
-  FACT synapses only: learned or episodic weights can never decide, add or lift a veto.
+- A constraint (shape ``path_hits_record``, or ``path`` with ``expect: absent``) vetoes an item when a path from it,
+  along any of its declared relation sequences, ends at a neuron that a record of the declared kind in the same
+  episode mentions. The evaluator follows FACT synapses only: learned or episodic weights can never decide, add or
+  lift a veto.
+- The other kinds of ``constraint/v1`` (docs/CONSTRAINT_CONTRACT.md: ``path`` with ``present`` or ``all_in``,
+  ``membership``, ``compare``, ``count``, ``required``, ``scope``) are declared, stored and listed with their fields,
+  but this engine does not evaluate them: ``constraints`` says so with ``enforced: False``.
 - Both are named by their neuron id: ``"constraint:<name>"`` / ``"signal:<name>"``; the prefix is added when the id
   given lacks it. Declaring again under the same id replaces the rule.
 - A signal says what an outcome teaches. ``accepted`` and ``rejected`` reinforce ``suggestion.for -relation->
@@ -16,6 +20,7 @@ Standard library only; the brain knows nothing about the use case.
 import copy
 import json
 import math
+import re
 from numbers import Real
 
 from .graph import EPISODIC, FACT, LEARNED
@@ -24,6 +29,13 @@ from .privacy import mask
 CONSTRAINT = "constraint"
 SIGNAL = "signal"
 PATH_HITS_RECORD = "path_hits_record"
+PATH = "path"
+SHAPES = (PATH_HITS_RECORD, PATH, "membership", "compare", "count", "required", "scope")  # constraint/v1's kinds
+EXPECTS = ("absent", "present", "all_in")  # of a `path` rule
+MOMENTS = ("suggest", "act", "recheck")
+ON_FAIL = ("handover", "refuse", "refuse_with_alternative", "cancel", "confirm", "drop", "flag")
+OWNER = re.compile(r"(usecase|tenant):\S+")  # usecase:<name> or tenant:<id>
+RESERVED = ("enforced", "type", "layer")  # the listing's own key and the neuron's own; never a stored field
 SIGNAL_ON = ("accepted", "rejected", "committed")
 EPISODE = "episode"
 COUNTER = "episodes:counter"  # an EPISODIC neuron holding the next number per kind, so ids are never reused
@@ -60,12 +72,80 @@ def _relations(paths):
     return rels
 
 
-def declare_constraint(graph, id, paths, record):
-    """Declare (or redeclare) a ``path_hits_record`` constraint; returns its neuron id."""
+def _on_fail(value):
+    if isinstance(value, str):
+        if value not in ON_FAIL:
+            raise ValueError(f"on_fail must be one of {ON_FAIL}, got {value!r}")
+        return value
+    if not isinstance(value, dict) or not value:
+        raise ValueError(f"on_fail must be an outcome or a non-empty map from moment to outcome, got {value!r}")
+    for moment, outcome in value.items():
+        if moment not in MOMENTS:
+            raise ValueError(f"on_fail moments are {MOMENTS}, got {moment!r}")
+        if outcome not in ON_FAIL:
+            raise ValueError(f"on_fail outcomes are {ON_FAIL}, got {outcome!r} for {moment}")
+    return value
+
+
+def _rule(shape, paths, record, fields):
+    """The props a ``declare_constraint`` call stores, validated; ``fields`` whose value is None count as absent."""
+    if shape is None:
+        shape = PATH_HITS_RECORD
+    if not isinstance(shape, str) or shape not in SHAPES:
+        raise ValueError(f"shape must be one of {SHAPES}, got {shape!r}")
+    fields = {k: v for k, v in fields.items() if v is not None}
+    for key in RESERVED:
+        if key in fields:
+            raise ValueError(f"{key!r} is the listing's own field, not one of the rule's")
+    props = {"shape": shape}
+    if shape in (PATH_HITS_RECORD, PATH):
+        props["paths"] = _relations(paths)
+        if shape == PATH:
+            expect = fields.get("expect")
+            if expect not in EXPECTS:
+                raise ValueError(f"a path rule's expect must be one of {EXPECTS}, got {expect!r}")
+        elif "expect" in fields:
+            raise ValueError(f"{PATH_HITS_RECORD} takes no expect: it is {PATH} with expect 'absent'")
+        if record is not None or shape == PATH_HITS_RECORD or fields.get("expect") == "absent":
+            _name(record, "record kind")
+            props["record"] = record
+    elif paths is not None or record is not None:
+        raise ValueError(f"a {shape} rule takes no paths or record")
+    if "engine" in fields:
+        _name(fields["engine"], "engine")
+    if "owner" in fields:
+        if not isinstance(fields["owner"], str) or not OWNER.fullmatch(fields["owner"]):
+            raise ValueError(f"owner must be usecase:<name> or tenant:<id>, got {fields['owner']!r}")
+    if "on_fail" in fields:
+        _on_fail(fields["on_fail"])
+    props.update(fields)
+    _storable(props, "a constraint's fields")
+    return json.loads(json.dumps(props))  # stored in its JSON form (tuples become lists), as a replay gives it back
+
+
+def _enforced_by(props):
+    """Whether this engine evaluates a rule with these props: the legacy shape, or ``path`` with ``expect: absent``."""
+    return props["shape"] == PATH_HITS_RECORD or (props["shape"] == PATH and props.get("expect") == "absent"
+                                                  and "record" in props)
+
+
+def declare_constraint(graph, id, paths=None, record=None, *, shape=None, **fields):
+    """Declare (or redeclare) a constraint; returns its neuron id.
+
+    Without ``shape``, or with ``shape="path_hits_record"``, this is 0.2.0's call: ``paths`` (a list of relation
+    lists) and ``record`` (the kind whose mentions end a forbidden path). ``shape="path"`` takes ``expect`` (``absent``,
+    ``present`` or ``all_in``) and ``paths``, and ``record`` for ``absent``; the other kinds of ``constraint/v1`` take
+    their own fields. ``engine`` (a string), ``owner`` (``usecase:<name>`` or ``tenant:<id>``) and ``on_fail`` (one
+    outcome, or a map from moment to outcome) are validated and stored; any other field is stored as given, as long as
+    JSON can hold it. A field that is None counts as absent. Redeclaring replaces the whole rule."""
     nid = _neuron(graph, id, CONSTRAINT)
-    _name(record, "record kind")
-    rels = _relations(paths)
-    graph.add_node(nid, CONSTRAINT, FACT, shape=PATH_HITS_RECORD, paths=rels, record=record)
+    props = _rule(shape, paths, record, fields)
+    with graph.lock:
+        existing = graph.node(nid)
+        stale = sorted(set(existing.props) - set(props)) if existing is not None else []
+        graph.add_node(nid, CONSTRAINT, FACT, **props)
+        if stale:
+            graph.unset_props(nid, *stale)
     return nid
 
 
@@ -93,10 +173,34 @@ def _declared(graph, type, *keys):
 
 
 def constraints(graph):
-    """The declared constraints, in id order."""
-    return [{"id": n.id, "shape": n.props["shape"], "paths": [list(p) for p in n.props["paths"]],
-             "record": n.props["record"]} for n in _declared(graph, CONSTRAINT, "shape", "paths", "record")
-            if n.props["shape"] == PATH_HITS_RECORD]
+    """The declared constraints, in id order, each with its id and every stored field.
+
+    A rule declared in the ``constraint/v1`` form (any shape but ``path_hits_record``, or any of ``engine``, ``owner``,
+    ``on_fail`` and the other fields) also carries ``enforced``: whether this engine evaluates it. A rule declared as
+    0.2.0 declared it (``path_hits_record`` with ``paths`` and ``record`` only) is listed as 0.2.0 listed it, without
+    the key; it is enforced."""
+    found = []
+    for n in _rules(graph):
+        rule = {"id": n.id, **copy.deepcopy(n.props)}
+        if n.props["shape"] != PATH_HITS_RECORD or set(n.props) - {"shape", "paths", "record"}:
+            rule["enforced"] = _enforced_by(n.props)
+        found.append(rule)
+    return found
+
+
+def _rules(graph):
+    """The constraint neurons that hold a rule, in id order."""
+    for n in _declared(graph, CONSTRAINT, "shape"):
+        p = n.props
+        if p["shape"] in SHAPES and not (p["shape"] in (PATH_HITS_RECORD, PATH) and "paths" not in p) \
+                and not (p["shape"] == PATH_HITS_RECORD and "record" not in p):
+            yield n
+
+
+def _enforced(graph):
+    """The constraints this engine evaluates, each as ``{"id", "paths", "record"}``; no copy, read only."""
+    return [{"id": n.id, "paths": n.props["paths"], "record": n.props["record"]}
+            for n in _rules(graph) if _enforced_by(n.props)]
 
 
 def signals(graph, on=None):
@@ -108,7 +212,7 @@ def signals(graph, on=None):
 
 def constraint_record_kinds(graph):
     """The record kinds some constraint reads: recording one of them re-checks the open commitments."""
-    return {c["record"] for c in constraints(graph)}
+    return {c["record"] for c in _enforced(graph)}
 
 
 def _fact_paths(graph, start, rels):
@@ -120,11 +224,12 @@ def _fact_paths(graph, start, rels):
 
 def violations(graph, item, records):
     """Every constraint ``item`` breaks given an episode's ``records`` (dicts with ``kind`` and ``mentions``), in
-    constraint id order, as ``{"constraint", "reason"}``. Reads facts and records only; writes nothing."""
+    constraint id order, as ``{"constraint", "reason"}``. Reads facts and records only; writes nothing. Only the
+    enforced constraints take part."""
     found = []
     if graph.node(item) is None:
         return found
-    for c in constraints(graph):
+    for c in _enforced(graph):
         mentioned = {m for r in records if r.get("kind") == c["record"] for m in r.get("mentions") or ()}
         if not mentioned:
             continue

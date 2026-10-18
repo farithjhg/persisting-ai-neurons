@@ -14,7 +14,13 @@ Each step: tests first, seen failing; then the code; then the reviewer; commit a
    written (`graph.log.count` unchanged); replacement removes stale fields; a 0.2.0-style call stores exactly what
    0.2.0 stored (compare the neuron's props with a literal); a declared rule survives `compact` + `open_brain` and a
    replay; an unenforced rule never vetoes.
-   Verify: `python3 -m unittest tests.brain.test_constraint_form` failing before, passing after; the full suite OK.
+   Verify: `PYTHONPATH=tests python3 -m unittest brain.test_constraint_form` failing before, passing after; the full
+   suite OK.
+   Refinement (step 1, 2026-10-18): the Base test `test_a_constraint_is_a_fact_neuron_holding_its_rule` pins the
+   exact 0.2.0 listing `{id, shape, paths, record}` for a bare `path_hits_record` rule, so `constraints()` keeps
+   that shape for a rule declared with no `constraint/v1` field and adds `enforced` (with every stored field) to
+   every rule that carries one or has another shape. Every rule declared over HTTP carries `owner`, so it lists
+   in the v1 form; the wrapper presents `enforced: true` for bare Python-declared rules (step 3).
 
 2. **Server: the admin token and the facts routes** (AC1, AC2).
    Files: `neurons/server.py`, `tests/server/support.py` (gains an admin token and `Running(admin_token=...)`),

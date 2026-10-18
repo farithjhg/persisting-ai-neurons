@@ -15,7 +15,8 @@ See ``neurons/README.md`` for installing, the API and the stability policy.
 
 __version__ = "0.2.0"
 
-from .episodes import AlreadySettled, EpisodeBrain, EpisodeClosed, Vetoed, declare_constraint, declare_signal
+from .episodes import (AlreadySettled, EpisodeBrain, EpisodeClosed, Vetoed, constraints, declare_constraint,
+                       declare_signal, signals)
 from .graph import EPISODIC, FACT, LAYERS, LEARNED, LEARNED_MAX, LEARNED_MIN, Graph, ProtectedError, ReferencedError, edge_key
 from .privacy import mask
 from .store import ColdStorage, compact, open_brain
@@ -23,4 +24,4 @@ from .store import ColdStorage, compact, open_brain
 __all__ = ["Graph", "open_brain", "compact", "ColdStorage", "mask", "edge_key", "ProtectedError", "ReferencedError",
            "FACT", "EPISODIC", "LEARNED", "LAYERS", "LEARNED_MIN", "LEARNED_MAX",
            "EpisodeBrain", "Vetoed", "EpisodeClosed", "AlreadySettled", "declare_constraint", "declare_signal",
-           "__version__"]
+           "constraints", "signals", "__version__"]
