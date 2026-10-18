@@ -19,8 +19,8 @@ It's a design-validation prototype: the aim is to prove the design covers everyt
 ## Quick start
 
 ```
-python3 -m unittest discover -s tests -t tests    # 390 tests
-python3 -m unittest discover -s tests/brain -t tests  # the 162 brain-only tests, no waiter involved
+python3 -m unittest discover -s tests -t tests    # 540 tests
+python3 -m unittest discover -s tests/brain -t tests  # the 179 brain-only tests, no waiter involved
 python3 simulate.py                               # four customer agents dine, then the brain sleeps on it
 python3 demo.py                                   # five nights of service with restarts and learning
 ```

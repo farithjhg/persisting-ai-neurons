@@ -306,7 +306,7 @@ routes, and each request logs one line whose `op` is `admin.<resource>.<verb>` (
 | `GET .../admin/constraints` | | `200 {"constraints": [...]}`, id order, each with `enforced` |
 | `GET .../admin/constraints/{id}` | | `200` the constraint |
 | `PUT .../admin/constraints/{id}` | `{"shape", "owner", "engine"?, "on_fail"?, ...the shape's fields}` | `201`/`200` the constraint, with `enforced` |
-| `DELETE .../admin/constraints/{id}?owner=` | | `200 {"deleted", "existed"}`; `owner` says who deletes |
+| `DELETE .../admin/constraints/{id}?owner=` | | `200 {"deleted", "existed"}`; `owner` (required) says who deletes |
 | `GET .../admin/signals` | | `200 {"signals": [...]}`, id order |
 | `PUT .../admin/signals/{id}` | `{"on", "relation", "delta", "src"?}` | `201`/`200 {"id", "on", "relation", "delta", "src"}` |
 | `DELETE .../admin/signals/{id}` | | `200 {"deleted", "existed"}` |
@@ -322,7 +322,8 @@ routes, and each request logs one line whose `op` is `admin.<resource>.<verb>` (
   the library reads neither on a FACT synapse.
 - A constraint comes back as the library lists it plus `enforced` (true for a rule declared with 0.2.0's library,
   which lists without the key there). The form, the kinds and what is enforced are the library's (above): unknown
-  fields of a shape pass through; an unknown shape, `expect`, `owner`, `on_fail` value or a reserved name is a 400.
+  fields of a shape pass through; an unknown shape, `expect`, `owner`, `on_fail` value or a reserved name (the
+  library's, plus `id` and `graph` over HTTP) is a 400.
 - Ownership: a constraint owned by `usecase:<name>`, or declared with the library without an owner, is not changed or
   deleted by a `tenant:<id>` actor: the `PUT` body's `owner` and the `DELETE`'s `?owner=` say who acts, and the answer
   is 403 `not_owner` with nothing written. That is the only ownership rule: a use case may change anything, and one
@@ -338,7 +339,7 @@ routes, and each request logs one line whose `op` is `admin.<resource>.<verb>` (
 | 401 | `unauthorized` | Missing or wrong token |
 | 403 | `forbidden` | The server has no token (`NEURONS_BRAIN_TOKEN` unset), or no admin token (`NEURONS_ADMIN_TOKEN` unset) on an admin route |
 | 403 | `not_owner` | A `tenant:` actor changing or deleting a use case's constraint |
-| 404 | `not_found` | Unknown route, method, brain, episode, commitment or suggestion |
+| 404 | `not_found` | Unknown route, method, brain, episode, commitment, suggestion, fact or constraint |
 | 408 | `timeout` | The body didn't arrive within `--request-timeout` |
 | 409 | `vetoed` | A constraint forbids the commit; the body adds `"item"` and `"reason"` |
 | 409 | `episode_closed` | A write to a closed episode, or a close with another outcome |
