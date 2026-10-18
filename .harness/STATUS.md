@@ -1,5 +1,5 @@
 State: IN_PROGRESS
-Step: 4/6 — Base: claude/tender-euler-d4cyyj@f8b67d9 (main after PR #6; neurons 0.2.0; the T8 harness COMPLETE)
+Step: 5/6 — Base: claude/tender-euler-d4cyyj@f8b67d9 (main after PR #6; neurons 0.2.0; the T8 harness COMPLETE)
 Previous task (T8, the HTTP episode API and the TypeScript client, 0.2.0) COMPLETE: its harness files are in git
   history at f8b67d9. v0.2.0 tagged and pushed by the human on 2026-10-18 (54575a0 -> f8b67d9, verified with
   git ls-remote).
@@ -73,4 +73,12 @@ Reviewer (step 3, re-review): APPROVE — rejections 1/3 — "VERDICT: APPROVE";
   read with the contract section's pass-through rule (unknown fields of a shape pass through; unknown shapes,
   expects, owners, on_fail values and reserved names are 400): to be stated in step 6's docs and at the final
   review; tenant-vs-tenant stays documented at step 6.
-Step 3 committed (see git log). Next action: step 4, the TypeScript client's admin methods (tests first).
+Step 3 committed as 70331e0.
+Last verify (step 4): `cd clients/typescript && npm test` -> before: the build fails ("error TS2339: Property
+  'facts' does not exist on type 'BrainClient'" and the like, plus adminToken on the options), then
+  "# pass 33 / # fail 0" (base 23: ten new tests). package.json is 0.3.0; no dependency changed.
+Reviewer (step 4): APPROVE — rejections 0/3 — "VERDICT: APPROVE"; four minors: `Constraint.owner` is now
+  optional (Python-declared rules list without one; fixture `pythonRule` added) and the route test checks that
+  only calls with a body send a Content-Type (fixed, "# pass 33 / # fail 0"); package-lock.json's version and
+  package.json's description are step 6's (release).
+Step 4 committed (see git log). Next action: step 5, the end-to-end test seeding over HTTP (tests first).

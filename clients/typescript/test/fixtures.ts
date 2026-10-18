@@ -48,3 +48,44 @@ export const SHAPES = {
   record: Object.keys(record).sort(),
   ranked: Object.keys(ranked).sort(),
 };
+
+// ------------------------------------------------------------------------------------ the admin API's objects (0.3.0)
+import type {
+  Constraint, Deleted, Fact, FactWithSynapses, Signal, Synapse, SynapseIn, SynapseOut,
+} from "../src/index.js";
+
+export const fact: Fact = { id: "drink:espresso", type: "drink", layer: "fact", props: { price: 2 } };
+export const synapseOut: SynapseOut = { rel: "pairs_with", dst: "drink:espresso", weight: 0.7, props: {} };
+export const synapseIn: SynapseIn = { src: "cake:carrot", rel: "pairs_with", weight: 0.7, props: {} };
+export const factWithSynapses: FactWithSynapses = {
+  id: "cake:carrot", type: "cake", layer: "fact", props: {}, out: [synapseOut], in: [],
+};
+export const synapse: Synapse = {
+  src: "cake:carrot", rel: "pairs_with", dst: "drink:espresso", layer: "fact", weight: 0.7, props: { by: "sommelier" },
+};
+export const constraint: Constraint = {
+  id: "constraint:allergens", shape: "path", expect: "absent", paths: [["contains", "has_allergen"]],
+  record: "declares_allergy", engine: "constraint/v1", owner: "usecase:cafe",
+  on_fail: { suggest: "drop", act: "refuse_with_alternative", recheck: "cancel" }, enforced: true,
+};
+export const unenforced: Constraint = {
+  id: "constraint:categories", shape: "membership", values: "subject.category", allowed: ["drink", "cake"],
+  expect: "in", owner: "tenant:r1", on_fail: "drop", enforced: false,
+};
+/** A rule declared with the Python 0.2.0 library: no owner, engine or on_fail; the server still says `enforced`. */
+export const pythonRule: Constraint = {
+  id: "constraint:house", shape: "path_hits_record", paths: [["contains"]], record: "said", enforced: true,
+};
+export const signal: Signal = { id: "signal:pairs", on: "accepted", relation: "pairs_with", delta: 0.5, src: null };
+export const deleted: Deleted = { deleted: "drink:tea", existed: true };
+
+/** The fields each admin object carries, for the end-to-end test to compare with a live server. */
+export const ADMIN_SHAPES = {
+  fact: Object.keys(fact).sort(),
+  factWithSynapses: Object.keys(factWithSynapses).sort(),
+  synapseOut: Object.keys(synapseOut).sort(),
+  synapseIn: Object.keys(synapseIn).sort(),
+  synapse: Object.keys(synapse).sort(),
+  signal: Object.keys(signal).sort(),
+  deleted: Object.keys(deleted).sort(),
+};
