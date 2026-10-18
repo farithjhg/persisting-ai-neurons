@@ -4,7 +4,7 @@ When you work on a project with an AI agent, you generate a tremendous amount of
 
 This repository explores *persisting neurons*: a brain made of a knowledge graph that grows with every interaction, is kept on disk, and wakes up after a restart knowing everything it learned. The use case is a **virtual waiter** that looks after a restaurant table from the moment guests scan the QR code until they pay, and gets better with every guest.
 
-It's a design-validation prototype: the aim is to prove the design covers everything a real waiter needs before building the product. The brain uses Python's standard library only. Only the optional LLM layer needs the Anthropic SDK.
+It's a design-validation prototype: the aim is to prove the design covers everything a real waiter needs before building the product. The brain uses Python's standard library only. Only the optional LLM layer needs the Anthropic SDK. ANTHROPIC_API_KEY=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
 
 ## Contents
 
