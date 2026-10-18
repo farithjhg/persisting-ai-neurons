@@ -1,0 +1,141 @@
+variable "name" {
+  description = "The brain's name: its URL segment (/v1/brains/<name>), host label (<name>.<domain_name>) and access point."
+  type        = string
+}
+
+variable "name_prefix" {
+  description = "Prefix of every resource name (<project>-<environment>)."
+  type        = string
+}
+
+variable "cpu" {
+  description = "Fargate CPU units of the task."
+  type        = number
+}
+
+variable "memory" {
+  description = "Fargate memory (MiB) of the task."
+  type        = number
+}
+
+variable "image" {
+  description = "Server image reference (<repository url>:<tag>)."
+  type        = string
+}
+
+variable "run" {
+  description = "Run the brain's task (desired count 1); false keeps the service at 0 tasks (no image pushed yet)."
+  type        = bool
+}
+
+variable "cluster_arn" {
+  description = "ARN of the ECS cluster."
+  type        = string
+}
+
+variable "vpc_id" {
+  description = "VPC of the target group."
+  type        = string
+}
+
+variable "subnet_ids" {
+  description = "Subnets of the task."
+  type        = list(string)
+}
+
+variable "assign_public_ip" {
+  description = "Give the task a public IP (public subnets without a NAT gateway)."
+  type        = bool
+}
+
+variable "security_group_id" {
+  description = "Security group of the task."
+  type        = string
+}
+
+variable "container_port" {
+  description = "Port the server listens on."
+  type        = number
+}
+
+variable "posix_uid" {
+  description = "uid and gid the server runs as (the image's USER and the access point's posix_user)."
+  type        = number
+}
+
+variable "file_system_id" {
+  description = "ID of the brains' EFS file system."
+  type        = string
+}
+
+variable "file_system_arn" {
+  description = "ARN of the brains' EFS file system."
+  type        = string
+}
+
+variable "access_point_id" {
+  description = "ID of this brain's EFS access point."
+  type        = string
+}
+
+variable "access_point_arn" {
+  description = "ARN of this brain's EFS access point."
+  type        = string
+}
+
+variable "https_listener_arn" {
+  description = "ARN of the shared HTTPS listener."
+  type        = string
+}
+
+variable "listener_priority" {
+  description = "Priority of this brain's host rule on the HTTPS listener."
+  type        = number
+}
+
+variable "domain_name" {
+  description = "Parent domain; the brain is served at https://<name>.<domain_name>."
+  type        = string
+}
+
+variable "hosted_zone_id" {
+  description = "Route 53 hosted zone of domain_name."
+  type        = string
+}
+
+variable "alb_dns_name" {
+  description = "DNS name of the load balancer."
+  type        = string
+}
+
+variable "alb_zone_id" {
+  description = "Route 53 zone ID of the load balancer."
+  type        = string
+}
+
+variable "ecr_repository_arn" {
+  description = "ARN of the ECR repository the task pulls from."
+  type        = string
+}
+
+variable "log_retention_days" {
+  description = "Days the brain's CloudWatch logs are kept."
+  type        = number
+}
+
+variable "secret_recovery_window_days" {
+  description = "Days a deleted token secret can still be recovered."
+  type        = number
+}
+
+variable "token_generation" {
+  description = "Generation of the brain token; changing it creates a new token and redeploys."
+  type        = number
+  default     = 1
+}
+
+variable "admin_token_generation" {
+  description = "Generation of the admin token; changing it creates a new token and redeploys."
+  type        = number
+  default     = 1
+}

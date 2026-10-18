@@ -1,0 +1,29 @@
+output "url" {
+  description = "Base URL of the brain (its API is under /v1/brains/<name>)."
+  value       = "https://${local.host}"
+}
+
+output "brain_token_secret_arn" {
+  description = "ARN of the Secrets Manager secret holding the brain token."
+  value       = aws_secretsmanager_secret.brain.arn
+}
+
+output "admin_token_secret_arn" {
+  description = "ARN of the Secrets Manager secret holding the admin token."
+  value       = aws_secretsmanager_secret.admin.arn
+}
+
+output "service_name" {
+  description = "Name of the brain's ECS service."
+  value       = aws_ecs_service.this.name
+}
+
+output "log_group_name" {
+  description = "Name of the brain's CloudWatch log group."
+  value       = aws_cloudwatch_log_group.this.name
+}
+
+output "target_group_arn" {
+  description = "ARN of the brain's target group."
+  value       = aws_lb_target_group.this.arn
+}

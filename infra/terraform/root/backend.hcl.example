@@ -1,0 +1,7 @@
+# Copy to backend.hcl (gitignored) and fill in from the bootstrap stack:
+#   terraform -chdir=infra/terraform/bootstrap output -raw backend_hcl > infra/terraform/root/backend.hcl
+# then: terraform -chdir=infra/terraform/root init -backend-config=backend.hcl
+bucket     = "neurons-tfstate-<account id>-<region>"
+key        = "neurons/prod/terraform.tfstate"
+region     = "us-east-1"
+kms_key_id = "arn:aws:kms:us-east-1:<account id>:key/<key id>"

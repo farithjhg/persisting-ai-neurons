@@ -1,0 +1,42 @@
+variable "aws_region" {
+  description = "AWS region of the state bucket (use the same region as the main stack)."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[a-z]{2}(-[a-z]+)+-[0-9]$", var.aws_region))
+    error_message = "aws_region must be an AWS region name such as us-east-1."
+  }
+}
+
+variable "project" {
+  description = "Project name, used in resource names and tags."
+  type        = string
+  default     = "neurons"
+
+  validation {
+    condition     = can(regex("^[a-z][a-z0-9-]{1,20}$", var.project))
+    error_message = "project must be 2-21 lowercase letters, digits or '-', starting with a letter."
+  }
+}
+
+variable "state_bucket_name" {
+  description = "Name of the S3 state bucket. Null builds <project>-tfstate-<account id>-<region>, unique per account and region."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.state_bucket_name == null || can(regex("^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$", var.state_bucket_name))
+    error_message = "state_bucket_name must be a valid S3 bucket name (3-63 lowercase letters, digits, '.' or '-')."
+  }
+}
+
+variable "noncurrent_version_retention_days" {
+  description = "Days an overwritten state version is kept. Old versions hold old tokens: keep this short but long enough to roll back."
+  type        = number
+  default     = 90
+
+  validation {
+    condition     = var.noncurrent_version_retention_days >= 1
+    error_message = "noncurrent_version_retention_days must be at least 1."
+  }
+}

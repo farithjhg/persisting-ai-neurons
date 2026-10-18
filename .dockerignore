@@ -1,0 +1,6 @@
+# Allowlist: the image needs only the neurons package.
+*
+!neurons/
+!neurons/**
+**/__pycache__
+**/*.pyc
