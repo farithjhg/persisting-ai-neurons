@@ -623,6 +623,8 @@ See [docs/BRAIN_INDEPENDENCE.md](docs/BRAIN_INDEPENDENCE.md) for a review of whe
 
 See [docs/BRAIN_SERVER_DESIGN.md](docs/BRAIN_SERVER_DESIGN.md) for the design of the brain server: the episode API through which any use case, in-process or over HTTP, opens an episode, records what happens, asks for suggestions, commits and closes; and the resolution memory, what the brain learns from how a request was solved. The API contract is a one-way door recorded in [docs/adr/0001-episode-api-contract.md](docs/adr/0001-episode-api-contract.md) (status: accepted, with a library-first amendment).
 
+See [docs/DEPLOY_AWS.md](docs/DEPLOY_AWS.md) for deploying the brain server on AWS with Terraform (one container and one HTTPS host name per brain) and for sharing a brain with its consumers. The decision is recorded in [docs/adr/0002-aws-deployment.md](docs/adr/0002-aws-deployment.md) (status: proposed).
+
 See [docs/DESIGN_AUDIT.md](docs/DESIGN_AUDIT.md) for a requirement-by-requirement audit of the code against the original design proposal, and the prioritised list of changes it recommends. Changes 1 (masking personal data) and 2 (the staff channel with kitchen tickets) are implemented.
 
 ## Project layout
@@ -656,9 +658,13 @@ waiter_brain/       the virtual waiter: one use case of the brain
 simulate.py         seat customer agents and print a service report
 demo.py             five nights of service with restarts
 tests/              540 tests; tests/brain/ are the 179 brain-only ones on a fake domain
+Dockerfile          the brain server image: python -m neurons.server, one brain per container
+infra/terraform/    Terraform for AWS: bootstrap (state bucket) and root (ECS Fargate, EFS, ALB, WAF per brain)
 docs/DESIGN_VALIDATION.md
 docs/DESIGN_AUDIT.md
 docs/BRAIN_INDEPENDENCE.md
 docs/BRAIN_SERVER_DESIGN.md
+docs/DEPLOY_AWS.md
 docs/adr/0001-episode-api-contract.md
+docs/adr/0002-aws-deployment.md
 ```
