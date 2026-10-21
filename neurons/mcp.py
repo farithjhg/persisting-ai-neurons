@@ -90,6 +90,11 @@ class LocalBackend:
             raise ValueError("'episode' must be a non-empty episode id")
         return self.episodes.episode(args["episode"])
 
+    def _tool_brain_advance_episode(self, args):
+        if not isinstance(args.get("episode"), str) or not args["episode"]:
+            raise ValueError("'episode' must be a non-empty episode id")
+        return self.episodes.advance(args["episode"], to_task=args.get("to_task"))
+
     def _tool_brain_list_episodes(self, args):
         return {
             "episodes": self.episodes.episodes(
@@ -235,6 +240,7 @@ class HttpBackend:
         if parsed.scheme not in ("http", "https") or not parsed.hostname:
             raise ValueError(f"invalid base_url {base_url!r}")
         self.url = parsed
+        self.hostname = parsed.hostname
         self.name = name
         self.prefix = f"/v1/brains/{urllib.parse.quote(name, safe='')}"
         self.token = token
@@ -246,7 +252,7 @@ class HttpBackend:
         if not token:
             raise McpToolError("forbidden", "missing token for requested operation")
         cls = http.client.HTTPSConnection if self.url.scheme == "https" else http.client.HTTPConnection
-        conn = cls(self.url.hostname, self.url.port, timeout=self.timeout)
+        conn = cls(self.hostname, self.url.port, timeout=self.timeout)
         headers = {"Authorization": f"Bearer {token}"}
         if key:
             headers["Idempotency-Key"] = key
@@ -285,6 +291,10 @@ class HttpBackend:
             return self._request("POST", f"{self.prefix}/episodes", body)
         if tool == "brain_get_episode":
             return self._request("GET", f"{self.prefix}/episodes/{seg(args.get('episode', ''))}")
+        if tool == "brain_advance_episode":
+            ep = seg(args.get("episode", ""))
+            body = {"to_task": args["to_task"]} if args.get("to_task") is not None else {}
+            return self._request("POST", f"{self.prefix}/episodes/{ep}/advance", body)
         if tool == "brain_list_episodes":
             q = {}
             if args.get("status"):
@@ -422,6 +432,16 @@ AGENT_TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {"episode": {"type": "string"}},
+            "required": ["episode"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "brain_advance_episode",
+        "description": "Advance an episode to the next task in the FACT task graph, lapsing any pending suggestion.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"episode": {"type": "string"}, "to_task": {"type": "string"}},
             "required": ["episode"],
             "additionalProperties": False,
         },
@@ -711,7 +731,7 @@ class McpServer:
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="python -m neurons.mcp", description=__doc__.split("\n\n")[0])
+    parser = argparse.ArgumentParser(prog="python -m neurons.mcp", description=(__doc__ or "").split("\n\n")[0])
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--brain", help="local brain directory to open directly")
     group.add_argument("--url", help="base URL of a running neurons.server (e.g. http://127.0.0.1:8000)")
@@ -728,7 +748,8 @@ def main(argv=None):
         finally:
             with graph.lock:
                 graph.flush_activity()
-                graph.log.close()
+                if graph.log is not None:
+                    graph.log.close()
     else:
         if not args.name:
             parser.error("--name is required when using --url")

@@ -182,8 +182,8 @@ from neurons import constraints, signals
 declare_constraint(g, "constraint:allergens", paths=[["contains", "has_allergen"]], record="declares_allergy",
                    shape="path", expect="absent", engine="constraint/v1", owner="usecase:cafe",
                    on_fail={"suggest": "drop", "act": "refuse_with_alternative", "recheck": "cancel"})
-declare_constraint(g, "constraint:categories", shape="membership", values="subject.category",
-                   allowed=["drink", "cake"], expect="in", owner="tenant:r1", on_fail="drop")
+declare_constraint(g, "constraint:categories", shape="count", set="episode.commitments",
+                   owner="tenant:r1", on_fail="drop")
 print([(c["id"], c.get("enforced", True)) for c in constraints(g)])   # allergens True, categories False
 print([x["id"] for x in signals(g)])
 ```

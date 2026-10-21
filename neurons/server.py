@@ -229,6 +229,7 @@ class Api:
             ("POST", r"/v1/brains/([^/]+)/episodes", "open"),
             ("GET", r"/v1/brains/([^/]+)/episodes", "list"),
             ("GET", E, "read"),
+            ("POST", E + r"/advance", "advance"),
             ("POST", E + r"/record", "record"),
             ("POST", E + r"/suggest", "suggest"),
             ("POST", E + r"/commit", "commit"),
@@ -666,6 +667,16 @@ class Api:
         request.line["episode"] = ep
         with self._locked():
             return 200, self._library(self.episodes.episode, ep)
+
+    def op_advance(self, request, ep):
+        request.line["episode"] = ep
+        body = request.body(optional=("to_task",))
+        to_task = _text(body, "to_task", required=False)
+        request.key("advance")
+        with self._locked():
+            if to_task is not None:
+                self._neuron(to_task, "to_task")
+            return 200, self._library(self.episodes.advance, ep, to_task=to_task)
 
     def op_record(self, request, ep):
         request.line["episode"] = ep

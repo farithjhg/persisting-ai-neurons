@@ -124,9 +124,35 @@ def _rule(shape, paths, record, fields):
 
 
 def _enforced_by(props):
-    """Whether this engine evaluates a rule with these props: the legacy shape, or ``path`` with ``expect: absent``."""
-    return props["shape"] == PATH_HITS_RECORD or (props["shape"] == PATH and props.get("expect") == "absent"
-                                                  and "record" in props)
+    """Whether this engine evaluates a rule with these props."""
+    shape = props["shape"]
+    if shape == PATH_HITS_RECORD:
+        return True
+    if shape == PATH:
+        expect = props.get("expect")
+        if expect == "absent":
+            return "record" in props or isinstance(props.get("against"), (str, list))
+        if expect in ("present", "all_in"):
+            return "record" in props or isinstance(props.get("against"), (str, list)) or (
+                expect == "present" and props.get("engine") == "constraint/v1" and "against" not in props
+            )
+        return False
+    if shape == "membership":
+        return (isinstance(props.get("values"), str) and isinstance(props.get("allowed"), list)
+                and props.get("expect") in ("in", "not_in"))
+    if shape == "compare":
+        return ("left" in props and "right" in props
+                and props.get("op") in ("=", "==", "!=", "≠", "<", "<=", "≤", ">", ">=", "≥"))
+    if shape == "count":
+        has_bound = any(isinstance(props.get(k), int) and not isinstance(props.get(k), bool) for k in ("min", "max"))
+        return isinstance(props.get("set"), (str, list)) and has_bound
+    if shape == "required":
+        return isinstance(props.get("ref"), str) and bool(props["ref"])
+    if shape == "scope":
+        return (isinstance(props.get("a"), str) and isinstance(props.get("b"), str)
+                and isinstance(props.get("keys"), list) and bool(props["keys"])
+                and all(isinstance(k, str) and k for k in props["keys"]))
+    return False
 
 
 def declare_constraint(graph, id, paths=None, record=None, *, shape=None, **fields):
@@ -198,9 +224,8 @@ def _rules(graph):
 
 
 def _enforced(graph):
-    """The constraints this engine evaluates, each as ``{"id", "paths", "record"}``; no copy, read only."""
-    return [{"id": n.id, "paths": n.props["paths"], "record": n.props["record"]}
-            for n in _rules(graph) if _enforced_by(n.props)]
+    """The constraints this engine evaluates, each as ``{"id", ...props}``; no copy, read only."""
+    return [{"id": n.id, **n.props} for n in _rules(graph) if _enforced_by(n.props)]
 
 
 def signals(graph, on=None):
@@ -210,9 +235,27 @@ def signals(graph, on=None):
             for n in _declared(graph, SIGNAL, "on", "relation", "delta") if on is None or n.props["on"] == on]
 
 
+_RECORD_REF_RE = re.compile(r"^episode\.records\[([^\]]+)\]")
+
+
+def _rule_record_kinds(rule):
+    kinds = set()
+    if isinstance(rule.get("record"), str) and rule["record"]:
+        kinds.add(rule["record"])
+    for val in rule.values():
+        if isinstance(val, str):
+            m = _RECORD_REF_RE.match(val)
+            if m:
+                kinds.add(m.group(1))
+    return kinds
+
+
 def constraint_record_kinds(graph):
     """The record kinds some constraint reads: recording one of them re-checks the open commitments."""
-    return {c["record"] for c in _enforced(graph)}
+    kinds = set()
+    for c in _enforced(graph):
+        kinds.update(_rule_record_kinds(c))
+    return kinds
 
 
 def _fact_paths(graph, start, rels):
@@ -222,24 +265,251 @@ def _fact_paths(graph, start, rels):
     return frontier
 
 
-def violations(graph, item, records):
-    """Every constraint ``item`` breaks given an episode's ``records`` (dicts with ``kind`` and ``mentions``), in
-    constraint id order, as ``{"constraint", "reason"}``. Reads facts and records only; writes nothing. Only the
-    enforced constraints take part."""
-    found = []
-    if graph.node(item) is None:
-        return found
-    for c in _enforced(graph):
-        mentioned = {m for r in records if r.get("kind") == c["record"] for m in r.get("mentions") or ()}
-        if not mentioned:
+def _as_list(val):
+    if val is None:
+        return []
+    if isinstance(val, (list, tuple, set)):
+        return list(val)
+    return [val]
+
+
+def _walk_value(obj, parts):
+    current = [obj]
+    for part in parts:
+        nxt = []
+        for item in current:
+            if isinstance(item, dict) and part in item and item[part] is not None:
+                val = item[part]
+                if isinstance(val, list):
+                    nxt.extend(val)
+                else:
+                    nxt.append(val)
+        current = nxt
+    return current
+
+
+def _resolve_from_nodes(graph, node_ids, parts):
+    current_nodes = [nid for nid in node_ids if graph.node(nid) is not None]
+    idx = 0
+    while idx < len(parts):
+        part = parts[idx]
+        if part == "id":
+            return list(current_nodes)
+        if part == "type":
+            return [graph.node(nid).type for nid in current_nodes if graph.node(nid) is not None]
+        if part == "props":
+            rest = parts[idx + 1:]
+            out = []
+            for nid in current_nodes:
+                node = graph.node(nid)
+                if node is not None:
+                    out.extend(_walk_value(node.props, rest))
+            return out
+        # Either a relation hop or a direct property shorthand (e.g. subject.category -> node.props['category'])
+        next_nodes = []
+        for nid in current_nodes:
+            next_nodes.extend(e.dst for e in graph.out(nid, part, FACT))
+        if next_nodes:
+            current_nodes = next_nodes
+            idx += 1
             continue
+        # Fallback to property lookup on current_nodes
+        rest = parts[idx:]
+        out = []
+        for nid in current_nodes:
+            node = graph.node(nid)
+            if node is not None:
+                out.extend(_walk_value(node.props, rest))
+        return out
+    return list(current_nodes)
+
+
+def _resolve_ref(graph, item, records, episode, operand):
+    """Resolve a constraint operand or reference to a list of values (or return None if unresolved)."""
+    if not isinstance(operand, str):
+        return _as_list(operand)
+    ep = episode or {}
+    ctx = ep.get("context") if isinstance(ep.get("context"), dict) else (ep.get("props") if isinstance(ep.get("props"), dict) else {})
+    if operand == "subject":
+        return [item] if graph.node(item) is not None else []
+    if operand.startswith("subject."):
+        if graph.node(item) is None:
+            return []
+        return _resolve_from_nodes(graph, [item], operand.split(".")[1:])
+    if operand == "episode.subject":
+        subj = ep.get("subject")
+        return [subj] if isinstance(subj, str) and subj else []
+    if operand.startswith("episode.subject."):
+        subj = ep.get("subject")
+        if not isinstance(subj, str) or not subj or graph.node(subj) is None:
+            return []
+        return _resolve_from_nodes(graph, [subj], operand.split(".")[2:])
+    if operand == "episode.task":
+        task = ep.get("task") or ctx.get("task")
+        return [task] if isinstance(task, str) and task else []
+    if operand == "episode.commitments":
+        comms = ep.get("commitments") or []
+        return [c["item"] for c in comms if isinstance(c, dict) and c.get("status") == "committed" and "item" in c]
+    if operand == "episode.records":
+        return list(records or ())
+    if operand.startswith("episode.context."):
+        return _walk_value(ctx, operand.split(".")[2:])
+    m = re.match(r"^episode\.records\[([^\]]+)\](?:\.(.*))?$", operand)
+    if m:
+        kind, tail = m.group(1), m.group(2)
+        matched = [r for r in (records or ()) if isinstance(r, dict) and r.get("kind") == kind]
+        if not tail:
+            return matched
+        if tail == "mentions":
+            return [x for r in matched for x in (r.get("mentions") or ())]
+        if tail.startswith("data."):
+            data_parts = tail.split(".")[1:]
+            out = []
+            for r in matched:
+                if isinstance(r.get("data"), dict):
+                    out.extend(_walk_value(r["data"], data_parts))
+            return out
+        return []
+    if ":" in operand:
+        head, *rest = operand.split(".")
+        if graph.node(head) is not None:
+            return _resolve_from_nodes(graph, [head], rest)
+    return [operand]
+
+
+def _cmp_values(left, op, right):
+    if op in ("=", "=="):
+        if isinstance(left, bool) or isinstance(right, bool):
+            return left is right
+        return left == right
+    if op in ("!=", "≠"):
+        return not _cmp_values(left, "=", right)
+    if isinstance(left, bool) or isinstance(right, bool):
+        return False
+    if isinstance(left, Real) and isinstance(right, Real):
+        if not (math.isfinite(left) and math.isfinite(right)):
+            return False
+    elif not (isinstance(left, str) and isinstance(right, str)):
+        return False
+    if op == "<":
+        return left < right
+    if op in ("<=", "≤"):
+        return left <= right
+    if op == ">":
+        return left > right
+    if op in (">=", "≥"):
+        return left >= right
+    return False
+
+
+def _evaluate_rule(graph, c, item, records, episode):
+    shape = c["shape"]
+    if shape == PATH_HITS_RECORD or (shape == PATH and c.get("expect") == "absent"):
+        if "record" in c:
+            mentioned = {m for r in (records or ()) if r.get("kind") == c["record"] for m in r.get("mentions") or ()}
+            label = f"mentioned by a {c['record']!r} record"
+        else:
+            mentioned = set(_resolve_ref(graph, item, records, episode, c.get("against")))
+            label = f"in {c.get('against')!r}"
+        if not mentioned:
+            return None
         for rels in c["paths"]:
             hit = next((p for p in _fact_paths(graph, item, rels) if p[-1] in mentioned), None)
             if hit is not None:
                 route = "".join(f" -{rel}-> {node}" for rel, node in zip(rels, hit[1:]))
-                found.append({"constraint": c["id"],
-                              "reason": f"{c['id']}: {item}{route}, mentioned by a {c['record']!r} record"})
-                break
+                return f"{c['id']}: {item}{route}, {label}"
+        return None
+
+    if shape == PATH and c.get("expect") == "present":
+        all_paths = [p for rels in c["paths"] for p in _fact_paths(graph, item, rels)]
+        if "record" in c or "against" in c:
+            target = ({m for r in (records or ()) if r.get("kind") == c["record"] for m in r.get("mentions") or ()}
+                      if "record" in c else set(_resolve_ref(graph, item, records, episode, c.get("against"))))
+            if any(p[-1] in target for p in all_paths):
+                return None
+            return f"{c['id']}: no path from {item} reaches required target"
+        if all_paths:
+            return None
+        return f"{c['id']}: no path from {item} along {c['paths']}"
+
+    if shape == PATH and c.get("expect") == "all_in":
+        target = ({m for r in (records or ()) if r.get("kind") == c["record"] for m in r.get("mentions") or ()}
+                  if "record" in c else set(_resolve_ref(graph, item, records, episode, c.get("against"))))
+        ends = [p[-1] for rels in c["paths"] for p in _fact_paths(graph, item, rels)]
+        missing = [end for end in ends if end not in target]
+        if missing:
+            return f"{c['id']}: {item} requires {missing[0]} which is not in {c.get('against') or c.get('record')}"
+        return None
+
+    if shape == "membership":
+        vals = _resolve_ref(graph, item, records, episode, c.get("values"))
+        if not vals:
+            return f"{c['id']}: unresolved {c.get('values')!r} on {item}"
+        allowed = c.get("allowed") or []
+        expect = c.get("expect")
+        if expect == "in" and all(any(_cmp_values(v, "=", a) for a in allowed) for v in vals):
+            return None
+        if expect == "not_in" and all(not any(_cmp_values(v, "=", a) for a in allowed) for v in vals):
+            return None
+        return f"{c['id']}: {c.get('values')} {vals!r} failed membership {expect} {allowed!r}"
+
+    if shape == "compare":
+        left_vals = _resolve_ref(graph, item, records, episode, c.get("left"))
+        right_vals = _resolve_ref(graph, item, records, episode, c.get("right"))
+        if len(left_vals) != 1 or len(right_vals) != 1:
+            return f"{c['id']}: unresolved comparison operands for {item}"
+        if _cmp_values(left_vals[0], c.get("op"), right_vals[0]):
+            return None
+        return f"{c['id']}: {left_vals[0]!r} {c.get('op')} {right_vals[0]!r} did not hold for {item}"
+
+    if shape == "count":
+        items = _resolve_ref(graph, item, records, episode, c.get("set"))
+        n = len(items)
+        min_v = c.get("min")
+        max_v = c.get("max")
+        if isinstance(min_v, int) and not isinstance(min_v, bool) and n < min_v:
+            return f"{c['id']}: count of {c.get('set')} is {n}, below min {min_v}"
+        if isinstance(max_v, int) and not isinstance(max_v, bool) and n > max_v:
+            return f"{c['id']}: count of {c.get('set')} is {n}, above max {max_v}"
+        return None
+
+    if shape == "required":
+        vals = _resolve_ref(graph, item, records, episode, c.get("ref"))
+        if vals:
+            return None
+        return f"{c['id']}: required reference {c.get('ref')!r} is missing or empty"
+
+    if shape == "scope":
+        a_vals = _resolve_ref(graph, item, records, episode, c.get("a"))
+        b_vals = _resolve_ref(graph, item, records, episode, c.get("b"))
+        if len(a_vals) != 1 or len(b_vals) != 1:
+            return f"{c['id']}: unresolved scope operands for {item}"
+        a_obj, b_obj = a_vals[0], b_vals[0]
+        for key in c.get("keys") or ():
+            av = a_obj.get(key) if isinstance(a_obj, dict) else (a_obj if key == "id" and isinstance(a_obj, str) else None)
+            bv = b_obj.get(key) if isinstance(b_obj, dict) else (b_obj if key == "id" and isinstance(b_obj, str) else None)
+            if av is None or bv is None or not _cmp_values(av, "=", bv):
+                return f"{c['id']}: scope mismatch on key {key!r}"
+        return None
+
+    return None
+
+
+def violations(graph, item, records, episode=None):
+    """Every constraint ``item`` breaks given an episode's ``records`` (dicts with ``kind`` and ``mentions``) and
+    optional ``episode`` state dict, in constraint id order, as ``{"constraint", "reason"}``. Reads facts and episode
+    records/context only; writes nothing. Only the enforced constraints take part."""
+    found = []
+    enforced = _enforced(graph)
+    if graph.node(item) is None:
+        for c in enforced:
+            if c["shape"] == "required" and c.get("ref", "").startswith("subject"):
+                found.append({"constraint": c["id"], "reason": f"{c['id']}: unknown neuron {item!r}"})
+        return found
+    for c in enforced:
+        reason = _evaluate_rule(graph, c, item, records, episode)
+        if reason is not None:
+            found.append({"constraint": c["id"], "reason": reason})
     return found
 
 
@@ -369,11 +639,70 @@ class EpisodeBrain:
             ep = f"{kind}:{n:04d}"
             order = counter.props["opened"] + 1
             self.graph.set_props(COUNTER, next=dict(counter.props["next"], **{kind: n + 1}), opened=order)
-            self.graph.add_node(ep, EPISODE, EPISODIC, kind=kind, status="open", outcome=None,
-                                opened_at=self.graph.clock(), closed_at=None, subject=subject,
-                                context=context, order=order, pending_suggestion=None,
-                                suggestions=[], commitments=[], records=[], keys={})
+            initial_task = context.get("task") if isinstance(context.get("task"), str) and context.get("task") else None
+            if initial_task is not None:
+                tn = self.graph.node(initial_task)
+                if tn is None or tn.layer != FACT:
+                    raise ValueError(f"task {initial_task!r} must be an existing FACT neuron")
+            ep_props = dict(
+                kind=kind, status="open", outcome=None,
+                opened_at=self.graph.clock(), closed_at=None, subject=subject,
+                context=context, order=order, pending_suggestion=None,
+                suggestions=[], commitments=[], records=[], keys={},
+            )
+            if initial_task is not None:
+                ep_props["task"] = initial_task
+            self.graph.add_node(ep, EPISODE, EPISODIC, **ep_props)
             return ep
+
+    def advance(self, ep, to_task=None):
+        """Move ``ep`` to the next task in the FACT task graph, lapsing any pending suggestion."""
+        with self.graph.lock:
+            n = self._open(ep)
+            p = n.props
+            current_task = p.get("task")
+            if to_task is not None:
+                _name(to_task, "to_task")
+                target_node = self.graph.node(to_task)
+                if target_node is None or target_node.layer != FACT:
+                    raise ValueError(f"to_task {to_task!r} must be an existing FACT neuron")
+                if current_task is not None:
+                    # Verify to_task is reachable from current_task via 1 or more `next` FACT edges
+                    visited = set()
+                    frontier = [e.dst for e in self.graph.out(current_task, "next", FACT)]
+                    reachable = False
+                    while frontier:
+                        curr = frontier.pop(0)
+                        if curr == to_task:
+                            reachable = True
+                            break
+                        if curr not in visited:
+                            visited.add(curr)
+                            frontier.extend(e.dst for e in self.graph.out(curr, "next", FACT) if e.dst not in visited)
+                    if not reachable:
+                        raise ValueError(f"task {to_task!r} is not reachable from {current_task!r} via 'next' synapses")
+                next_task = to_task
+            else:
+                if current_task is None:
+                    # Find initial task in FACT layer (a task neuron with no incoming 'next' edges or order==1)
+                    tasks = [t for t in self.graph.find(type="task", layer=FACT)
+                             if not self.graph.inn(t.id, "next", FACT)]
+                    tasks.sort(key=lambda t: (t.props.get("order", 999999), t.id))
+                    if len(tasks) != 1:
+                        raise ValueError("episode has no current task and no unique root task neuron exists")
+                    next_task = tasks[0].id
+                else:
+                    outs = self.graph.out(current_task, "next", FACT)
+                    if not outs:
+                        raise ValueError(f"task {current_task!r} has no outgoing 'next' synapse")
+                    if len(outs) > 1:
+                        raise ValueError(f"task {current_task!r} has multiple 'next' synapses; specify 'to_task'")
+                    next_task = outs[0].dst
+            changes = {"task": next_task}
+            if p["pending_suggestion"] is not None:
+                changes.update(self._settled(p, p["pending_suggestion"], "lapsed"))
+            self._write(n, None, "advance", None, **changes)
+            return self._view(self._node(ep))
 
     def record(self, ep, kind, data=None, mentions=(), idempotency_key=None):
         with self.graph.lock:
@@ -395,9 +724,10 @@ class EpisodeBrain:
             changes = {"records": records}
             conflicts = []
             if kind in constraint_record_kinds(self.graph):
+                ep_state = dict(p, records=records)
                 for c in p["commitments"]:
                     if c["status"] == "committed":
-                        found = violations(self.graph, c["item"], records)
+                        found = violations(self.graph, c["item"], records, episode=ep_state)
                         if found:
                             conflicts.append({"commitment": c["id"], "item": c["item"], "reason": self._vetoes(found)})
             if kind == "declined" and p["pending_suggestion"] is not None:
@@ -446,7 +776,7 @@ class EpisodeBrain:
             for item, prior in unique:
                 if item in committed or item in rejected:
                     continue
-                found = violations(self.graph, item, p["records"])
+                found = violations(self.graph, item, p["records"], episode=p)
                 if found:
                     vetoed.append({"item": item, "reason": self._vetoes(found)})
                     continue
@@ -479,7 +809,8 @@ class EpisodeBrain:
             if isinstance(qty, bool) or not isinstance(qty, int) or qty < 1:
                 raise ValueError(f"qty must be a positive integer, got {qty!r}")
             p = n.props
-            found = violations(self.graph, item, p["records"])
+            prospective = dict(p, commitments=p["commitments"] + [{"item": item, "qty": qty, "status": "committed"}])
+            found = violations(self.graph, item, p["records"], episode=prospective)
             if found:
                 raise Vetoed(item, self._vetoes(found))
             changes = {}
@@ -590,10 +921,13 @@ class EpisodeBrain:
 
     def _view(self, n):
         p = copy.deepcopy(n.props)
-        return {"id": n.id, "kind": p["kind"], "status": p["status"], "outcome": p["outcome"],
+        view = {"id": n.id, "kind": p["kind"], "status": p["status"], "outcome": p["outcome"],
                 "opened_at": p["opened_at"], "closed_at": p["closed_at"], "subject": p["subject"],
                 "props": p["context"], "pending_suggestion": p["pending_suggestion"],
                 "suggestions": p["suggestions"], "commitments": p["commitments"], "records": p["records"]}
+        if "task" in p:
+            view["task"] = p["task"]
+        return view
 
     def episode(self, ep):
         with self.graph.lock:

@@ -82,7 +82,7 @@ class DeclareConstraintTest(RulesTest):
         self.assertEqual(self.ok("GET", f"{A}/constraints/constraint%3Aallergens")["id"], "constraint:allergens")
         self.assertEqual(self.ok("GET", f"{A}/constraints/allergens")["id"], "constraint:allergens")
 
-    def test_the_other_kinds_are_stored_listed_unenforced_and_never_veto(self):
+    def test_the_other_kinds_are_stored_listed_and_enforced_when_complete(self):
         kinds = {
             "membership": CATEGORIES,
             "compare": {"shape": "compare", "left": "subject.props.price", "op": "<=", "right": 100, "owner": "tenant:r1"},
@@ -90,22 +90,18 @@ class DeclareConstraintTest(RulesTest):
             "required": {"shape": "required", "ref": "subject", "owner": "tenant:r1"},
             "scope": {"shape": "scope", "a": "episode.context.customer", "b": "subject.props.customer", "keys": ["id"],
                       "owner": "tenant:r1"},
-            "present": {"shape": "path", "expect": "present", "paths": [["contains"]], "owner": "tenant:r1"},
+            "present": {"shape": "path", "expect": "present", "paths": [["contains"]], "engine": "constraint/v1",
+                        "owner": "tenant:r1"},
             "all_in": {"shape": "path", "expect": "all_in", "paths": [["contains"]], "against": "subject.known",
                        "owner": "tenant:r1"},
         }
         for name, body in kinds.items():
             with self.subTest(kind=name):
                 p = self.ok("PUT", f"{A}/constraints/{q('constraint:' + name)}", body, status=201)
-                self.assertEqual(p, dict(body, id=f"constraint:{name}", enforced=False))
+                self.assertEqual(p, dict(body, id=f"constraint:{name}", enforced=True))
         listed = self.ok("GET", f"{A}/constraints")["constraints"]
         self.assertEqual([c["id"] for c in listed], sorted(f"constraint:{k}" for k in kinds))
-        self.assertTrue(all(c["enforced"] is False for c in listed))
-        ep = self.srv.call("POST", f"{B}/episodes", body={"kind": "visit"})[1]["id"]
-        self.srv.call("POST", f"{B}/episodes/{ep}/record", body={"kind": "declares_allergy", "mentions": ["allergen:dairy"]})
-        s = self.srv.call("POST", f"{B}/episodes/{ep}/suggest", body={"need": "drink", "candidates": DRINKS})[1]
-        self.assertEqual((s["winner"]["item"], s["vetoed"]), ("drink:flat_white", []))
-        self.assertEqual(self.srv.call("POST", f"{B}/episodes/{ep}/commit", body={"item": "drink:flat_white"})[0], 200)
+        self.assertTrue(all(c["enforced"] is True for c in listed))
 
     def test_a_legacy_shape_declared_over_http_is_enforced(self):
         body = {"shape": "path_hits_record", "paths": [["contains", "has_allergen"]], "record": "declares_allergy",

@@ -88,6 +88,7 @@ export interface Episode extends Open {
   opened_at: number;
   closed_at: number | null;
   subject: string | null;
+  task?: string | null;
   props: Record<string, unknown>;
   pending_suggestion: string | null;
   suggestions: Suggestion[];
@@ -419,6 +420,12 @@ export class BrainClient {
 
   episode(ep: string): Promise<Episode> {
     return this.call({ method: "GET", path: this.episodePath(ep), retry: "safe" });
+  }
+
+  /** Move the episode to the next task in the FACT task graph, lapsing any pending suggestion. */
+  advance(ep: string, options: { toTask?: string } = {}): Promise<Episode> {
+    const body = defined({ to_task: options.toTask });
+    return this.call({ method: "POST", path: `${this.episodePath(ep)}/advance`, body, retry: "safe" });
   }
 
   /** At most 200, oldest first. */
