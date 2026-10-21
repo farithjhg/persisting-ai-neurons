@@ -5,3 +5,5 @@ bucket     = "neurons-tfstate-<account id>-<region>"
 key        = "neurons/prod/terraform.tfstate"
 region     = "us-east-1"
 kms_key_id = "arn:aws:kms:us-east-1:<account id>:key/<key id>"
+# Your IAM Identity Center (SSO) profile. Omit it to use AWS_PROFILE instead.
+profile    = "neurons-admin"

@@ -1,6 +1,12 @@
 # Copy to terraform.tfvars (gitignored) and edit. Every variable is described in variables.tf.
 
 aws_region     = "us-east-1"
+
+# IAM Identity Center (SSO): the profile from `aws configure sso` (or leave unset and export AWS_PROFILE), and the
+# account it must point at, so a session for the wrong account fails before any change.
+aws_profile         = "neurons-admin"
+allowed_account_ids = ["123456789012"]
+
 domain_name    = "brains.example.com"     # brain <name> is served at https://<name>.brains.example.com
 hosted_zone_id = "Z0123456789ABCDEFGHIJ" # the Route 53 public hosted zone of domain_name (or of its parent)
 

@@ -15,10 +15,14 @@ output "region" {
 
 output "backend_hcl" {
   description = "Contents for infra/terraform/root/backend.hcl (terraform init -backend-config=backend.hcl)."
-  value       = <<-EOT
-    bucket     = "${aws_s3_bucket.state.bucket}"
-    key        = "${var.project}/prod/terraform.tfstate"
-    region     = "${data.aws_region.current.region}"
-    kms_key_id = "${aws_kms_key.state.arn}"
-  EOT
+  value = format("%s\n", join("\n", concat(
+    [
+      "bucket     = \"${aws_s3_bucket.state.bucket}\"",
+      "key        = \"${var.project}/prod/terraform.tfstate\"",
+      "region     = \"${data.aws_region.current.region}\"",
+      "kms_key_id = \"${aws_kms_key.state.arn}\"",
+    ],
+    # The SSO profile, when one is set, so the S3 backend signs in the same way as the provider.
+    var.aws_profile == null ? [] : ["profile    = \"${var.aws_profile}\""],
+  )))
 }

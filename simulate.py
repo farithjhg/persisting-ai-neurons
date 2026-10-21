@@ -7,6 +7,7 @@
     python3 simulate.py --brain ./brain          # keep what the waiter learns
 
 ANTHROPIC_API_KEY is read from the environment or from a .env file (current directory or a parent).
+If the key is not scoped to a workspace, also set ANTHROPIC_WORKSPACE_ID.
 
 Against a running server (a real HTTP client, like the phone that scanned the QR code):
 

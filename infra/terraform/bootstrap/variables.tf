@@ -8,6 +8,23 @@ variable "aws_region" {
   }
 }
 
+variable "aws_profile" {
+  description = "AWS CLI profile to use, typically an IAM Identity Center (SSO) profile from `aws configure sso`. Null uses the standard credential chain (AWS_PROFILE, then the default profile). Also written into the backend_hcl output."
+  type        = string
+  default     = null
+}
+
+variable "allowed_account_ids" {
+  description = "Account ids Terraform may act on. An SSO session for the wrong account then fails before any change. Null allows any account."
+  type        = list(string)
+  default     = null
+
+  validation {
+    condition     = var.allowed_account_ids == null || alltrue([for id in coalesce(var.allowed_account_ids, []) : can(regex("^[0-9]{12}$", id))])
+    error_message = "allowed_account_ids must be 12-digit AWS account ids."
+  }
+}
+
 variable "project" {
   description = "Project name, used in resource names and tags."
   type        = string

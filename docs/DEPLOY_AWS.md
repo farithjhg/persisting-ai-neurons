@@ -48,7 +48,9 @@ What gets created:
 
 ## Prerequisites
 
-- An AWS account and a CLI profile that can create the resources above (`aws sts get-caller-identity` works).
+- An AWS account you reach through IAM Identity Center (AWS SSO), with a permission set that can create the resources
+  above (`AdministratorAccess`, or a narrower set covering VPC, ECS, ECR, EFS, ELB, ACM, Route 53, WAF, Secrets
+  Manager, KMS, S3, IAM roles, CloudWatch Logs and Backup). AWS CLI v2 is required for SSO.
 - Terraform 1.10 or later (the S3 backend's `use_lockfile` needs it) and podman (or docker).
 - A Route 53 public hosted zone, and a domain for the brains inside it, such as `brains.example.com`: brain `tutor` is
   then served at `https://tutor.brains.example.com`. `domain_name` may be the zone's own name or a subdomain of it.
@@ -57,12 +59,31 @@ What gets created:
 
 Commands run from the repository root.
 
+0. **Sign in with AWS SSO.** No access keys are configured anywhere: Terraform, its S3 backend and the AWS CLI all
+   read the SSO profile's cached session. Create the profile once, then sign in whenever the session expires (the
+   permission set's session duration, 1 hour by default; an apply that outlives it fails mid-way, so sign in fresh
+   before a long apply).
+
+   ```sh
+   aws configure sso --profile neurons-admin   # once: SSO start URL, SSO region, account, permission set, region
+   aws sso login --profile neurons-admin
+   export AWS_PROFILE=neurons-admin
+   aws sts get-caller-identity                 # the Arn shows AWSReservedSSO_<permission set>_...
+   ```
+
+   With `AWS_PROFILE` exported, every command below picks the profile up. Alternatively set `aws_profile` in
+   `terraform.tfvars` (and `-var aws_profile=...` for the bootstrap), which also writes `profile` into the generated
+   `backend.hcl`. Set `allowed_account_ids` too: Terraform then refuses to run against any other account, which
+   guards against a session left signed in to the wrong one. Leave `aws_profile` unset in CI, which signs in with
+   OIDC instead of a profile.
+
 1. **Create the state bucket** (once per account and region). The bootstrap stack keeps its own state locally in
    `infra/terraform/bootstrap/terraform.tfstate` (gitignored, no secrets in it): keep that file somewhere safe.
 
    ```sh
    terraform -chdir=infra/terraform/bootstrap init
-   terraform -chdir=infra/terraform/bootstrap apply -var aws_region=us-east-1
+   terraform -chdir=infra/terraform/bootstrap apply -var aws_region=us-east-1 \
+     -var 'allowed_account_ids=["123456789012"]'
    ```
 
 2. **Point the main stack at it.** `backend.hcl` is gitignored; `backend.hcl.example` shows its shape.

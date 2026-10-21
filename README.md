@@ -2,7 +2,7 @@
 
 When you work on a project with an AI agent, you generate a tremendous amount of thinking — ideas, decisions, debates, and architectural choices. You save your code with Git, but you have never saved the context and thinking behind the code — the reasoning that created it in the first place.
 
-This repository explores *persisting neurons*: a brain made of a knowledge graph that grows with every interaction, is kept on disk, and wakes up after a restart knowing everything it learned. The use case is a **virtual waiter** that looks after a restaurant table from the moment guests scan the QR code until they pay, and gets better with every guest.
+This repository explores *persisting neurons*: a brain made of a knowledge graph that grows with every interaction, is kept on disk, and wakes up after a restart knowing everything it learned. The use case is a **virtual waiter** that looks after a restaurant table from the moment guests scan the QR code until they pay, and getsq1 better with every guest.
 
 It's a design-validation prototype: the aim is to prove the design covers everything a real waiter needs before building the product. The brain uses Python's standard library only. The command-line tools read the API key from a `.env` file with python-dotenv, and only the optional LLM layer needs the Anthropic SDK. 
 
@@ -18,6 +18,8 @@ It's a design-validation prototype: the aim is to prove the design covers everyt
 
 ## Quick start
 
+For the generic Brain Server, use the [Brain Console](apps/console/README.md): a local web client with Brain selection, JSON knowledge import, Brain-only chat, evidence inspection, and downloadable OpenAPI/JSON Schema contracts.
+
 ```
 pip install -r requirements.txt                   # python-dotenv for .env; the Anthropic SDK for the LLM layer
 python3 -m unittest discover -s tests -t tests    # 540 tests
@@ -30,6 +32,7 @@ Run the waiter as a server:
 
 ```
 echo "ANTHROPIC_API_KEY=..." > .env               # or export it; .env is git-ignored, the real environment wins
+echo "ANTHROPIC_WORKSPACE_ID=..." >> .env         # only if the key is not scoped to a workspace
 python3 -m waiter_brain.server --brain ./brain --print-qr --admin-token "$TOKEN" --staff-token "$STAFF_TOKEN"
 python3 -m waiter_brain.server --brain ./brain --nlu rules   # offline: keyword matcher instead of Claude
 ```
@@ -667,4 +670,18 @@ docs/BRAIN_SERVER_DESIGN.md
 docs/DEPLOY_AWS.md
 docs/adr/0001-episode-api-contract.md
 docs/adr/0002-aws-deployment.md
+```
+
+
+## SSO Login and Terraform Deploy
+```bash
+# AWS SSO Login with local profile
+aws sso login --profile nextlane-eu-datamesh-dev
+export AWS_PROFILE=nextlane-eu-datamesh-dev
+# from repo root, PowerShell:
+.\scripts\build_lambda.ps1
+.\scripts\build_dashboard.ps1
+cd terraform
+terraform plan -var-file=environments/dev.tfvars
+terraform apply -var-file=environments/dev.tfvars -auto-approve
 ```
