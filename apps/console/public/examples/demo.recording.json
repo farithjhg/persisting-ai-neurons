@@ -1,0 +1,2374 @@
+{
+  "schema_version": "2.0",
+  "mode": "recorded",
+  "captured_at": "2026-10-21T09:06:19.194Z",
+  "scenario": "Support / slow synchronization",
+  "steps": [
+    {
+      "id": "architecture",
+      "status": {
+        "brain": "test",
+        "version": "0.3.0",
+        "stats": {},
+        "open_episodes": 0
+      },
+      "episode": null,
+      "ranking": null,
+      "learned": [],
+      "graph": {
+        "neurons": [],
+        "synapses": []
+      },
+      "trace": [
+        {
+          "method": "GET",
+          "path": "/v1/brains/test",
+          "input": null,
+          "status": 200,
+          "output": {
+            "brain": "test",
+            "version": "0.3.0",
+            "stats": {},
+            "open_episodes": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "neurons",
+      "status": {
+        "brain": "test",
+        "version": "0.3.0",
+        "stats": {
+          "fact": {
+            "nodes": 4,
+            "edges": 0
+          }
+        },
+        "open_episodes": 0
+      },
+      "episode": null,
+      "ranking": null,
+      "learned": [],
+      "graph": {
+        "neurons": [
+          {
+            "id": "issue:sync",
+            "type": "issue",
+            "props": {
+              "name": "Slow synchronization"
+            }
+          },
+          {
+            "id": "solution:restart",
+            "type": "solution",
+            "props": {
+              "name": "Restart the app"
+            }
+          },
+          {
+            "id": "solution:rebuild",
+            "type": "solution",
+            "props": {
+              "name": "Rebuild cloud cache"
+            }
+          },
+          {
+            "id": "context:offline",
+            "type": "environment",
+            "props": {
+              "name": "Offline connection"
+            }
+          }
+        ],
+        "synapses": []
+      },
+      "trace": [
+        {
+          "method": "PUT",
+          "path": "/v1/brains/test/admin/facts/issue%3Async",
+          "input": {
+            "type": "issue",
+            "props": {
+              "name": "Slow synchronization"
+            }
+          },
+          "status": 201,
+          "output": {
+            "id": "issue:sync",
+            "type": "issue",
+            "layer": "fact",
+            "props": {
+              "name": "Slow synchronization"
+            }
+          }
+        },
+        {
+          "method": "PUT",
+          "path": "/v1/brains/test/admin/facts/solution%3Arestart",
+          "input": {
+            "type": "solution",
+            "props": {
+              "name": "Restart the app"
+            }
+          },
+          "status": 201,
+          "output": {
+            "id": "solution:restart",
+            "type": "solution",
+            "layer": "fact",
+            "props": {
+              "name": "Restart the app"
+            }
+          }
+        },
+        {
+          "method": "PUT",
+          "path": "/v1/brains/test/admin/facts/solution%3Arebuild",
+          "input": {
+            "type": "solution",
+            "props": {
+              "name": "Rebuild cloud cache"
+            }
+          },
+          "status": 201,
+          "output": {
+            "id": "solution:rebuild",
+            "type": "solution",
+            "layer": "fact",
+            "props": {
+              "name": "Rebuild cloud cache"
+            }
+          }
+        },
+        {
+          "method": "PUT",
+          "path": "/v1/brains/test/admin/facts/context%3Aoffline",
+          "input": {
+            "type": "environment",
+            "props": {
+              "name": "Offline connection"
+            }
+          },
+          "status": 201,
+          "output": {
+            "id": "context:offline",
+            "type": "environment",
+            "layer": "fact",
+            "props": {
+              "name": "Offline connection"
+            }
+          }
+        },
+        {
+          "method": "GET",
+          "path": "/v1/brains/test",
+          "input": null,
+          "status": 200,
+          "output": {
+            "brain": "test",
+            "version": "0.3.0",
+            "stats": {
+              "fact": {
+                "nodes": 4,
+                "edges": 0
+              }
+            },
+            "open_episodes": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "connections",
+      "status": {
+        "brain": "test",
+        "version": "0.3.0",
+        "stats": {
+          "fact": {
+            "nodes": 4,
+            "edges": 3
+          }
+        },
+        "open_episodes": 0
+      },
+      "episode": null,
+      "ranking": null,
+      "learned": [],
+      "graph": {
+        "neurons": [
+          {
+            "id": "issue:sync",
+            "type": "issue",
+            "props": {
+              "name": "Slow synchronization"
+            }
+          },
+          {
+            "id": "solution:restart",
+            "type": "solution",
+            "props": {
+              "name": "Restart the app"
+            }
+          },
+          {
+            "id": "solution:rebuild",
+            "type": "solution",
+            "props": {
+              "name": "Rebuild cloud cache"
+            }
+          },
+          {
+            "id": "context:offline",
+            "type": "environment",
+            "props": {
+              "name": "Offline connection"
+            }
+          }
+        ],
+        "synapses": [
+          {
+            "src": "issue:sync",
+            "rel": "helps_with",
+            "dst": "solution:restart",
+            "weight": 0.5
+          },
+          {
+            "src": "issue:sync",
+            "rel": "helps_with",
+            "dst": "solution:rebuild",
+            "weight": 0.6
+          },
+          {
+            "src": "solution:rebuild",
+            "rel": "blocked_by",
+            "dst": "context:offline"
+          }
+        ]
+      },
+      "trace": [
+        {
+          "method": "PUT",
+          "path": "/v1/brains/test/admin/facts/issue%3Async/synapses/helps_with/solution%3Arestart",
+          "input": {
+            "weight": 0.5
+          },
+          "status": 201,
+          "output": {
+            "src": "issue:sync",
+            "rel": "helps_with",
+            "dst": "solution:restart",
+            "layer": "fact",
+            "weight": 0.5,
+            "props": {}
+          }
+        },
+        {
+          "method": "PUT",
+          "path": "/v1/brains/test/admin/facts/issue%3Async/synapses/helps_with/solution%3Arebuild",
+          "input": {
+            "weight": 0.6
+          },
+          "status": 201,
+          "output": {
+            "src": "issue:sync",
+            "rel": "helps_with",
+            "dst": "solution:rebuild",
+            "layer": "fact",
+            "weight": 0.6,
+            "props": {}
+          }
+        },
+        {
+          "method": "PUT",
+          "path": "/v1/brains/test/admin/facts/solution%3Arebuild/synapses/blocked_by/context%3Aoffline",
+          "input": {},
+          "status": 201,
+          "output": {
+            "src": "solution:rebuild",
+            "rel": "blocked_by",
+            "dst": "context:offline",
+            "layer": "fact",
+            "weight": 1,
+            "props": {}
+          }
+        },
+        {
+          "method": "GET",
+          "path": "/v1/brains/test",
+          "input": null,
+          "status": 200,
+          "output": {
+            "brain": "test",
+            "version": "0.3.0",
+            "stats": {
+              "fact": {
+                "nodes": 4,
+                "edges": 3
+              }
+            },
+            "open_episodes": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "knowledge",
+      "status": {
+        "brain": "test",
+        "version": "0.3.0",
+        "stats": {
+          "fact": {
+            "nodes": 6,
+            "edges": 3
+          }
+        },
+        "open_episodes": 0
+      },
+      "episode": null,
+      "ranking": null,
+      "learned": [],
+      "graph": {
+        "neurons": [
+          {
+            "id": "issue:sync",
+            "type": "issue",
+            "props": {
+              "name": "Slow synchronization"
+            }
+          },
+          {
+            "id": "solution:restart",
+            "type": "solution",
+            "props": {
+              "name": "Restart the app"
+            }
+          },
+          {
+            "id": "solution:rebuild",
+            "type": "solution",
+            "props": {
+              "name": "Rebuild cloud cache"
+            }
+          },
+          {
+            "id": "context:offline",
+            "type": "environment",
+            "props": {
+              "name": "Offline connection"
+            }
+          },
+          {
+            "id": "constraint:offline",
+            "type": "constraint",
+            "props": {
+              "shape": "path",
+              "expect": "absent",
+              "paths": [
+                [
+                  "blocked_by"
+                ]
+              ],
+              "record": "environment",
+              "owner": "usecase:demo"
+            }
+          },
+          {
+            "id": "signal:accepted",
+            "type": "signal",
+            "props": {
+              "on": "accepted",
+              "relation": "helps_with",
+              "delta": 0.2
+            }
+          }
+        ],
+        "synapses": [
+          {
+            "src": "issue:sync",
+            "rel": "helps_with",
+            "dst": "solution:restart",
+            "weight": 0.5
+          },
+          {
+            "src": "issue:sync",
+            "rel": "helps_with",
+            "dst": "solution:rebuild",
+            "weight": 0.6
+          },
+          {
+            "src": "solution:rebuild",
+            "rel": "blocked_by",
+            "dst": "context:offline"
+          }
+        ]
+      },
+      "trace": [
+        {
+          "method": "PUT",
+          "path": "/v1/brains/test/admin/constraints/constraint%3Aoffline",
+          "input": {
+            "shape": "path",
+            "expect": "absent",
+            "paths": [
+              [
+                "blocked_by"
+              ]
+            ],
+            "record": "environment",
+            "owner": "usecase:demo"
+          },
+          "status": 201,
+          "output": {
+            "id": "constraint:offline",
+            "shape": "path",
+            "paths": [
+              [
+                "blocked_by"
+              ]
+            ],
+            "record": "environment",
+            "expect": "absent",
+            "owner": "usecase:demo",
+            "enforced": true
+          }
+        },
+        {
+          "method": "PUT",
+          "path": "/v1/brains/test/admin/signals/signal%3Aaccepted",
+          "input": {
+            "on": "accepted",
+            "relation": "helps_with",
+            "delta": 0.2
+          },
+          "status": 201,
+          "output": {
+            "id": "signal:accepted",
+            "on": "accepted",
+            "relation": "helps_with",
+            "delta": 0.2,
+            "src": null
+          }
+        },
+        {
+          "method": "GET",
+          "path": "/v1/brains/test/admin/facts/issue%3Async",
+          "input": null,
+          "status": 200,
+          "output": {
+            "id": "issue:sync",
+            "type": "issue",
+            "layer": "fact",
+            "props": {
+              "name": "Slow synchronization"
+            },
+            "out": [
+              {
+                "rel": "helps_with",
+                "dst": "solution:rebuild",
+                "weight": 0.6,
+                "props": {}
+              },
+              {
+                "rel": "helps_with",
+                "dst": "solution:restart",
+                "weight": 0.5,
+                "props": {}
+              }
+            ],
+            "in": []
+          }
+        },
+        {
+          "method": "GET",
+          "path": "/v1/brains/test",
+          "input": null,
+          "status": 200,
+          "output": {
+            "brain": "test",
+            "version": "0.3.0",
+            "stats": {
+              "fact": {
+                "nodes": 6,
+                "edges": 3
+              }
+            },
+            "open_episodes": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "request",
+      "status": {
+        "brain": "test",
+        "version": "0.3.0",
+        "stats": {
+          "fact": {
+            "nodes": 6,
+            "edges": 3
+          },
+          "episodic": {
+            "nodes": 2,
+            "edges": 0
+          }
+        },
+        "open_episodes": 1
+      },
+      "episode": {
+        "id": "demo:0001",
+        "kind": "demo",
+        "status": "open",
+        "outcome": null,
+        "opened_at": 1792573578.9309814,
+        "closed_at": null,
+        "subject": null,
+        "props": {
+          "question": "Synchronization is slow. What can I try?"
+        },
+        "pending_suggestion": null,
+        "suggestions": [],
+        "commitments": [],
+        "records": []
+      },
+      "ranking": null,
+      "learned": [],
+      "graph": {
+        "neurons": [
+          {
+            "id": "issue:sync",
+            "type": "issue",
+            "props": {
+              "name": "Slow synchronization"
+            }
+          },
+          {
+            "id": "solution:restart",
+            "type": "solution",
+            "props": {
+              "name": "Restart the app"
+            }
+          },
+          {
+            "id": "solution:rebuild",
+            "type": "solution",
+            "props": {
+              "name": "Rebuild cloud cache"
+            }
+          },
+          {
+            "id": "context:offline",
+            "type": "environment",
+            "props": {
+              "name": "Offline connection"
+            }
+          },
+          {
+            "id": "constraint:offline",
+            "type": "constraint",
+            "props": {
+              "shape": "path",
+              "expect": "absent",
+              "paths": [
+                [
+                  "blocked_by"
+                ]
+              ],
+              "record": "environment",
+              "owner": "usecase:demo"
+            }
+          },
+          {
+            "id": "signal:accepted",
+            "type": "signal",
+            "props": {
+              "on": "accepted",
+              "relation": "helps_with",
+              "delta": 0.2
+            }
+          }
+        ],
+        "synapses": [
+          {
+            "src": "issue:sync",
+            "rel": "helps_with",
+            "dst": "solution:restart",
+            "weight": 0.5
+          },
+          {
+            "src": "issue:sync",
+            "rel": "helps_with",
+            "dst": "solution:rebuild",
+            "weight": 0.6
+          },
+          {
+            "src": "solution:rebuild",
+            "rel": "blocked_by",
+            "dst": "context:offline"
+          }
+        ]
+      },
+      "trace": [
+        {
+          "method": "POST",
+          "path": "/v1/brains/test/episodes",
+          "input": {
+            "kind": "demo",
+            "context": {
+              "question": "Synchronization is slow. What can I try?"
+            }
+          },
+          "status": 201,
+          "output": {
+            "id": "demo:0001",
+            "kind": "demo",
+            "status": "open",
+            "outcome": null,
+            "opened_at": 1792573578.9309814,
+            "closed_at": null,
+            "subject": null,
+            "props": {
+              "question": "Synchronization is slow. What can I try?"
+            },
+            "pending_suggestion": null,
+            "suggestions": [],
+            "commitments": [],
+            "records": []
+          }
+        },
+        {
+          "method": "GET",
+          "path": "/v1/brains/test",
+          "input": null,
+          "status": 200,
+          "output": {
+            "brain": "test",
+            "version": "0.3.0",
+            "stats": {
+              "fact": {
+                "nodes": 6,
+                "edges": 3
+              },
+              "episodic": {
+                "nodes": 2,
+                "edges": 0
+              }
+            },
+            "open_episodes": 1
+          }
+        },
+        {
+          "method": "GET",
+          "path": "/v1/brains/test/episodes/demo%3A0001",
+          "input": null,
+          "status": 200,
+          "output": {
+            "id": "demo:0001",
+            "kind": "demo",
+            "status": "open",
+            "outcome": null,
+            "opened_at": 1792573578.9309814,
+            "closed_at": null,
+            "subject": null,
+            "props": {
+              "question": "Synchronization is slow. What can I try?"
+            },
+            "pending_suggestion": null,
+            "suggestions": [],
+            "commitments": [],
+            "records": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "episode",
+      "status": {
+        "brain": "test",
+        "version": "0.3.0",
+        "stats": {
+          "fact": {
+            "nodes": 6,
+            "edges": 3
+          },
+          "episodic": {
+            "nodes": 2,
+            "edges": 0
+          }
+        },
+        "open_episodes": 1
+      },
+      "episode": {
+        "id": "demo:0001",
+        "kind": "demo",
+        "status": "open",
+        "outcome": null,
+        "opened_at": 1792573578.9309814,
+        "closed_at": null,
+        "subject": null,
+        "props": {
+          "question": "Synchronization is slow. What can I try?"
+        },
+        "pending_suggestion": null,
+        "suggestions": [],
+        "commitments": [],
+        "records": [
+          {
+            "id": "demo:0001:r001",
+            "kind": "question",
+            "data": {},
+            "mentions": [
+              "issue:sync"
+            ],
+            "at": 1792573578.9614334
+          }
+        ]
+      },
+      "ranking": null,
+      "learned": [],
+      "graph": {
+        "neurons": [
+          {
+            "id": "issue:sync",
+            "type": "issue",
+            "props": {
+              "name": "Slow synchronization"
+            }
+          },
+          {
+            "id": "solution:restart",
+            "type": "solution",
+            "props": {
+              "name": "Restart the app"
+            }
+          },
+          {
+            "id": "solution:rebuild",
+            "type": "solution",
+            "props": {
+              "name": "Rebuild cloud cache"
+            }
+          },
+          {
+            "id": "context:offline",
+            "type": "environment",
+            "props": {
+              "name": "Offline connection"
+            }
+          },
+          {
+            "id": "constraint:offline",
+            "type": "constraint",
+            "props": {
+              "shape": "path",
+              "expect": "absent",
+              "paths": [
+                [
+                  "blocked_by"
+                ]
+              ],
+              "record": "environment",
+              "owner": "usecase:demo"
+            }
+          },
+          {
+            "id": "signal:accepted",
+            "type": "signal",
+            "props": {
+              "on": "accepted",
+              "relation": "helps_with",
+              "delta": 0.2
+            }
+          }
+        ],
+        "synapses": [
+          {
+            "src": "issue:sync",
+            "rel": "helps_with",
+            "dst": "solution:restart",
+            "weight": 0.5
+          },
+          {
+            "src": "issue:sync",
+            "rel": "helps_with",
+            "dst": "solution:rebuild",
+            "weight": 0.6
+          },
+          {
+            "src": "solution:rebuild",
+            "rel": "blocked_by",
+            "dst": "context:offline"
+          }
+        ]
+      },
+      "trace": [
+        {
+          "method": "POST",
+          "path": "/v1/brains/test/episodes/demo%3A0001/record",
+          "input": {
+            "kind": "question",
+            "mentions": [
+              "issue:sync"
+            ]
+          },
+          "status": 200,
+          "output": {
+            "record": "demo:0001:r001",
+            "conflicts": []
+          }
+        },
+        {
+          "method": "GET",
+          "path": "/v1/brains/test",
+          "input": null,
+          "status": 200,
+          "output": {
+            "brain": "test",
+            "version": "0.3.0",
+            "stats": {
+              "fact": {
+                "nodes": 6,
+                "edges": 3
+              },
+              "episodic": {
+                "nodes": 2,
+                "edges": 0
+              }
+            },
+            "open_episodes": 1
+          }
+        },
+        {
+          "method": "GET",
+          "path": "/v1/brains/test/episodes/demo%3A0001",
+          "input": null,
+          "status": 200,
+          "output": {
+            "id": "demo:0001",
+            "kind": "demo",
+            "status": "open",
+            "outcome": null,
+            "opened_at": 1792573578.9309814,
+            "closed_at": null,
+            "subject": null,
+            "props": {
+              "question": "Synchronization is slow. What can I try?"
+            },
+            "pending_suggestion": null,
+            "suggestions": [],
+            "commitments": [],
+            "records": [
+              {
+                "id": "demo:0001:r001",
+                "kind": "question",
+                "data": {},
+                "mentions": [
+                  "issue:sync"
+                ],
+                "at": 1792573578.9614334
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "ranking",
+      "status": {
+        "brain": "test",
+        "version": "0.3.0",
+        "stats": {
+          "fact": {
+            "nodes": 6,
+            "edges": 3
+          },
+          "episodic": {
+            "nodes": 2,
+            "edges": 0
+          }
+        },
+        "open_episodes": 1
+      },
+      "episode": {
+        "id": "demo:0001",
+        "kind": "demo",
+        "status": "open",
+        "outcome": null,
+        "opened_at": 1792573578.9309814,
+        "closed_at": null,
+        "subject": null,
+        "props": {
+          "question": "Synchronization is slow. What can I try?"
+        },
+        "pending_suggestion": "demo:0001:s001",
+        "suggestions": [
+          {
+            "id": "demo:0001:s001",
+            "need": "solution",
+            "for": "issue:sync",
+            "item": "solution:rebuild",
+            "score": 0.6,
+            "outcome": null,
+            "at": 1792573578.9953296,
+            "settled_at": null
+          }
+        ],
+        "commitments": [],
+        "records": [
+          {
+            "id": "demo:0001:r001",
+            "kind": "question",
+            "data": {},
+            "mentions": [
+              "issue:sync"
+            ],
+            "at": 1792573578.9614334
+          }
+        ]
+      },
+      "ranking": {
+        "suggestion": "demo:0001:s001",
+        "winner": {
+          "item": "solution:rebuild",
+          "prior": 0.6,
+          "learned": 0,
+          "score": 0.6
+        },
+        "ranked": [
+          {
+            "item": "solution:rebuild",
+            "prior": 0.6,
+            "learned": 0,
+            "score": 0.6
+          },
+          {
+            "item": "solution:restart",
+            "prior": 0.5,
+            "learned": 0,
+            "score": 0.5
+          }
+        ],
+        "vetoed": []
+      },
+      "learned": [],
+      "graph": {
+        "neurons": [
+          {
+            "id": "issue:sync",
+            "type": "issue",
+            "props": {
+              "name": "Slow synchronization"
+            }
+          },
+          {
+            "id": "solution:restart",
+            "type": "solution",
+            "props": {
+              "name": "Restart the app"
+            }
+          },
+          {
+            "id": "solution:rebuild",
+            "type": "solution",
+            "props": {
+              "name": "Rebuild cloud cache"
+            }
+          },
+          {
+            "id": "context:offline",
+            "type": "environment",
+            "props": {
+              "name": "Offline connection"
+            }
+          },
+          {
+            "id": "constraint:offline",
+            "type": "constraint",
+            "props": {
+              "shape": "path",
+              "expect": "absent",
+              "paths": [
+                [
+                  "blocked_by"
+                ]
+              ],
+              "record": "environment",
+              "owner": "usecase:demo"
+            }
+          },
+          {
+            "id": "signal:accepted",
+            "type": "signal",
+            "props": {
+              "on": "accepted",
+              "relation": "helps_with",
+              "delta": 0.2
+            }
+          }
+        ],
+        "synapses": [
+          {
+            "src": "issue:sync",
+            "rel": "helps_with",
+            "dst": "solution:restart",
+            "weight": 0.5
+          },
+          {
+            "src": "issue:sync",
+            "rel": "helps_with",
+            "dst": "solution:rebuild",
+            "weight": 0.6
+          },
+          {
+            "src": "solution:rebuild",
+            "rel": "blocked_by",
+            "dst": "context:offline"
+          }
+        ]
+      },
+      "trace": [
+        {
+          "method": "POST",
+          "path": "/v1/brains/test/episodes/demo%3A0001/suggest",
+          "input": {
+            "need": "solution",
+            "for": "issue:sync",
+            "candidates": [
+              {
+                "item": "solution:restart",
+                "prior": 0.5
+              },
+              {
+                "item": "solution:rebuild",
+                "prior": 0.6
+              }
+            ]
+          },
+          "status": 200,
+          "output": {
+            "suggestion": "demo:0001:s001",
+            "winner": {
+              "item": "solution:rebuild",
+              "prior": 0.6,
+              "learned": 0,
+              "score": 0.6
+            },
+            "ranked": [
+              {
+                "item": "solution:rebuild",
+                "prior": 0.6,
+                "learned": 0,
+                "score": 0.6
+              },
+              {
+                "item": "solution:restart",
+                "prior": 0.5,
+                "learned": 0,
+                "score": 0.5
+              }
+            ],
+            "vetoed": []
+          }
+        },
+        {
+          "method": "GET",
+          "path": "/v1/brains/test",
+          "input": null,
+          "status": 200,
+          "output": {
+            "brain": "test",
+            "version": "0.3.0",
+            "stats": {
+              "fact": {
+                "nodes": 6,
+                "edges": 3
+              },
+              "episodic": {
+                "nodes": 2,
+                "edges": 0
+              }
+            },
+            "open_episodes": 1
+          }
+        },
+        {
+          "method": "GET",
+          "path": "/v1/brains/test/episodes/demo%3A0001",
+          "input": null,
+          "status": 200,
+          "output": {
+            "id": "demo:0001",
+            "kind": "demo",
+            "status": "open",
+            "outcome": null,
+            "opened_at": 1792573578.9309814,
+            "closed_at": null,
+            "subject": null,
+            "props": {
+              "question": "Synchronization is slow. What can I try?"
+            },
+            "pending_suggestion": "demo:0001:s001",
+            "suggestions": [
+              {
+                "id": "demo:0001:s001",
+                "need": "solution",
+                "for": "issue:sync",
+                "item": "solution:rebuild",
+                "score": 0.6,
+                "outcome": null,
+                "at": 1792573578.9953296,
+                "settled_at": null
+              }
+            ],
+            "commitments": [],
+            "records": [
+              {
+                "id": "demo:0001:r001",
+                "kind": "question",
+                "data": {},
+                "mentions": [
+                  "issue:sync"
+                ],
+                "at": 1792573578.9614334
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "constraint",
+      "status": {
+        "brain": "test",
+        "version": "0.3.0",
+        "stats": {
+          "fact": {
+            "nodes": 6,
+            "edges": 3
+          },
+          "episodic": {
+            "nodes": 2,
+            "edges": 0
+          }
+        },
+        "open_episodes": 1
+      },
+      "episode": {
+        "id": "demo:0001",
+        "kind": "demo",
+        "status": "open",
+        "outcome": null,
+        "opened_at": 1792573578.9309814,
+        "closed_at": null,
+        "subject": null,
+        "props": {
+          "question": "Synchronization is slow. What can I try?"
+        },
+        "pending_suggestion": "demo:0001:s002",
+        "suggestions": [
+          {
+            "id": "demo:0001:s001",
+            "need": "solution",
+            "for": "issue:sync",
+            "item": "solution:rebuild",
+            "score": 0.6,
+            "outcome": "lapsed",
+            "at": 1792573578.9953296,
+            "settled_at": 1792573579.059356
+          },
+          {
+            "id": "demo:0001:s002",
+            "need": "solution",
+            "for": "issue:sync",
+            "item": "solution:restart",
+            "score": 0.5,
+            "outcome": null,
+            "at": 1792573579.0593634,
+            "settled_at": null
+          }
+        ],
+        "commitments": [],
+        "records": [
+          {
+            "id": "demo:0001:r001",
+            "kind": "question",
+            "data": {},
+            "mentions": [
+              "issue:sync"
+            ],
+            "at": 1792573578.9614334
+          },
+          {
+            "id": "demo:0001:r002",
+            "kind": "environment",
+            "data": {},
+            "mentions": [
+              "context:offline"
+            ],
+            "at": 1792573579.0486991
+          }
+        ]
+      },
+      "ranking": {
+        "suggestion": "demo:0001:s002",
+        "winner": {
+          "item": "solution:restart",
+          "prior": 0.5,
+          "learned": 0,
+          "score": 0.5
+        },
+        "ranked": [
+          {
+            "item": "solution:restart",
+            "prior": 0.5,
+            "learned": 0,
+            "score": 0.5
+          }
+        ],
+        "vetoed": [
+          {
+            "item": "solution:rebuild",
+            "reason": "constraint:offline: solution:rebuild -blocked_by-> context:offline, mentioned by a 'environment' record"
+          }
+        ]
+      },
+      "learned": [],
+      "graph": {
+        "neurons": [
+          {
+            "id": "issue:sync",
+            "type": "issue",
+            "props": {
+              "name": "Slow synchronization"
+            }
+          },
+          {
+            "id": "solution:restart",
+            "type": "solution",
+            "props": {
+              "name": "Restart the app"
+            }
+          },
+          {
+            "id": "solution:rebuild",
+            "type": "solution",
+            "props": {
+              "name": "Rebuild cloud cache"
+            }
+          },
+          {
+            "id": "context:offline",
+            "type": "environment",
+            "props": {
+              "name": "Offline connection"
+            }
+          },
+          {
+            "id": "constraint:offline",
+            "type": "constraint",
+            "props": {
+              "shape": "path",
+              "expect": "absent",
+              "paths": [
+                [
+                  "blocked_by"
+                ]
+              ],
+              "record": "environment",
+              "owner": "usecase:demo"
+            }
+          },
+          {
+            "id": "signal:accepted",
+            "type": "signal",
+            "props": {
+              "on": "accepted",
+              "relation": "helps_with",
+              "delta": 0.2
+            }
+          }
+        ],
+        "synapses": [
+          {
+            "src": "issue:sync",
+            "rel": "helps_with",
+            "dst": "solution:restart",
+            "weight": 0.5
+          },
+          {
+            "src": "issue:sync",
+            "rel": "helps_with",
+            "dst": "solution:rebuild",
+            "weight": 0.6
+          },
+          {
+            "src": "solution:rebuild",
+            "rel": "blocked_by",
+            "dst": "context:offline"
+          }
+        ]
+      },
+      "trace": [
+        {
+          "method": "POST",
+          "path": "/v1/brains/test/episodes/demo%3A0001/record",
+          "input": {
+            "kind": "environment",
+            "mentions": [
+              "context:offline"
+            ]
+          },
+          "status": 200,
+          "output": {
+            "record": "demo:0001:r002",
+            "conflicts": []
+          }
+        },
+        {
+          "method": "POST",
+          "path": "/v1/brains/test/episodes/demo%3A0001/suggest",
+          "input": {
+            "need": "solution",
+            "for": "issue:sync",
+            "candidates": [
+              {
+                "item": "solution:restart",
+                "prior": 0.5
+              },
+              {
+                "item": "solution:rebuild",
+                "prior": 0.6
+              }
+            ]
+          },
+          "status": 200,
+          "output": {
+            "suggestion": "demo:0001:s002",
+            "winner": {
+              "item": "solution:restart",
+              "prior": 0.5,
+              "learned": 0,
+              "score": 0.5
+            },
+            "ranked": [
+              {
+                "item": "solution:restart",
+                "prior": 0.5,
+                "learned": 0,
+                "score": 0.5
+              }
+            ],
+            "vetoed": [
+              {
+                "item": "solution:rebuild",
+                "reason": "constraint:offline: solution:rebuild -blocked_by-> context:offline, mentioned by a 'environment' record"
+              }
+            ]
+          }
+        },
+        {
+          "method": "GET",
+          "path": "/v1/brains/test",
+          "input": null,
+          "status": 200,
+          "output": {
+            "brain": "test",
+            "version": "0.3.0",
+            "stats": {
+              "fact": {
+                "nodes": 6,
+                "edges": 3
+              },
+              "episodic": {
+                "nodes": 2,
+                "edges": 0
+              }
+            },
+            "open_episodes": 1
+          }
+        },
+        {
+          "method": "GET",
+          "path": "/v1/brains/test/episodes/demo%3A0001",
+          "input": null,
+          "status": 200,
+          "output": {
+            "id": "demo:0001",
+            "kind": "demo",
+            "status": "open",
+            "outcome": null,
+            "opened_at": 1792573578.9309814,
+            "closed_at": null,
+            "subject": null,
+            "props": {
+              "question": "Synchronization is slow. What can I try?"
+            },
+            "pending_suggestion": "demo:0001:s002",
+            "suggestions": [
+              {
+                "id": "demo:0001:s001",
+                "need": "solution",
+                "for": "issue:sync",
+                "item": "solution:rebuild",
+                "score": 0.6,
+                "outcome": "lapsed",
+                "at": 1792573578.9953296,
+                "settled_at": 1792573579.059356
+              },
+              {
+                "id": "demo:0001:s002",
+                "need": "solution",
+                "for": "issue:sync",
+                "item": "solution:restart",
+                "score": 0.5,
+                "outcome": null,
+                "at": 1792573579.0593634,
+                "settled_at": null
+              }
+            ],
+            "commitments": [],
+            "records": [
+              {
+                "id": "demo:0001:r001",
+                "kind": "question",
+                "data": {},
+                "mentions": [
+                  "issue:sync"
+                ],
+                "at": 1792573578.9614334
+              },
+              {
+                "id": "demo:0001:r002",
+                "kind": "environment",
+                "data": {},
+                "mentions": [
+                  "context:offline"
+                ],
+                "at": 1792573579.0486991
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "feedback",
+      "status": {
+        "brain": "test",
+        "version": "0.3.0",
+        "stats": {
+          "fact": {
+            "nodes": 6,
+            "edges": 3
+          },
+          "episodic": {
+            "nodes": 2,
+            "edges": 0
+          }
+        },
+        "open_episodes": 1
+      },
+      "episode": {
+        "id": "demo:0001",
+        "kind": "demo",
+        "status": "open",
+        "outcome": null,
+        "opened_at": 1792573578.9309814,
+        "closed_at": null,
+        "subject": null,
+        "props": {
+          "question": "Synchronization is slow. What can I try?"
+        },
+        "pending_suggestion": null,
+        "suggestions": [
+          {
+            "id": "demo:0001:s001",
+            "need": "solution",
+            "for": "issue:sync",
+            "item": "solution:rebuild",
+            "score": 0.6,
+            "outcome": "lapsed",
+            "at": 1792573578.9953296,
+            "settled_at": 1792573579.059356
+          },
+          {
+            "id": "demo:0001:s002",
+            "need": "solution",
+            "for": "issue:sync",
+            "item": "solution:restart",
+            "score": 0.5,
+            "outcome": "accepted",
+            "at": 1792573579.0593634,
+            "settled_at": 1792573579.091121
+          }
+        ],
+        "commitments": [],
+        "records": [
+          {
+            "id": "demo:0001:r001",
+            "kind": "question",
+            "data": {},
+            "mentions": [
+              "issue:sync"
+            ],
+            "at": 1792573578.9614334
+          },
+          {
+            "id": "demo:0001:r002",
+            "kind": "environment",
+            "data": {},
+            "mentions": [
+              "context:offline"
+            ],
+            "at": 1792573579.0486991
+          }
+        ]
+      },
+      "ranking": {
+        "suggestion": "demo:0001:s002",
+        "winner": {
+          "item": "solution:restart",
+          "prior": 0.5,
+          "learned": 0,
+          "score": 0.5
+        },
+        "ranked": [
+          {
+            "item": "solution:restart",
+            "prior": 0.5,
+            "learned": 0,
+            "score": 0.5
+          }
+        ],
+        "vetoed": [
+          {
+            "item": "solution:rebuild",
+            "reason": "constraint:offline: solution:rebuild -blocked_by-> context:offline, mentioned by a 'environment' record"
+          }
+        ]
+      },
+      "learned": [],
+      "graph": {
+        "neurons": [
+          {
+            "id": "issue:sync",
+            "type": "issue",
+            "props": {
+              "name": "Slow synchronization"
+            }
+          },
+          {
+            "id": "solution:restart",
+            "type": "solution",
+            "props": {
+              "name": "Restart the app"
+            }
+          },
+          {
+            "id": "solution:rebuild",
+            "type": "solution",
+            "props": {
+              "name": "Rebuild cloud cache"
+            }
+          },
+          {
+            "id": "context:offline",
+            "type": "environment",
+            "props": {
+              "name": "Offline connection"
+            }
+          },
+          {
+            "id": "constraint:offline",
+            "type": "constraint",
+            "props": {
+              "shape": "path",
+              "expect": "absent",
+              "paths": [
+                [
+                  "blocked_by"
+                ]
+              ],
+              "record": "environment",
+              "owner": "usecase:demo"
+            }
+          },
+          {
+            "id": "signal:accepted",
+            "type": "signal",
+            "props": {
+              "on": "accepted",
+              "relation": "helps_with",
+              "delta": 0.2
+            }
+          }
+        ],
+        "synapses": [
+          {
+            "src": "issue:sync",
+            "rel": "helps_with",
+            "dst": "solution:restart",
+            "weight": 0.5
+          },
+          {
+            "src": "issue:sync",
+            "rel": "helps_with",
+            "dst": "solution:rebuild",
+            "weight": 0.6
+          },
+          {
+            "src": "solution:rebuild",
+            "rel": "blocked_by",
+            "dst": "context:offline"
+          }
+        ]
+      },
+      "trace": [
+        {
+          "method": "POST",
+          "path": "/v1/brains/test/episodes/demo%3A0001/suggestions/demo%3A0001%3As002",
+          "input": {
+            "outcome": "accepted"
+          },
+          "status": 200,
+          "output": {
+            "suggestion": "demo:0001:s002",
+            "outcome": "accepted"
+          }
+        },
+        {
+          "method": "GET",
+          "path": "/v1/brains/test",
+          "input": null,
+          "status": 200,
+          "output": {
+            "brain": "test",
+            "version": "0.3.0",
+            "stats": {
+              "fact": {
+                "nodes": 6,
+                "edges": 3
+              },
+              "episodic": {
+                "nodes": 2,
+                "edges": 0
+              }
+            },
+            "open_episodes": 1
+          }
+        },
+        {
+          "method": "GET",
+          "path": "/v1/brains/test/episodes/demo%3A0001",
+          "input": null,
+          "status": 200,
+          "output": {
+            "id": "demo:0001",
+            "kind": "demo",
+            "status": "open",
+            "outcome": null,
+            "opened_at": 1792573578.9309814,
+            "closed_at": null,
+            "subject": null,
+            "props": {
+              "question": "Synchronization is slow. What can I try?"
+            },
+            "pending_suggestion": null,
+            "suggestions": [
+              {
+                "id": "demo:0001:s001",
+                "need": "solution",
+                "for": "issue:sync",
+                "item": "solution:rebuild",
+                "score": 0.6,
+                "outcome": "lapsed",
+                "at": 1792573578.9953296,
+                "settled_at": 1792573579.059356
+              },
+              {
+                "id": "demo:0001:s002",
+                "need": "solution",
+                "for": "issue:sync",
+                "item": "solution:restart",
+                "score": 0.5,
+                "outcome": "accepted",
+                "at": 1792573579.0593634,
+                "settled_at": 1792573579.091121
+              }
+            ],
+            "commitments": [],
+            "records": [
+              {
+                "id": "demo:0001:r001",
+                "kind": "question",
+                "data": {},
+                "mentions": [
+                  "issue:sync"
+                ],
+                "at": 1792573578.9614334
+              },
+              {
+                "id": "demo:0001:r002",
+                "kind": "environment",
+                "data": {},
+                "mentions": [
+                  "context:offline"
+                ],
+                "at": 1792573579.0486991
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "learning",
+      "status": {
+        "brain": "test",
+        "version": "0.3.0",
+        "stats": {
+          "fact": {
+            "nodes": 6,
+            "edges": 3
+          },
+          "episodic": {
+            "nodes": 2,
+            "edges": 0
+          },
+          "learned": {
+            "nodes": 0,
+            "edges": 1
+          }
+        },
+        "open_episodes": 0
+      },
+      "episode": {
+        "id": "demo:0001",
+        "kind": "demo",
+        "status": "closed",
+        "outcome": "done",
+        "opened_at": 1792573578.9309814,
+        "closed_at": 1792573579.114704,
+        "subject": null,
+        "props": {
+          "question": "Synchronization is slow. What can I try?"
+        },
+        "pending_suggestion": null,
+        "suggestions": [
+          {
+            "id": "demo:0001:s001",
+            "need": "solution",
+            "for": "issue:sync",
+            "item": "solution:rebuild",
+            "score": 0.6,
+            "outcome": "lapsed",
+            "at": 1792573578.9953296,
+            "settled_at": 1792573579.059356
+          },
+          {
+            "id": "demo:0001:s002",
+            "need": "solution",
+            "for": "issue:sync",
+            "item": "solution:restart",
+            "score": 0.5,
+            "outcome": "accepted",
+            "at": 1792573579.0593634,
+            "settled_at": 1792573579.091121
+          }
+        ],
+        "commitments": [],
+        "records": [
+          {
+            "id": "demo:0001:r001",
+            "kind": "question",
+            "data": {},
+            "mentions": [
+              "issue:sync"
+            ],
+            "at": 1792573578.9614334
+          },
+          {
+            "id": "demo:0001:r002",
+            "kind": "environment",
+            "data": {},
+            "mentions": [
+              "context:offline"
+            ],
+            "at": 1792573579.0486991
+          }
+        ]
+      },
+      "ranking": {
+        "suggestion": "demo:0001:s002",
+        "winner": {
+          "item": "solution:restart",
+          "prior": 0.5,
+          "learned": 0,
+          "score": 0.5
+        },
+        "ranked": [
+          {
+            "item": "solution:restart",
+            "prior": 0.5,
+            "learned": 0,
+            "score": 0.5
+          }
+        ],
+        "vetoed": [
+          {
+            "item": "solution:rebuild",
+            "reason": "constraint:offline: solution:rebuild -blocked_by-> context:offline, mentioned by a 'environment' record"
+          }
+        ]
+      },
+      "learned": [
+        {
+          "signal": "signal:accepted",
+          "src": "issue:sync",
+          "relation": "helps_with",
+          "dst": "solution:restart",
+          "delta": 0.2
+        }
+      ],
+      "graph": {
+        "neurons": [
+          {
+            "id": "issue:sync",
+            "type": "issue",
+            "props": {
+              "name": "Slow synchronization"
+            }
+          },
+          {
+            "id": "solution:restart",
+            "type": "solution",
+            "props": {
+              "name": "Restart the app"
+            }
+          },
+          {
+            "id": "solution:rebuild",
+            "type": "solution",
+            "props": {
+              "name": "Rebuild cloud cache"
+            }
+          },
+          {
+            "id": "context:offline",
+            "type": "environment",
+            "props": {
+              "name": "Offline connection"
+            }
+          },
+          {
+            "id": "constraint:offline",
+            "type": "constraint",
+            "props": {
+              "shape": "path",
+              "expect": "absent",
+              "paths": [
+                [
+                  "blocked_by"
+                ]
+              ],
+              "record": "environment",
+              "owner": "usecase:demo"
+            }
+          },
+          {
+            "id": "signal:accepted",
+            "type": "signal",
+            "props": {
+              "on": "accepted",
+              "relation": "helps_with",
+              "delta": 0.2
+            }
+          }
+        ],
+        "synapses": [
+          {
+            "src": "issue:sync",
+            "rel": "helps_with",
+            "dst": "solution:restart",
+            "weight": 0.5
+          },
+          {
+            "src": "issue:sync",
+            "rel": "helps_with",
+            "dst": "solution:rebuild",
+            "weight": 0.6
+          },
+          {
+            "src": "solution:rebuild",
+            "rel": "blocked_by",
+            "dst": "context:offline"
+          }
+        ]
+      },
+      "trace": [
+        {
+          "method": "POST",
+          "path": "/v1/brains/test/episodes/demo%3A0001/close",
+          "input": {
+            "outcome": "done"
+          },
+          "status": 200,
+          "output": {
+            "episode": "demo:0001",
+            "learned": [
+              {
+                "signal": "signal:accepted",
+                "src": "issue:sync",
+                "relation": "helps_with",
+                "dst": "solution:restart",
+                "delta": 0.2
+              }
+            ]
+          }
+        },
+        {
+          "method": "GET",
+          "path": "/v1/brains/test",
+          "input": null,
+          "status": 200,
+          "output": {
+            "brain": "test",
+            "version": "0.3.0",
+            "stats": {
+              "fact": {
+                "nodes": 6,
+                "edges": 3
+              },
+              "episodic": {
+                "nodes": 2,
+                "edges": 0
+              },
+              "learned": {
+                "nodes": 0,
+                "edges": 1
+              }
+            },
+            "open_episodes": 0
+          }
+        },
+        {
+          "method": "GET",
+          "path": "/v1/brains/test/episodes/demo%3A0001",
+          "input": null,
+          "status": 200,
+          "output": {
+            "id": "demo:0001",
+            "kind": "demo",
+            "status": "closed",
+            "outcome": "done",
+            "opened_at": 1792573578.9309814,
+            "closed_at": 1792573579.114704,
+            "subject": null,
+            "props": {
+              "question": "Synchronization is slow. What can I try?"
+            },
+            "pending_suggestion": null,
+            "suggestions": [
+              {
+                "id": "demo:0001:s001",
+                "need": "solution",
+                "for": "issue:sync",
+                "item": "solution:rebuild",
+                "score": 0.6,
+                "outcome": "lapsed",
+                "at": 1792573578.9953296,
+                "settled_at": 1792573579.059356
+              },
+              {
+                "id": "demo:0001:s002",
+                "need": "solution",
+                "for": "issue:sync",
+                "item": "solution:restart",
+                "score": 0.5,
+                "outcome": "accepted",
+                "at": 1792573579.0593634,
+                "settled_at": 1792573579.091121
+              }
+            ],
+            "commitments": [],
+            "records": [
+              {
+                "id": "demo:0001:r001",
+                "kind": "question",
+                "data": {},
+                "mentions": [
+                  "issue:sync"
+                ],
+                "at": 1792573578.9614334
+              },
+              {
+                "id": "demo:0001:r002",
+                "kind": "environment",
+                "data": {},
+                "mentions": [
+                  "context:offline"
+                ],
+                "at": 1792573579.0486991
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "new-session",
+      "status": {
+        "brain": "test",
+        "version": "0.3.0",
+        "stats": {
+          "fact": {
+            "nodes": 6,
+            "edges": 3
+          },
+          "episodic": {
+            "nodes": 3,
+            "edges": 0
+          },
+          "learned": {
+            "nodes": 0,
+            "edges": 1
+          }
+        },
+        "open_episodes": 1
+      },
+      "episode": {
+        "id": "demo:0002",
+        "kind": "demo",
+        "status": "open",
+        "outcome": null,
+        "opened_at": 1792573579.1413522,
+        "closed_at": null,
+        "subject": null,
+        "props": {
+          "question": "Synchronization is slow. What can I try?",
+          "session": "new"
+        },
+        "pending_suggestion": "demo:0002:s001",
+        "suggestions": [
+          {
+            "id": "demo:0002:s001",
+            "need": "solution",
+            "for": "issue:sync",
+            "item": "solution:restart",
+            "score": 0.7,
+            "outcome": null,
+            "at": 1792573579.1610298,
+            "settled_at": null
+          }
+        ],
+        "commitments": [],
+        "records": [
+          {
+            "id": "demo:0002:r001",
+            "kind": "question",
+            "data": {},
+            "mentions": [
+              "issue:sync"
+            ],
+            "at": 1792573579.1517105
+          }
+        ]
+      },
+      "ranking": {
+        "suggestion": "demo:0002:s001",
+        "winner": {
+          "item": "solution:restart",
+          "prior": 0.5,
+          "learned": 0.2,
+          "score": 0.7
+        },
+        "ranked": [
+          {
+            "item": "solution:restart",
+            "prior": 0.5,
+            "learned": 0.2,
+            "score": 0.7
+          },
+          {
+            "item": "solution:rebuild",
+            "prior": 0.6,
+            "learned": 0,
+            "score": 0.6
+          }
+        ],
+        "vetoed": []
+      },
+      "learned": [
+        {
+          "signal": "signal:accepted",
+          "src": "issue:sync",
+          "relation": "helps_with",
+          "dst": "solution:restart",
+          "delta": 0.2
+        }
+      ],
+      "graph": {
+        "neurons": [
+          {
+            "id": "issue:sync",
+            "type": "issue",
+            "props": {
+              "name": "Slow synchronization"
+            }
+          },
+          {
+            "id": "solution:restart",
+            "type": "solution",
+            "props": {
+              "name": "Restart the app"
+            }
+          },
+          {
+            "id": "solution:rebuild",
+            "type": "solution",
+            "props": {
+              "name": "Rebuild cloud cache"
+            }
+          },
+          {
+            "id": "context:offline",
+            "type": "environment",
+            "props": {
+              "name": "Offline connection"
+            }
+          },
+          {
+            "id": "constraint:offline",
+            "type": "constraint",
+            "props": {
+              "shape": "path",
+              "expect": "absent",
+              "paths": [
+                [
+                  "blocked_by"
+                ]
+              ],
+              "record": "environment",
+              "owner": "usecase:demo"
+            }
+          },
+          {
+            "id": "signal:accepted",
+            "type": "signal",
+            "props": {
+              "on": "accepted",
+              "relation": "helps_with",
+              "delta": 0.2
+            }
+          }
+        ],
+        "synapses": [
+          {
+            "src": "issue:sync",
+            "rel": "helps_with",
+            "dst": "solution:restart",
+            "weight": 0.5
+          },
+          {
+            "src": "issue:sync",
+            "rel": "helps_with",
+            "dst": "solution:rebuild",
+            "weight": 0.6
+          },
+          {
+            "src": "solution:rebuild",
+            "rel": "blocked_by",
+            "dst": "context:offline"
+          }
+        ]
+      },
+      "trace": [
+        {
+          "method": "POST",
+          "path": "/v1/brains/test/episodes",
+          "input": {
+            "kind": "demo",
+            "context": {
+              "question": "Synchronization is slow. What can I try?",
+              "session": "new"
+            }
+          },
+          "status": 201,
+          "output": {
+            "id": "demo:0002",
+            "kind": "demo",
+            "status": "open",
+            "outcome": null,
+            "opened_at": 1792573579.1413522,
+            "closed_at": null,
+            "subject": null,
+            "props": {
+              "question": "Synchronization is slow. What can I try?",
+              "session": "new"
+            },
+            "pending_suggestion": null,
+            "suggestions": [],
+            "commitments": [],
+            "records": []
+          }
+        },
+        {
+          "method": "POST",
+          "path": "/v1/brains/test/episodes/demo%3A0002/record",
+          "input": {
+            "kind": "question",
+            "mentions": [
+              "issue:sync"
+            ]
+          },
+          "status": 200,
+          "output": {
+            "record": "demo:0002:r001",
+            "conflicts": []
+          }
+        },
+        {
+          "method": "POST",
+          "path": "/v1/brains/test/episodes/demo%3A0002/suggest",
+          "input": {
+            "need": "solution",
+            "for": "issue:sync",
+            "candidates": [
+              {
+                "item": "solution:restart",
+                "prior": 0.5
+              },
+              {
+                "item": "solution:rebuild",
+                "prior": 0.6
+              }
+            ]
+          },
+          "status": 200,
+          "output": {
+            "suggestion": "demo:0002:s001",
+            "winner": {
+              "item": "solution:restart",
+              "prior": 0.5,
+              "learned": 0.2,
+              "score": 0.7
+            },
+            "ranked": [
+              {
+                "item": "solution:restart",
+                "prior": 0.5,
+                "learned": 0.2,
+                "score": 0.7
+              },
+              {
+                "item": "solution:rebuild",
+                "prior": 0.6,
+                "learned": 0,
+                "score": 0.6
+              }
+            ],
+            "vetoed": []
+          }
+        },
+        {
+          "method": "GET",
+          "path": "/v1/brains/test/admin/facts/issue%3Async",
+          "input": null,
+          "status": 200,
+          "output": {
+            "id": "issue:sync",
+            "type": "issue",
+            "layer": "fact",
+            "props": {
+              "name": "Slow synchronization"
+            },
+            "out": [
+              {
+                "rel": "helps_with",
+                "dst": "solution:rebuild",
+                "weight": 0.6,
+                "props": {}
+              },
+              {
+                "rel": "helps_with",
+                "dst": "solution:restart",
+                "weight": 0.5,
+                "props": {}
+              }
+            ],
+            "in": []
+          }
+        },
+        {
+          "method": "GET",
+          "path": "/v1/brains/test",
+          "input": null,
+          "status": 200,
+          "output": {
+            "brain": "test",
+            "version": "0.3.0",
+            "stats": {
+              "fact": {
+                "nodes": 6,
+                "edges": 3
+              },
+              "episodic": {
+                "nodes": 3,
+                "edges": 0
+              },
+              "learned": {
+                "nodes": 0,
+                "edges": 1
+              }
+            },
+            "open_episodes": 1
+          }
+        },
+        {
+          "method": "GET",
+          "path": "/v1/brains/test/episodes/demo%3A0002",
+          "input": null,
+          "status": 200,
+          "output": {
+            "id": "demo:0002",
+            "kind": "demo",
+            "status": "open",
+            "outcome": null,
+            "opened_at": 1792573579.1413522,
+            "closed_at": null,
+            "subject": null,
+            "props": {
+              "question": "Synchronization is slow. What can I try?",
+              "session": "new"
+            },
+            "pending_suggestion": "demo:0002:s001",
+            "suggestions": [
+              {
+                "id": "demo:0002:s001",
+                "need": "solution",
+                "for": "issue:sync",
+                "item": "solution:restart",
+                "score": 0.7,
+                "outcome": null,
+                "at": 1792573579.1610298,
+                "settled_at": null
+              }
+            ],
+            "commitments": [],
+            "records": [
+              {
+                "id": "demo:0002:r001",
+                "kind": "question",
+                "data": {},
+                "mentions": [
+                  "issue:sync"
+                ],
+                "at": 1792573579.1517105
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
