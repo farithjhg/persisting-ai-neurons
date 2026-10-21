@@ -436,3 +436,22 @@ test("ids and owners in admin paths are encoded", async () => {
   assert.equal(calls[0]!.url, "http://brain.test:8000/v1/brains/cafe/admin/facts/a%2Fb/synapses/has%20part/c%3Fd");
   assert.equal(calls[1]!.url, "http://brain.test:8000/v1/brains/cafe/admin/constraints/x%20y?owner=usecase%3Acaf%C3%A9");
 });
+
+test("query and suggest-by-query use the brain token and send the structured query spec", async () => {
+  const ok = { status: 200, body: { select: "count", count: 2, total: 2 } };
+  const sug = { status: 200, body: { suggestion: "visit:0001:s001", winner: null, ranked: [], vetoed: [] } };
+  const { fetch, calls } = scripted(ok, sug);
+  const { c } = client(fetch, ADMIN);
+  const spec = { start: { ids: ["brand:brunchit"] }, traverse: [{ rel: "belongs_to", direction: "in" as const, type: "branch" }], select: "count" as const };
+  assert.deepEqual(await c.query(spec), ok.body);
+  await c.suggest("visit:0001", "drink", { start: { ids: ["cake:carrot"] }, traverse: [{ rel: "pairs_with", type: "drink" }] }, { for: "cake:carrot" });
+  assert.equal(calls[0]!.url, "http://brain.test:8000/v1/brains/cafe/query");
+  assert.equal(calls[0]!.headers["authorization"], "Bearer t0k");
+  assert.deepEqual(calls[0]!.body, spec);
+  assert.equal(calls[1]!.url, "http://brain.test:8000/v1/brains/cafe/episodes/visit%3A0001/suggest");
+  assert.deepEqual(calls[1]!.body, {
+    need: "drink",
+    query: { start: { ids: ["cake:carrot"] }, traverse: [{ rel: "pairs_with", type: "drink" }] },
+    for: "cake:carrot",
+  });
+});

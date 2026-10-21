@@ -410,12 +410,24 @@ class EpisodeBrain:
         pending = None if p["pending_suggestion"] == sid else p["pending_suggestion"]
         return {"suggestions": suggestions, "pending_suggestion": pending}
 
-    def suggest(self, ep, need, candidates, for_item=None):
+    def query(self, spec=None):
+        """Execute a deterministic query over the brain's FACT and LEARNED layers."""
+        from .query import query_graph
+        return query_graph(self.graph, spec)
+
+    def suggest(self, ep, need, candidates=None, for_item=None, *, query=None):
         with self.graph.lock:
             n = self._open(ep)
             _name(need, "need")
             if for_item is not None:
                 self._item(for_item, "for_item")
+            if candidates is not None and query is not None:
+                raise ValueError("give 'candidates' or 'query', not both")
+            if query is not None:
+                if not isinstance(query, dict):
+                    raise ValueError(f"query must be a dict, got {query!r}")
+                from .query import query_graph
+                candidates = query_graph(self.graph, dict(query, select="candidates"))["items"]
             if isinstance(candidates, (str, bytes, dict)) or not isinstance(candidates, (list, tuple)):
                 raise ValueError(f"candidates must be a list of {{'item', 'prior'}}, got {candidates!r}")
             seen, unique = set(), []

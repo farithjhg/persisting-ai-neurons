@@ -167,6 +167,36 @@ export interface EpisodeFilters {
   props?: Record<string, string>;
 }
 
+export interface QueryStart {
+  ids?: string[];
+  type?: string;
+  where?: Record<string, unknown>;
+  text?: string;
+  include_rules?: boolean;
+}
+
+export interface QueryTraverseStep {
+  rel?: string | string[];
+  direction?: "out" | "in";
+  layer?: "fact" | "learned" | "both";
+  type?: string;
+  where?: Record<string, unknown>;
+}
+
+export interface QuerySpec {
+  start?: QueryStart;
+  traverse?: QueryTraverseStep[];
+  select?: "nodes" | "count" | "paths" | "candidates";
+  limit?: number;
+}
+
+export interface QueryResult extends Open {
+  select: "nodes" | "count" | "paths" | "candidates";
+  items?: Array<Record<string, unknown>>;
+  count: number;
+  total: number;
+}
+
 // ---------------------------------------------------------------------------------------------- admin resources
 
 /** A FACT neuron. */
@@ -377,6 +407,11 @@ export class BrainClient {
     return this.call({ method: "GET", path: this.brainPath(), retry: "safe" });
   }
 
+  /** Execute a deterministic query over FACT and LEARNED neurons. */
+  query(spec: QuerySpec = {}): Promise<QueryResult> {
+    return this.call({ method: "POST", path: `${this.brainPath()}/query`, body: defined(spec as Record<string, unknown>), retry: "safe" });
+  }
+
   openEpisode(kind: string, options: { context?: Record<string, unknown>; subject?: string } = {}): Promise<Episode> {
     const body = defined({ kind, context: options.context, subject: options.subject });
     return this.call({ method: "POST", path: `${this.brainPath()}/episodes`, body, retry: "busy-only" });
@@ -406,9 +441,11 @@ export class BrainClient {
     return this.keyed(`${this.episodePath(ep)}/record`, body, options.idempotencyKey);
   }
 
-  /** At most 200 candidates. A vetoed candidate is listed, not thrown. */
-  suggest(ep: string, need: string, candidates: Candidate[], options: { for?: string } = {}): Promise<SuggestResult> {
-    const body = defined({ need, candidates, for: options.for });
+  /** At most 200 candidates, or a deterministic `QuerySpec` that discovers candidates in the brain. */
+  suggest(ep: string, need: string, candidatesOrQuery: Candidate[] | QuerySpec, options: { for?: string } = {}): Promise<SuggestResult> {
+    const body = Array.isArray(candidatesOrQuery)
+      ? defined({ need, candidates: candidatesOrQuery, for: options.for })
+      : defined({ need, query: candidatesOrQuery, for: options.for });
     return this.call({ method: "POST", path: `${this.episodePath(ep)}/suggest`, body, retry: "safe" });
   }
 

@@ -225,6 +225,7 @@ class Api:
             ("DELETE", A + r"/signals/([^/]+)", "admin.signals.delete"),
             ("GET", r"/v1/health", "health"),
             ("GET", r"/v1/brains/([^/]+)", "brain"),
+            ("POST", r"/v1/brains/([^/]+)/query", "query"),
             ("POST", r"/v1/brains/([^/]+)/episodes", "open"),
             ("GET", r"/v1/brains/([^/]+)/episodes", "list"),
             ("GET", E, "read"),
@@ -619,6 +620,14 @@ class Api:
             open_episodes = len(self.episodes.episodes(status="open"))
         return 200, {"brain": self.name, "version": __version__, "stats": stats, "open_episodes": open_episodes}
 
+    def op_query(self, request):
+        self._query(request, ())
+        request.key("query")
+        body = request.body(optional=("start", "traverse", "select", "limit"))
+        _finite(body, "query")
+        with self._locked():
+            return 200, self._library(self.episodes.query, body)
+
     def op_open(self, request):
         body = request.body(required=("kind",), optional=("context", "subject"))
         kind = _text(body, "kind")
@@ -679,17 +688,25 @@ class Api:
 
     def op_suggest(self, request, ep):
         request.line["episode"] = ep
-        body = request.body(required=("need", "candidates"), optional=("for",))
+        body = request.body(required=("need",), optional=("candidates", "query", "for"))
         need = _text(body, "need")
+        if ("candidates" in body) == ("query" in body):
+            raise _bad("give 'candidates' or 'query', not both")
         if "for" in body and (not isinstance(body["for"], str) or not body["for"]):
             raise _bad("'for' must be a non-empty neuron id")
-        n = len(body["candidates"]) if isinstance(body["candidates"], list) else 0
+        if "query" in body:
+            if not isinstance(body["query"], dict):
+                raise _bad("'query' must be an object")
+            _finite(body["query"], "'query'")
+        n = len(body.get("candidates")) if isinstance(body.get("candidates"), list) else 0
         if n > MAX_CANDIDATES:  # before the lock: a big list never makes others wait
             raise ApiError(413, "too_large", f"{n} candidates; at most {MAX_CANDIDATES} are accepted")
         request.key("suggest")
         with self._locked():
-            candidates = self._candidates(body["candidates"])
             for_item = self._neuron(body["for"], "'for'") if "for" in body else None
+            if "query" in body:
+                return 200, self._library(self.episodes.suggest, ep, need, for_item=for_item, query=body["query"])
+            candidates = self._candidates(body["candidates"])
             return 200, self._library(self.episodes.suggest, ep, need, candidates, for_item=for_item)
 
     def op_commit(self, request, ep):
