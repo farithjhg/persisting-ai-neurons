@@ -40,6 +40,8 @@ try {
   await page.getByText('Brain selected Restart the application: Close the application and reopen it.', { exact: true }).waitFor();
   assert.ok((await page.locator('.live-trace').innerText()).includes('Anthropic / Interpret question'));
   assert.ok((await page.locator('.live-trace').innerText()).includes('/suggest'));
+  assert.ok((await page.locator('.live-trace').innerText()).includes('solution:restart-app'));
+  assert.ok(!(await page.locator('.live-trace').innerText()).includes('%3A'));
   assert.ok(await page.locator('.live-flow-events button').count() > 2);
   await page.locator('.live-flow-events button').first().click();
   assert.equal(await page.locator('.live-flow-events button').first().getAttribute('aria-current'), 'step');

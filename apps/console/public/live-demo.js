@@ -124,9 +124,12 @@ export function createLiveDemo({ element, icon, api, guided, configuration = () 
       state.latest = null;
       await newConversation({ preserveFlow: true });
     };
+    const displayPath = path => path.split('/').map(segment => {
+      try { return decodeURIComponent(segment).replaceAll('/', '%2F'); } catch { return segment; }
+    }).join('/');
     const traceLabel = event => event.kind === 'anthropic'
       ? `Anthropic / ${event.operation}`
-      : event.kind === 'customer' ? `Customer / ${event.operation}` : `${event.method} ${event.path}`;
+      : event.kind === 'customer' ? `Customer / ${event.operation}` : `${event.method} ${displayPath(event.path)}`;
     const traceComponent = event => event.kind === 'customer' ? 'customer' : event.kind === 'anthropic' ? 'llm' : event.path?.includes('/admin/') ? 'admin' : 'brain';
     const flowNode = (id, name, role, symbol, current) => element('div', { class: `live-flow-node ${current === id ? 'is-current' : ''}`, 'data-live-component': id }, icon(symbol), element('strong', {}, name), element('small', {}, role));
 
@@ -182,7 +185,7 @@ export function createLiveDemo({ element, icon, api, guided, configuration = () 
     function renderTrace() {
       const events = state.events.slice(-10).reverse();
       return events.length ? element('ol', { class: 'live-trace' }, events.map(event => element('li', { class: event.status === 'error' || event.status >= 400 ? 'is-error' : '' },
-        element('span', { class: 'live-trace-dot' }), element('div', {}, element('strong', {}, traceLabel(event)), element('small', {}, `${event.group ? `${event.group} / ` : ''}${event.status === 'ok' ? 'OK' : event.status || 'pending'} / ${event.ms} ms${event.usage ? ` / ${event.usage.input_tokens} in, ${event.usage.output_tokens} out` : ''}`)))))
+        element('span', { class: 'live-trace-dot' }), element('div', {}, element('strong', { title: event.path ?? traceLabel(event) }, traceLabel(event)), element('small', {}, `${event.group ? `${event.group} / ` : ''}${event.status === 'ok' ? 'OK' : event.status || 'pending'} / ${event.ms} ms${event.usage ? ` / ${event.usage.input_tokens} in, ${event.usage.output_tokens} out` : ''}`)))))
         : element('p', { class: 'live-muted' }, 'No interaction requests yet.');
     }
 
@@ -229,7 +232,8 @@ export function createLiveDemo({ element, icon, api, guided, configuration = () 
           element('button', { type: 'button', class: 'icon-button', title: state.flowPlaying ? 'Pause flow' : 'Replay flow', 'aria-label': state.flowPlaying ? 'Pause flow' : 'Replay flow', disabled: !state.events.length, onclick: replayFlow }, icon(state.flowPlaying ? 'pause' : 'play')),
           selectedEvent && element('span', {}, traceLabel(selectedEvent)),
           selectedEvent && element('small', {}, `${selectedEvent.group ?? 'Interaction'} / ${selectedEvent.status === 'ok' ? 'OK' : selectedEvent.status || 'pending'} / ${selectedEvent.ms} ms`)),
-        state.events.length > 0 && element('ol', { class: 'live-flow-events' }, state.events.map((event, index) => element('li', {}, element('button', { type: 'button', class: index === state.flowIndex ? 'is-current' : '', 'aria-current': index === state.flowIndex ? 'step' : null, onclick: () => selectFlowEvent(index), title: traceLabel(event) }, element('span', {}, String(index + 1)), element('strong', {}, traceLabel(event)), element('small', {}, `${event.status === 'ok' ? 'OK' : event.status || 'pending'} / ${event.ms} ms`))))));
+        selectedEvent?.path && element('details', { class: 'live-flow-raw' }, element('summary', {}, 'Raw encoded request path'), element('code', {}, selectedEvent.path)),
+        state.events.length > 0 && element('ol', { class: 'live-flow-events' }, state.events.map((event, index) => element('li', {}, element('button', { type: 'button', class: index === state.flowIndex ? 'is-current' : '', 'aria-current': index === state.flowIndex ? 'step' : null, onclick: () => selectFlowEvent(index), title: event.path ?? traceLabel(event) }, element('span', {}, String(index + 1)), element('strong', {}, traceLabel(event)), element('small', {}, `${event.status === 'ok' ? 'OK' : event.status || 'pending'} / ${event.ms} ms`))))));
     }
 
     function renderTurn(turn) {
