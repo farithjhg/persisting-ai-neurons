@@ -76,6 +76,19 @@ try {
   assert.equal(await page.locator('.live-neuron-history li').count(), 2);
   await page.screenshot({ path: `${screenshots}/neurons-live-reuse.png` });
 
+  // Switch to the second Brain Server (Virtual Waiter) inside DEMO
+  await page.getByRole('button', { name: 'Brain: Virtual Waiter', exact: true }).click();
+  await page.getByRole('heading', { name: 'Start with an empty Brain.' }).waitFor();
+  assert.equal(await page.locator('.live-empty-graph').count(), 1);
+  await page.getByRole('button', { name: 'Set up sample knowledge' }).click();
+  await page.getByRole('heading', { name: 'Ask the Virtual Waiter Brain' }).waitFor();
+  assert.equal(await page.locator('.live-neuron').count(), 8);
+  await page.locator('#live-message').fill('I have a dairy allergy. What drink pairs with the Ribeye Steak?');
+  await page.locator('#live-message').press('Enter');
+  await page.getByText('Brain selected Malbec Reserve: Serve a glass of the Malbec Reserve with the Ribeye Steak.', { exact: true }).waitFor();
+  assert.equal(await page.locator('[data-neuron="dish:ribeye-steak"]').getAttribute('data-used-count'), '1');
+  assert.equal(await page.locator('[data-neuron="constraint:allergens"]').getAttribute('data-used-count'), '1');
+
   for (const width of [1024, 768, 390, 360]) {
     await page.setViewportSize({ width, height: 900 });
     await page.locator('.live-demo-layout').evaluate(node => node.scrollTop = 0);

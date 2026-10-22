@@ -29,11 +29,16 @@ async function waitForExit(child, timeout = 5000) {
   });
 }
 
-async function startProcess() {
-  const directory = mkdtempSync(join(tmpdir(), 'neurons-live-demo-'));
+const DEMO_BRAINS = [
+  { id: 'support-demo', name: 'interactive-demo', label: 'E-commerce & Support Brain', use_case: 'support' },
+  { id: 'waiter-demo', name: 'waiter-demo', label: 'Virtual Waiter Brain', use_case: 'waiter' },
+];
+
+async function startProcess(spec = DEMO_BRAINS[0]) {
+  const directory = mkdtempSync(join(tmpdir(), `neurons-${spec.id}-`));
   const token = randomBytes(32).toString('hex');
   const adminToken = randomBytes(32).toString('hex');
-  const child = spawn(pythonPath(), ['-u', '-m', 'neurons.server', '--brain', directory, '--name', 'interactive-demo', '--port', '0'], {
+  const child = spawn(pythonPath(), ['-u', '-m', 'neurons.server', '--brain', directory, '--name', spec.name, '--port', '0'], {
     cwd: repository,
     env: childEnvironment(token, adminToken),
     stdio: ['ignore', 'pipe', 'ignore'],
@@ -53,7 +58,8 @@ async function startProcess() {
     return {
       directory,
       child,
-      connection: { id: 'live-demo', label: 'Interactive demo', brain: 'interactive-demo', base_url: baseUrl, token, adminToken },
+      spec,
+      connection: { id: spec.id, label: spec.label, use_case: spec.use_case, brain: spec.name, base_url: baseUrl, token, adminToken },
     };
   } catch (error) {
     await waitForExit(child);
@@ -63,25 +69,45 @@ async function startProcess() {
 }
 
 export async function createDemoRuntime() {
-  let current = await startProcess();
-  let restarting = false;
-  return {
-    get connection() { return current.connection; },
-    async reset() {
-      if (restarting) throw new Error('A demo reset is already running.');
-      restarting = true;
-      const previous = current;
-      try {
-        current = await startProcess();
-        await waitForExit(previous.child);
-        await rm(previous.directory, { recursive: true, force: true, maxRetries: 5 });
-        return current.connection;
-      } finally { restarting = false; }
-    },
-    async close() {
-      const instance = current;
+  const instances = new Map();
+  try {
+    for (const spec of DEMO_BRAINS) instances.set(spec.id, await startProcess(spec));
+  } catch (error) {
+    for (const instance of instances.values()) {
       await waitForExit(instance.child);
       await rm(instance.directory, { recursive: true, force: true, maxRetries: 5 });
+    }
+    throw error;
+  }
+  const restarting = new Set();
+  const resolveId = id => (!id || id === 'live-demo') ? 'support-demo' : id;
+  return {
+    get connection() { return instances.get('support-demo').connection; },
+    get connections() { return [...instances.values()].map(item => item.connection); },
+    connectionFor(id = 'support-demo') {
+      const target = instances.get(resolveId(id));
+      if (!target) throw new Error(`Unknown demo Brain: ${id}`);
+      return target.connection;
+    },
+    async reset(id = 'support-demo') {
+      const key = resolveId(id);
+      const previous = instances.get(key);
+      if (!previous) throw new Error(`Unknown demo Brain: ${id}`);
+      if (restarting.has(key)) throw new Error('A demo reset is already running.');
+      restarting.add(key);
+      try {
+        const next = await startProcess(previous.spec);
+        instances.set(key, next);
+        await waitForExit(previous.child);
+        await rm(previous.directory, { recursive: true, force: true, maxRetries: 5 });
+        return next.connection;
+      } finally { restarting.delete(key); }
+    },
+    async close() {
+      for (const instance of instances.values()) {
+        await waitForExit(instance.child);
+        await rm(instance.directory, { recursive: true, force: true, maxRetries: 5 });
+      }
     },
   };
 }

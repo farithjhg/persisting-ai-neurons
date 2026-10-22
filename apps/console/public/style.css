@@ -256,10 +256,10 @@ html:fullscreen .live-demo-dialog { width: 100vw; height: 100dvh; max-width: non
 .live-demo-header { flex: 0 0 auto; }
 .live-demo-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(350px, .78fr); min-height: 0; flex: 1; overflow: hidden; }
 .live-chat-pane { min-width: 0; min-height: 0; display: flex; flex-direction: column; background: #fff; }
-.live-pane-heading { min-height: 72px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 22px; border-bottom: 1px solid var(--line); }
+.live-pane-heading { min-height: 72px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding: 14px 22px; border-bottom: 1px solid var(--line); }
 .live-pane-heading h3 { font-size: 17px; font-weight: 500; }
 .live-pane-heading .eyebrow { margin: 0 0 2px; }
-.live-pane-heading .toolbar { flex-wrap: nowrap; }
+.live-pane-heading .toolbar { flex-wrap: wrap; }
 .live-pane-heading > .icon-button { align-self: flex-start; }
 .live-setup, .live-messages { min-height: 0; flex: 1; overflow-y: auto; padding: 28px clamp(18px, 4vw, 58px); }
 .live-setup { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; max-width: 720px; margin-inline: auto; }
@@ -454,8 +454,9 @@ html:fullscreen .live-demo-dialog { width: 100vw; height: 100dvh; max-width: non
   .live-demo-layout { min-height: 0; }
   .live-pane-heading { padding: 10px 12px; }
   .live-pane-heading .toolbar { gap: 4px; }
-  .live-pane-heading .toolbar button { width: 34px; height: 34px; overflow: hidden; font-size: 0; gap: 0; padding: 7px; }
-  .live-pane-heading .toolbar button svg { flex: 0 0 18px; }
+  .live-pane-heading .toolbar button[aria-label='New conversation'], .live-pane-heading .toolbar button[aria-label='Restart isolated Brain'] { width: 34px; height: 34px; overflow: hidden; font-size: 0; gap: 0; padding: 7px; }
+  .live-pane-heading .toolbar button[aria-label='New conversation'] svg, .live-pane-heading .toolbar button[aria-label='Restart isolated Brain'] svg { flex: 0 0 18px; }
+  .live-pane-heading .toolbar button:not([aria-label='New conversation']):not([aria-label='Restart isolated Brain']) { min-height: 30px; padding: 4px 8px; font-size: 10px; }
   .live-setup, .live-messages { padding: 20px 14px; }
   .live-setup h3, .live-welcome h3 { font-size: 20px; }
   .live-composer { padding: 12px 14px; }

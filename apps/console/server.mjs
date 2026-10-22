@@ -73,7 +73,9 @@ export function createApp(connections, { demoRuntime = null, anthropic = null, d
   });
   app.use(express.json({ limit: '1mb' }));
   const connection = id => {
-    if (id === 'live-demo' && demoRuntime) return demoRuntime.connection;
+    if (demoRuntime && (id === 'live-demo' || id === 'support-demo' || id === 'waiter-demo')) {
+      return typeof demoRuntime.connectionFor === 'function' ? demoRuntime.connectionFor(id) : demoRuntime.connection;
+    }
     if (!registry.has(id)) throw new InputError('Unknown Brain connection.', 404);
     return registry.get(id);
   };
@@ -93,7 +95,8 @@ export function createApp(connections, { demoRuntime = null, anthropic = null, d
       },
     });
   };
-  const liveChat = demoRuntime ? createLiveChat({ clientFor, model: demoModel ?? (anthropic ? createAnthropicModel(anthropic) : null), getConnection: () => demoRuntime.connection }) : null;
+  const demoConnect = id => typeof demoRuntime?.connectionFor === 'function' ? demoRuntime.connectionFor(id) : demoRuntime?.connection;
+  const liveChat = demoRuntime ? createLiveChat({ clientFor, model: demoModel ?? (anthropic ? createAnthropicModel(anthropic) : null), getConnection: demoConnect }) : null;
   const exclusive = async (id, action) => {
     if (busy.has(id)) throw new InputError('An operation is already running for this Brain.', 409);
     busy.add(id);
@@ -104,38 +107,47 @@ export function createApp(connections, { demoRuntime = null, anthropic = null, d
     if (!conversation) throw new InputError('Conversation is unavailable; start a new one.', 404);
     return conversation;
   };
+  const demoBrainsList = () => {
+    if (!demoRuntime) return [];
+    const list = Array.isArray(demoRuntime.connections) ? demoRuntime.connections : [demoRuntime.connection];
+    return list.map(({ id, label, brain, base_url, use_case }) => ({ id, label, brain, base_url, use_case: use_case ?? 'support' }));
+  };
   app.get('/api/bootstrap', (request, response) => response.json({ session, brains: connections.map(({ id, label, brain, base_url }) => ({ id, label, brain, base_url })), profile: defaultProfile,
-    live_demo: { available: !!liveChat && liveModelAvailable, model: liveModelAvailable ? process.env.CONSOLE_ANTHROPIC_MODEL || defaultDemoModel : null, workspace_id_configured: anthropicWorkspaceIdConfigured } }));
+    live_demo: { available: !!liveChat && liveModelAvailable, model: liveModelAvailable ? process.env.CONSOLE_ANTHROPIC_MODEL || defaultDemoModel : null, workspace_id_configured: anthropicWorkspaceIdConfigured, brains: demoBrainsList() } }));
   app.get('/api/demo/state', async (request, response) => {
     if (!liveChat) throw new InputError('The isolated interactive Brain is unavailable.', 503);
-    await exclusive('live-demo', async () => response.json(await liveChat.state()));
+    const brainId = typeof request.query.brain_id === 'string' ? request.query.brain_id : 'support-demo';
+    await exclusive(`live-demo:${brainId}`, async () => response.json(await liveChat.state(brainId)));
   });
   app.post('/api/demo/setup', async (request, response) => {
     if (!liveChat) throw new InputError('The isolated interactive Brain is unavailable.', 503);
-    await exclusive('live-demo', async () => response.json(await liveChat.setup()));
+    const brainId = typeof request.body?.brain_id === 'string' ? request.body.brain_id : 'support-demo';
+    await exclusive(`live-demo:${brainId}`, async () => response.json(await liveChat.setup(brainId)));
   });
   app.post('/api/demo/conversations', (request, response) => {
     if (!liveChat) throw new InputError('The isolated interactive Brain is unavailable.', 503);
-    response.status(201).json(liveChat.newConversation());
+    const brainId = typeof request.body?.brain_id === 'string' ? request.body.brain_id : 'support-demo';
+    response.status(201).json(liveChat.newConversation(brainId));
   });
   app.post('/api/demo/chat', async (request, response) => {
     if (!liveChat) throw new InputError('The isolated interactive Brain is unavailable.', 503);
     if (!liveModelAvailable) throw new InputError('Configure ANTHROPIC_API_KEY to use the live chatbot.', 503);
     assertSchema('DemoChatInput', request.body);
-    await exclusive('live-demo', async () => response.status(201).json(await liveChat.ask(request.body ?? {})));
+    await exclusive('live-demo:chat', async () => response.status(201).json(await liveChat.ask(request.body ?? {})));
   });
   app.post('/api/demo/feedback', async (request, response) => {
     if (!liveChat) throw new InputError('The isolated interactive Brain is unavailable.', 503);
     assertSchema('DemoFeedbackInput', request.body);
-    await exclusive('live-demo', async () => response.json(await liveChat.feedback(request.body ?? {})));
+    await exclusive('live-demo:chat', async () => response.json(await liveChat.feedback(request.body ?? {})));
   });
   app.post('/api/demo/reset', async (request, response) => {
     if (!liveChat || !demoRuntime) throw new InputError('The isolated interactive Brain is unavailable.', 503);
     assertSchema('DemoResetInput', request.body);
-    await exclusive('live-demo', async () => {
-      await demoRuntime.reset();
-      liveChat.reset();
-      response.json(await liveChat.state());
+    const brainId = typeof request.body?.brain_id === 'string' ? request.body.brain_id : 'support-demo';
+    await exclusive(`live-demo:${brainId}`, async () => {
+      await demoRuntime.reset(brainId);
+      liveChat.reset(brainId);
+      response.json(await liveChat.state(brainId));
     });
   });
   app.get('/api/operations', (request, response) => response.json({ operations }));

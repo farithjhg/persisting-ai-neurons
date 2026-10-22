@@ -13,8 +13,9 @@ export const fakeDemoModel = {
   model: 'test-model',
   async interpret({ question, topicIds, contextIds }) {
     const text = question.toLowerCase();
-    const relevant = /sync|cache|offline|slow/.test(text);
-    return { relevant, topic_id: relevant ? topicIds[0] : 'none', context_ids: /offline|no network/.test(text) ? contextIds : [], usage: { input_tokens: 12, output_tokens: 4 } };
+    const relevant = /sync|cache|offline|slow|steak|ribeye|drink|pair|wine|coffee/.test(text);
+    const hasContext = /offline|no network|dairy|lactose|milk allergy/.test(text);
+    return { relevant, topic_id: relevant ? topicIds[0] : 'none', context_ids: hasContext ? contextIds : [], usage: { input_tokens: 12, output_tokens: 4 } };
   },
   async answer({ winner }) { return { text: `Brain selected ${winner.props.name}: ${winner.props.instructions}`, usage: { input_tokens: 16, output_tokens: 8 } }; },
 };
@@ -24,22 +25,33 @@ export async function fixture({ demoModel = null } = {}) {
   const local = resolve(repo, process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python');
   const python = process.env.PYTHON ?? (existsSync(local) ? local : 'python3');
   const directory = mkdtempSync(join(tmpdir(), 'neurons-console-'));
+  const waiterDirectory = mkdtempSync(join(tmpdir(), 'neurons-waiter-'));
   const token = randomUUID();
   const adminToken = randomUUID();
   const child = spawn(python, ['-u', '-m', 'neurons.server', '--brain', directory, '--name', 'test', '--port', '0'], { cwd: repo, env: { ...process.env, NEURONS_BRAIN_TOKEN: token, NEURONS_ADMIN_TOKEN: adminToken }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const waiterChild = demoModel ? spawn(python, ['-u', '-m', 'neurons.server', '--brain', waiterDirectory, '--name', 'waiter-demo', '--port', '0'], { cwd: repo, env: { ...process.env, NEURONS_BRAIN_TOKEN: token, NEURONS_ADMIN_TOKEN: adminToken }, stdio: ['ignore', 'pipe', 'pipe'] }) : null;
   let logs = '';
   child.stderr.on('data', chunk => { logs = (logs + chunk.toString()).slice(-2000); });
   let server;
   try {
-    const listening = await new Promise((resolveReady, reject) => {
+    const waitReady = proc => new Promise((resolveReady, reject) => {
       const timer = setTimeout(() => reject(new Error('Brain startup timed out.')), 15000);
-      const lines = createInterface({ input: child.stdout });
+      const lines = createInterface({ input: proc.stdout });
       lines.once('line', line => { clearTimeout(timer); lines.close(); try { resolveReady(JSON.parse(line).listening); } catch (error) { reject(error); } });
-      child.once('error', error => { clearTimeout(timer); reject(error); });
-      child.once('exit', code => { clearTimeout(timer); reject(new Error(`Brain exited: ${code} ${logs}`)); });
+      proc.once('error', error => { clearTimeout(timer); reject(error); });
+      proc.once('exit', code => { clearTimeout(timer); reject(new Error(`Brain exited: ${code} ${logs}`)); });
     });
+    const listening = await waitReady(child);
+    const waiterListening = waiterChild ? await waitReady(waiterChild) : listening;
     const connection = { id: 'test', label: 'Test Brain', brain: 'test', base_url: listening, token, adminToken };
-    const demoRuntime = demoModel ? { connection: { ...connection, id: 'live-demo', label: 'Interactive demo' }, async reset() { return this.connection; } } : null;
+    const supportDemo = { ...connection, id: 'support-demo', label: 'E-commerce & Support Brain', use_case: 'support' };
+    const waiterDemo = { id: 'waiter-demo', label: 'Virtual Waiter Brain', use_case: 'waiter', brain: 'waiter-demo', base_url: waiterListening, token, adminToken };
+    const demoRuntime = demoModel ? {
+      connection: supportDemo,
+      connections: [supportDemo, waiterDemo],
+      connectionFor(id = 'support-demo') { return id === 'waiter-demo' ? waiterDemo : supportDemo; },
+      async reset(id = 'support-demo') { return this.connectionFor(id); },
+    } : null;
     server = await listen(createApp([connection, { ...connection, id: 'other', label: 'Other connection' }], { demoRuntime, demoModel }), 0);
     const url = `http://127.0.0.1:${server.address().port}`;
     const bootstrap = await (await fetch(`${url}/api/bootstrap`)).json();
@@ -53,14 +65,20 @@ export async function fixture({ demoModel = null } = {}) {
       async close() {
         server.closeAllConnections();
         await new Promise(resolveClosed => server.close(resolveClosed));
-        if (child.exitCode === null) { const exited = new Promise(resolveExit => child.once('exit', resolveExit)); child.kill(); await exited; }
+        for (const proc of [child, waiterChild].filter(Boolean)) {
+          if (proc.exitCode === null) { const exited = new Promise(resolveExit => proc.once('exit', resolveExit)); proc.kill(); await exited; }
+        }
         await rm(directory, { recursive: true, force: true, maxRetries: 5 });
+        await rm(waiterDirectory, { recursive: true, force: true, maxRetries: 5 });
       },
     };
   } catch (error) {
     server?.close();
-    if (child.exitCode === null) { const exited = new Promise(resolveExit => child.once('exit', resolveExit)); child.kill(); await exited; }
+    for (const proc of [child, waiterChild].filter(Boolean)) {
+      if (proc.exitCode === null) { const exited = new Promise(resolveExit => proc.once('exit', resolveExit)); proc.kill(); await exited; }
+    }
     await rm(directory, { recursive: true, force: true, maxRetries: 5 });
+    await rm(waiterDirectory, { recursive: true, force: true, maxRetries: 5 });
     throw error;
   }
 }

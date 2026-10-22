@@ -61,6 +61,32 @@ test('live demo starts empty, sets up its sample Brain, answers free text, and r
     const unknown = await lab.request('/api/demo/chat', { conversation_id: unknownConversation.body.id, message: 'What is tomorrow’s weather?' });
     assert.equal(unknown.body.status, 'insufficient_knowledge');
     assert.equal(unknown.body.episode_id, null);
+
+    // Second Brain Server: Virtual Waiter use case runs on its own isolated Brain Server
+    const waiterEmpty = await lab.request('/api/demo/state?brain_id=waiter-demo');
+    assert.equal(waiterEmpty.status, 200);
+    assert.equal(waiterEmpty.body.brain, 'waiter-demo');
+    assert.equal(waiterEmpty.body.ready, false);
+    assert.equal(waiterEmpty.body.graph.neurons.length, 0);
+
+    const waiterSetup = await lab.request('/api/demo/setup', { brain_id: 'waiter-demo' });
+    assert.equal(waiterSetup.status, 200);
+    assert.equal(waiterSetup.body.state.ready, true);
+    assert.equal(waiterSetup.body.state.brain, 'waiter-demo');
+    assert.equal(waiterSetup.body.state.graph.neurons.length, 8);
+
+    const waiterConv = await lab.request('/api/demo/conversations', { brain_id: 'waiter-demo' });
+    const waiterTurn = await lab.request('/api/demo/chat', {
+      conversation_id: waiterConv.body.id,
+      message: 'I have a dairy allergy. What drink do you recommend with the Ribeye Steak?',
+    });
+    assert.equal(waiterTurn.status, 201);
+    assert.equal(waiterTurn.body.status, 'answered');
+    assert.equal(waiterTurn.body.suggestion.winner.item, 'drink:malbec');
+    assert.equal(waiterTurn.body.suggestion.vetoed[0].item, 'drink:flat-white');
+    assert.ok(waiterTurn.body.activity.neuron_ids.includes('dish:ribeye-steak'));
+    assert.ok(waiterTurn.body.activity.neuron_ids.includes('allergen:dairy'));
+    assert.ok(waiterTurn.body.activity.neuron_ids.includes('constraint:allergens'));
   } finally { await lab.close(); }
 });
 

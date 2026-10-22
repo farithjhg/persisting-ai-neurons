@@ -3627,6 +3627,9 @@
           "id": {
             "type": "string"
           },
+          "brain_id": {
+            "type": "string"
+          },
           "turns": {
             "type": "array",
             "items": {
@@ -3685,6 +3688,9 @@
         "properties": {
           "confirm": {
             "const": true
+          },
+          "brain_id": {
+            "type": "string"
           }
         },
         "required": [
@@ -3695,7 +3701,16 @@
       "LiveDemoState": {
         "type": "object",
         "properties": {
+          "brain_id": {
+            "type": "string"
+          },
           "brain": {
+            "type": "string"
+          },
+          "base_url": {
+            "type": "string"
+          },
+          "label": {
             "type": "string"
           },
           "status": {

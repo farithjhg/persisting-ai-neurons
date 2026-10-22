@@ -1,3 +1,43 @@
+const USE_CASES = {
+  'support-demo': {
+    id: 'support-demo',
+    label: 'E-commerce & Support',
+    welcome: 'Ask the support Brain',
+    placeholder: 'Ask about slow synchronization...',
+    setupDesc: 'Load a small support dataset into this isolated E-commerce & Support Brain Server. The setup writes nothing to Support Lab.',
+    preview: [
+      ['issue:slow-sync', 'Application sync is slow'],
+      ['solution:restart-app', 'Restart the application'],
+      ['solution:rebuild-cache', 'Rebuild cache from the service'],
+      ['environment:offline', 'No network connection'],
+    ],
+    prompts: [
+      'Synchronization is slow. What can I try?',
+      "I'm offline. Can I rebuild the cache?",
+      'Which option should I try first?',
+    ],
+  },
+  'waiter-demo': {
+    id: 'waiter-demo',
+    label: 'Virtual Waiter',
+    welcome: 'Ask the Virtual Waiter Brain',
+    placeholder: 'Ask what drink pairs with the Ribeye Steak or mention a dairy allergy...',
+    setupDesc: 'Load restaurant dishes, sommelier drink pairings, and an allergen rule into this dedicated Virtual Waiter Brain Server.',
+    preview: [
+      ['dish:ribeye-steak', 'Ribeye Steak'],
+      ['drink:flat-white', 'Flat White Coffee (contains dairy)'],
+      ['drink:malbec', 'Malbec Reserve'],
+      ['drink:oat-latte', 'Oat Milk Latte (dairy-free)'],
+      ['allergen:dairy', 'Dairy allergy'],
+    ],
+    prompts: [
+      'What drink pairs best with the Ribeye Steak?',
+      'I have a dairy allergy. What drink do you recommend with the Ribeye Steak?',
+      'Which pairing should I order with the steak?',
+    ],
+  },
+};
+
 export function createLiveDemo({ element, icon, api, guided, configuration = () => ({ available: true }) }) {
   let active;
   return { async open() {
@@ -5,7 +45,7 @@ export function createLiveDemo({ element, icon, api, guided, configuration = () 
     const opener = document.activeElement;
     const dialog = element('dialog', { class: 'demo-dialog live-demo-dialog', 'aria-labelledby': 'live-demo-title' });
     active = dialog;
-    const state = { brain: null, conversation: null, turns: [], events: [], flowIndex: -1, flowPlaying: false, selectedNeuron: null, draft: '', busy: false, error: '', latest: null };
+    const state = { brainId: 'support-demo', brain: null, conversation: null, turns: [], events: [], flowIndex: -1, flowPlaying: false, selectedNeuron: null, draft: '', busy: false, error: '', latest: null };
     let ownFullscreen = false;
     let fullscreenButton;
     let flowTimer;
@@ -78,7 +118,7 @@ export function createLiveDemo({ element, icon, api, guided, configuration = () 
       finally { state.busy = false; render(); }
     };
     const snapshot = async () => {
-      state.brain = await request('/api/demo/state');
+      state.brain = await request(`/api/demo/state?brain_id=${encodeURIComponent(state.brainId)}`);
     };
     const newConversation = async ({ preserveFlow = false } = {}) => {
       if (!preserveFlow) {
@@ -86,14 +126,27 @@ export function createLiveDemo({ element, icon, api, guided, configuration = () 
         state.events = [];
         state.flowIndex = -1;
       }
-      state.conversation = await request('/api/demo/conversations', {});
+      state.conversation = await request('/api/demo/conversations', { brain_id: state.brainId });
       state.turns = [];
       state.latest = null;
       state.draft = '';
       await snapshot();
     };
+    const selectBrainServer = async id => {
+      if (state.brainId === id) return;
+      stopFlow();
+      state.brainId = id;
+      state.selectedNeuron = null;
+      state.events = [];
+      state.flowIndex = -1;
+      state.turns = [];
+      state.latest = null;
+      state.draft = '';
+      await snapshot();
+      if (state.brain.ready) await newConversation({ preserveFlow: true });
+    };
     const setup = async () => {
-      const result = await request('/api/demo/setup', {});
+      const result = await request('/api/demo/setup', { brain_id: state.brainId });
       beginFlow(result.trace.map(item => ({ ...item, group: 'Brain setup' })));
       state.brain = result.state;
       await newConversation({ preserveFlow: true });
@@ -118,7 +171,7 @@ export function createLiveDemo({ element, icon, api, guided, configuration = () 
     };
     const reset = async () => {
       if (!window.confirm('Restart the isolated demo Brain? Its demo data, episodes, and learned weights will be discarded. Support Lab is not affected.')) return;
-      const result = await request('/api/demo/reset', { confirm: true });
+      const result = await request('/api/demo/reset', { confirm: true, brain_id: state.brainId });
       state.brain = result;
       beginFlow(result.trace.map(item => ({ ...item, group: 'New empty Brain' })));
       state.latest = null;
@@ -136,10 +189,12 @@ export function createLiveDemo({ element, icon, api, guided, configuration = () 
     const brainNodePositions = {
       'issue:slow-sync': [18, 48], 'solution:restart-app': [50, 19], 'solution:rebuild-cache': [50, 68],
       'environment:offline': [82, 68], 'constraint:environment': [82, 18], 'signal:accepted': [18, 87], 'signal:rejected': [82, 87],
+      'dish:ribeye-steak': [18, 48], 'drink:flat-white': [50, 68], 'drink:malbec': [50, 19], 'drink:oat-latte': [50, 44],
+      'allergen:dairy': [82, 68], 'constraint:allergens': [82, 18],
     };
     const positionFor = (neuron, index) => brainNodePositions[neuron.id] ?? [[16, 24], [44, 45], [80, 78]][index % 3];
-    const neuronLabel = neuron => neuron.props.name ?? ({ 'constraint:environment': 'Offline constraint', 'signal:accepted': 'Accepted feedback signal', 'signal:rejected': 'Rejected feedback signal' }[neuron.id] ?? neuron.id.split(':').slice(1).join(':').replaceAll('-', ' '));
-    const mapNeuronLabel = neuron => ({ 'issue:slow-sync': 'Slow sync', 'solution:restart-app': 'Restart app', 'solution:rebuild-cache': 'Rebuild cache', 'environment:offline': 'Offline', 'constraint:environment': 'Offline rule', 'signal:accepted': 'Accept signal', 'signal:rejected': 'Reject signal' }[neuron.id] ?? neuronLabel(neuron));
+    const neuronLabel = neuron => neuron.props.name ?? ({ 'constraint:environment': 'Offline constraint', 'constraint:allergens': 'Allergen safety rule', 'signal:accepted': 'Accepted feedback signal', 'signal:rejected': 'Rejected feedback signal' }[neuron.id] ?? neuron.id.split(':').slice(1).join(':').replaceAll('-', ' '));
+    const mapNeuronLabel = neuron => ({ 'issue:slow-sync': 'Slow sync', 'solution:restart-app': 'Restart app', 'solution:rebuild-cache': 'Rebuild cache', 'environment:offline': 'Offline', 'constraint:environment': 'Offline rule', 'signal:accepted': 'Accept signal', 'signal:rejected': 'Reject signal', 'dish:ribeye-steak': 'Ribeye Steak', 'drink:flat-white': 'Flat White', 'drink:malbec': 'Malbec', 'drink:oat-latte': 'Oat Latte', 'allergen:dairy': 'Dairy allergy', 'constraint:allergens': 'Allergen rule' }[neuron.id] ?? neuronLabel(neuron));
 
     function neuronsForFlowEvent(event) {
       if (!event) return [];
@@ -169,13 +224,14 @@ export function createLiveDemo({ element, icon, api, guided, configuration = () 
         const source = positions.get(edge.src);
         const target = positions.get(edge.dst);
         if (!source || !target) continue;
+        const incompatible = edge.rel === 'incompatible_with' || edge.rel === 'has_allergen';
         context.beginPath();
         context.moveTo(bounds.width * source[0] / 100, bounds.height * source[1] / 100);
         context.lineTo(bounds.width * target[0] / 100, bounds.height * target[1] / 100);
-        context.strokeStyle = edge.rel === 'incompatible_with' ? '#a63737' : '#4c8c72';
-        context.globalAlpha = edge.rel === 'incompatible_with' ? 0.75 : 0.5;
-        context.lineWidth = edge.rel === 'incompatible_with' ? 2 : 1.5;
-        context.setLineDash(edge.rel === 'incompatible_with' ? [4, 4] : []);
+        context.strokeStyle = incompatible ? '#a63737' : '#4c8c72';
+        context.globalAlpha = incompatible ? 0.75 : 0.5;
+        context.lineWidth = incompatible ? 2 : 1.5;
+        context.setLineDash(incompatible ? [4, 4] : []);
         context.stroke();
       }
       context.globalAlpha = 1;
@@ -259,23 +315,24 @@ export function createLiveDemo({ element, icon, api, guided, configuration = () 
       if (!dialog.isConnected) return;
       stopBrainMap();
       const configured = configuration()?.available ?? false;
+      const useCase = USE_CASES[state.brainId] ?? USE_CASES['support-demo'];
       const graph = state.brain?.graph;
       const currentEvent = state.events[state.flowIndex];
       const current = currentEvent ? traceComponent(currentEvent) : '';
       const learnedEdges = state.brain?.status?.stats?.learned?.edges ?? 0;
       const conversationBody = !state.brain?.ready
-        ? element('div', { class: 'live-setup' }, icon('network'), element('p', { class: 'eyebrow' }, 'INTERACTIVE DEMO / ISOLATED BRAIN'), element('h3', {}, 'Start with an empty Brain.'), element('p', {}, 'Load a small support dataset into this private demo Brain. The setup writes nothing to Support Lab.'), element('div', { class: 'live-preview-data' }, [['issue:slow-sync', 'Application sync is slow'], ['solution:restart-app', 'Restart the application'], ['solution:rebuild-cache', 'Rebuild cache from the service'], ['environment:offline', 'No network connection']].map(([id, name]) => element('div', {}, element('code', {}, id), element('span', {}, name)))), button('database', 'Set up sample knowledge', () => act(setup), 'primary'))
-        : element('div', { class: 'live-messages', 'aria-live': 'polite' }, state.turns.length ? state.turns.map(renderTurn) : element('div', { class: 'live-welcome' }, icon('messages-square'), element('h3', {}, 'Ask the support Brain'), element('p', {}, 'Try a question in your own words.'), element('div', { class: 'live-prompts' }, ['Synchronization is slow. What can I try?', "I'm offline. Can I rebuild the cache?", 'Which option should I try first?'].map(text => element('button', { type: 'button', disabled: state.busy || !!pending(), onclick: () => act(() => send(text)) }, text)))));
-      const activeEvents = state.events.slice(-10).reverse();
+        ? element('div', { class: 'live-setup' }, icon('network'), element('p', { class: 'eyebrow' }, 'INTERACTIVE DEMO / ISOLATED BRAIN'), element('h3', {}, 'Start with an empty Brain.'), element('p', {}, useCase.setupDesc), element('div', { class: 'live-preview-data' }, useCase.preview.map(([id, name]) => element('div', {}, element('code', {}, id), element('span', {}, name)))), button('database', 'Set up sample knowledge', () => act(setup), 'primary'))
+        : element('div', { class: 'live-messages', 'aria-live': 'polite' }, state.turns.length ? state.turns.map(renderTurn) : element('div', { class: 'live-welcome' }, icon('messages-square'), element('h3', {}, useCase.welcome), element('p', {}, 'Try a question in your own words.'), element('div', { class: 'live-prompts' }, useCase.prompts.map(text => element('button', { type: 'button', disabled: state.busy || !!pending(), onclick: () => act(() => send(text)) }, text)))));
       const conversation = element('section', { class: 'live-chat-pane', 'aria-label': 'Interactive chatbot' },
         element('div', { class: 'live-pane-heading' }, element('div', {}, element('span', { class: 'eyebrow' }, 'NEURONS / CLIENT DEMO'), element('h3', {}, 'Live conversation')), element('div', { class: 'toolbar' },
+          Object.values(USE_CASES).map(item => element('button', { type: 'button', class: state.brainId === item.id ? 'selected' : '', 'aria-pressed': state.brainId === item.id, disabled: state.busy, onclick: () => act(() => selectBrainServer(item.id)) }, icon('server'), `Brain: ${item.label}`)),
           state.brain?.ready && button('square-pen', 'New conversation', () => act(newConversation)), state.brain?.ready && button('rotate-ccw', 'Restart isolated Brain', () => act(reset)))),
         state.error && element('div', { class: 'live-error', role: 'alert' }, state.error),
         !configured && element('div', { class: 'live-error', role: 'status' }, 'Live chat needs ANTHROPIC_API_KEY in the console environment. The isolated Brain can still be inspected.'),
         configured && !configuration()?.workspace_id_configured && element('div', { class: 'live-error', role: 'status' }, 'ANTHROPIC_WORKSPACE_ID is not configured. Anthropic may require it for this API key.'),
         conversationBody,
         state.brain?.ready && element('form', { class: 'live-composer', onsubmit: event => { event.preventDefault(); act(() => send()); } },
-          element('label', { for: 'live-message' }, 'Ask a question'), element('textarea', { id: 'live-message', maxlength: 4000, value: state.draft, placeholder: 'Ask about slow synchronization...', disabled: state.busy || !!pending() || !configured, oninput: event => { state.draft = event.target.value; }, onkeydown: event => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); act(() => send()); } } }),
+          element('label', { for: 'live-message' }, 'Ask a question'), element('textarea', { id: 'live-message', maxlength: 4000, value: state.draft, placeholder: useCase.placeholder, disabled: state.busy || !!pending() || !configured, oninput: event => { state.draft = event.target.value; }, onkeydown: event => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); act(() => send()); } } }),
           element('div', { class: 'live-composer-foot' }, element('small', {}, state.busy ? 'Waiting for the real Brain and Anthropic response...' : pending() ? 'Give feedback or continue without rating to ask a follow-up.' : `Sample knowledge / ${graph?.neurons.length ?? 0} Neurons`), element('button', { type: 'submit', class: 'primary', disabled: state.busy || !!pending() || !state.draft.trim(), 'aria-label': 'Send question' }, icon('arrow-up')))));
       const observer = element('aside', { class: 'live-observer', 'aria-label': 'Live system observability' },
         element('div', { class: 'live-pane-heading' }, element('div', {}, element('span', { class: 'eyebrow' }, 'LIVE OBSERVABILITY'), element('h3', {}, 'System activity')), button('presentation', 'Open guided walkthrough', () => { close(); guided.open(); }, 'icon-button')),
@@ -292,7 +349,7 @@ export function createLiveDemo({ element, icon, api, guided, configuration = () 
         state.brain?.trace?.length > 0 && element('details', { class: 'live-snapshot-trace' }, element('summary', {}, `Brain status refresh / ${state.brain.trace.length} calls`), state.brain.trace.map(event => element('code', {}, `${event.method} ${event.path} / ${event.status} / ${event.ms} ms`))));
       fullscreenButton = element('button', { type: 'button', class: 'icon-button', title: 'Enter fullscreen', 'aria-label': 'Enter fullscreen', onclick: fullscreen }, icon('maximize'));
       updateFullscreenButton();
-      dialog.replaceChildren(element('header', { class: 'demo-header live-demo-header' }, element('div', { class: 'demo-brand' }, icon('network'), element('div', {}, element('h2', { id: 'live-demo-title' }, 'Neurons'), element('p', {}, 'Ask. Observe. Reuse.'))), element('div', { class: 'toolbar' }, element('span', { class: 'badge' }, `Live / ${state.brain?.brain ?? 'starting'}`), fullscreenButton, button('x', 'Close demo', close))),
+      dialog.replaceChildren(element('header', { class: 'demo-header live-demo-header' }, element('div', { class: 'demo-brand' }, icon('network'), element('div', {}, element('h2', { id: 'live-demo-title' }, 'Neurons'), element('p', {}, 'Ask. Observe. Reuse.'))), element('div', { class: 'toolbar' }, element('span', { class: 'badge' }, `Live / ${state.brain?.brain ?? 'starting'}${state.brain?.base_url ? ` @ ${new URL(state.brain.base_url).port}` : ''}`), fullscreenButton, button('x', 'Close demo', close))),
         element('div', { class: 'live-demo-layout' }, conversation, observer),
         element('footer', { class: 'live-demo-footer' }, element('span', {}, 'Brain knowledge and learning stay visible; Anthropic only interprets and phrases answers.'), element('span', {}, 'Restart affects this isolated demo Brain only.')));
       window.lucide?.createIcons();
