@@ -1,12 +1,20 @@
 # Brain Console
 
-A local, single-user test console for the generic Brain Server. All **24 native API operations** are available through forms or JSON with complete request/response inspection. Import structured knowledge, manage resources and episodes, test learning and constraints, or use the additional profile-based chat. The client-facing **DEMO** opens a live, isolated chatbot with the architecture and actual request trace beside the conversation. The existing [TypeScript client](../../clients/typescript/README.md) serves the profile-based chat and seed workflows; the allowlisted API executor uses direct HTTP to preserve native statuses, error bodies, and explicitly supplied idempotency keys. Neither path imports the Python graph or changes the Brain HTTP API.
+A local, single-user test console for the generic Brain Server. All **29 native API operations** are available through forms or JSON with complete request/response inspection, including knowledge observation, resolution, feedback, publication and revocation. The **DEMO** opens isolated E-commerce Returns and Virtual Waiter workflows with evidence, freshness, measured work and actual request traces. The existing [TypeScript client](../../clients/typescript/README.md) serves the chat, reuse and seed workflows; the allowlisted API executor uses direct HTTP to preserve native statuses, error bodies, and explicitly supplied idempotency keys. Neither path imports the Python graph.
 
-The standard **Chat** view remains deterministic: matching uses a selected interaction profile and returns stored text. Anthropic is used only by the opt-in interactive DEMO; the Brain Server itself has no LLM dependency. There is no external knowledge, document ingestion, cloud provisioning, or automatic learning from chat text.
+The standard **Chat** view remains deterministic. The primary **DEMO** uses finite question matching, simulated sources and zero model calls. Only its separate **Open ranking demo** action uses Anthropic. The Brain Server itself has no LLM dependency. There is no real source-system integration, document ingestion, cloud provisioning, or automatic factual authority from chat text.
 
 ## Run
 
-Requirements: Node.js 22+, npm, Python with this repository's `neurons` package, and a running configured `neurons.server` with distinct Brain and admin tokens. Set `ANTHROPIC_API_KEY` in the repository `.env` or process environment to enable live questions in the interactive demo. The model call is optional for the rest of the console. The app and its test dependencies are isolated here; the Python package gains no dependencies.
+For a client demonstration without private configuration or paid services, run:
+
+```powershell
+npm --prefix apps/console run demo
+```
+
+This mode bypasses `.env`, connection files and Anthropic settings, even if model credentials exist in the environment. It exposes only two disposable demo Brains, binds to loopback and chooses the next free port. Open the printed URL and select **DEMO**. Press Enter or Ctrl+C in its terminal to stop and clean up the disposable data. It does not connect to Support Lab.
+
+Requirements: Node.js 22+, npm, Python with this repository's `neurons` package, and a running configured `neurons.server` with distinct Brain and admin tokens for ordinary Explorer/Chat use. The reuse demo starts its own two disposable servers and needs no model key. Set `ANTHROPIC_API_KEY` only to enable questions in the optional legacy ranking demo. The app and its test dependencies are isolated here; the Python package gains no dependencies.
 
 From the repository root:
 
@@ -15,7 +23,7 @@ npm --prefix apps/console install
 npm --prefix apps/console start
 ```
 
-The console binds to `127.0.0.1:5173`, choosing the next free port if occupied, and prints its URL. `CONSOLE_PORT` changes the initial port. Tokens are read from the repository `.env` or the process environment; existing environment values win. The console starts a separate empty loopback Brain for the interactive demo; Support Lab is never used by that demo.
+The console binds to `127.0.0.1:5173`, choosing the next free port if occupied, and prints its URL. `CONSOLE_PORT` changes the initial port. Tokens are read from the repository `.env` or the process environment; existing environment values win. The console starts separate empty loopback Brains for returns and waiter demos; Support Lab is never used by either demo.
 
 The default connection is `demo-support` at `http://127.0.0.1:8001`, using `NEURONS_BRAIN_TOKEN` and `NEURONS_ADMIN_TOKEN`. `CONSOLE_BRAIN_NAME` and `CONSOLE_BRAIN_URL` override its name and origin. To start that server separately:
 
@@ -40,14 +48,56 @@ The initial view is **API Explorer**. Its catalog comes from the published Brain
 | Knowledge / Relationships | PUT and DELETE FACT synapses (2); fact inspection shows incoming/outgoing links and weights |
 | Rules | List/read/PUT/DELETE constraints and list/PUT/DELETE learning signals (7) |
 | Episodes | List with status/kind/context filters; open; read; record; suggest; commit; withdraw; settle; close (9) |
-| API Explorer | All 24 operations, including optional negative authentication and malformed-JSON tests |
+| API Explorer | All 29 operations, including five reusable-knowledge operations and optional negative authentication/malformed-JSON tests |
 | Activity | Stored episode history from the Brain Server |
 | Chat | Additional deterministic profile-based client, not the complete API |
 | Contracts | Downloadable OpenAPI, JSON Schemas, and examples |
 
 ### Client Demonstration
 
-The **DEMO** button opens a live chatbot beside its architecture and observability panel. It starts with an empty Brain on a private loopback port and a temporary data directory. The user explicitly loads the sample support knowledge, types questions and follow-ups, and gives feedback before continuing. **New conversation** clears the transcript while retaining Brain knowledge and learned weights. **Restart isolated Brain** requires confirmation and creates a new empty Brain; it never resets or seeds Support Lab.
+#### Five-Minute Run Sheet
+
+The message is **less repeated model work with the same verified answer**, not a general-purpose chatbot or an unmeasured cost-saving claim.
+
+1. Open **DEMO**, keep Returns / Alice / `ORDER-A`, and ask `Can I return my order?`. Show that an empty Brain cannot assert an answer.
+2. **Acquire evidence**, ask again, then **Approve evidence**. Candidates still cannot answer until approved. Ask again to show refresh, eligibility and the supporting policy/order revisions.
+3. Repeat `Can I return my order?`. Show the same evidence, zero source requests and zero model calls for warm reuse. Cumulative totals still include acquisition and approval work.
+4. Apply the three-day policy change and ask again. Alice's seven-day-old order becomes ineligible: the old answer is invalidated, not blindly cached.
+5. Switch to Waiter, acquire/approve menu evidence, declare dairy allergy and ask `What drink pairs with Ribeye Steak?`. Follow with `Which drink should I have with the steak?` without restating the allergy. Show retained context, then menu unavailability or incomplete allergen data to demonstrate safe invalidation/abstention.
+
+Optional close: **Restart preserving data**, repeat a question, and inspect retained evidence. **New conversation** is different from restart; **Reset selected Brain** is destructive and confirmed. Keep the legacy ranking demo out of this no-provider presentation. The guided walkthrough is a clearly labeled recording, not live telemetry.
+
+The automated returns experiment separately checks 28 held-out cases and warm responder routing (8 baseline invocations versus 0 reuse). Its baseline is deterministic, not a paid model. This supports the architecture demonstration; actual token/dollar savings and production readiness remain unmeasured.
+
+#### Workflow Details
+
+The primary **DEMO** is a trusted-local test workspace, not a production customer portal. Alice/Bob are explicit fixture identities bound to backend conversations, not end-user authentication. Sources are visibly labeled **Simulated sources**. The HTTP knowledge operations, persisted episodes, publication authority, provenance and process lifecycle are real. No orders, refunds or restaurant actions are executed.
+
+**Returns:** choose Alice (`ORDER-A`, delivered seven days ago) or Bob (`ORDER-B`, delivered 45 days ago), Spain, standard category and unused/used condition. **Acquire evidence** creates candidates for the fixture policy, authorized order and bounded refresh procedure. They cannot answer yet. **Approve evidence** explicitly authorizes publication and subsequent allowlisted source refreshes. Ask `Can I return my order?`, `Am I eligible for a refund?`, or `What is the return policy?`. The first eligibility answer materializes dependency-bound knowledge; repeating it reuses current evidence without a model or source read. Change the policy from 30 to three days to invalidate dependent answers and force fresh evidence.
+
+**Waiter:** acquire and approve menu evidence, select Ribeye Steak, and explicitly declare dairy allergy or no known allergies. An undeclared restriction yields `clarify`; it is never assumed absent. Ask `What drink pairs with Ribeye Steak?`. `I have a dairy allergy` is also synchronously recorded, including as a standalone message; subsequent questions retain that restriction. A declaration cannot be cleared within that session. Unknown allergy language suspends positive reuse and requires a new reviewed conversation. Menu unavailability yields no available pairing; incomplete allergen information abstains. Fixture completeness is not real-world allergen-safety certification.
+
+Question matching uses a finite full-question grammar, not a general language model. Unknown/composite questions return `reason` for human review; no paid fallback runs. All four decisions (`answer`, `refresh`, `clarify`, `reason`) and their complete envelopes are inspectable. Evidence lists source revisions, item IDs and UTC validity bounds; the dependency diagram is adapter bookkeeping over observed knowledge, not native FACT-Neuron activation telemetry. Historical turn evidence is a snapshot, not a guarantee it is still valid now. Inspect or ask again after source changes.
+
+**Measured work** separates the latest question from identity-scoped cumulative work. Totals include acquisition, approval, refresh, feedback, maintenance and failed/uncertain mutations. Resolution attempts, confirmed responses and unconfirmed outcomes are separate; a lost read-only resolve response is not an uncertain write. Read-only observer snapshots are excluded from agent work. Each question shows measured latency; model calls/tokens are zero because this path has no provider, not because usage is missing. There is no dollar-saving or latency-saving claim. Order/menu evidence expires after five minutes, policy after one hour and the bounded procedure after one day; a derived answer never outlives its dependencies or return deadline. Source changes explicitly revoke old dependent evidence. Feedback is optional, targets one selected evidence item and never publishes, extends expiry or grants authority.
+
+The lifecycle controls are distinct:
+
+- **New conversation** opens a fresh persisted episode and clears private context/transcript, retaining approved knowledge. Switching identity or use case also starts a fresh session.
+- **Restart preserving data** confirms and stops the old Python process before reopening the same directory with the same credentials. Current session context and published knowledge survive without reacquisition.
+- **Reset selected Brain** requires confirmation, deletes that disposable Brain's data and clears its adapter sessions. The other Brain and Support Lab are unaffected. Canceling does nothing. Cleanup failures remain visible rather than silently losing process ownership.
+
+Only the Python Brain process restart is persistent in this demo. Console shutdown deletes its disposable data; source fixtures, session routing, counters and approval bookkeeping are memory-only. Browser reload starts a fresh demo conversation. These limits do not imply production retention or recovery guarantees. The separate [knowledge guide](../../docs/KNOWLEDGE_REUSE.md) describes core durability and remaining product gates.
+
+Reuse traces retain native HTTP header `status` and a separate `complete` flag for SDK response-body consumption. Even HTTP 200 can have `complete: false`; such a write remains uncertain, while a read-only resolve is counted as an unconfirmed resolution. Durations include body consumption, not only time to headers.
+
+Startup failures retain elapsed time, the unchanged 15-second deadline, process state, stdout/stderr byte counts and recognized Python error categories. Raw child output and credentials are not logged. Lifecycle failures log these diagnostics to the console terminal while browser errors remain sanitized. A past intermittent startup/reset failure has not been reproduced; these diagnostics do not establish that its unknown cause is fixed.
+
+### Legacy Ranking Demonstration
+
+**Open ranking demo** retains the previous support/waiter ranking workflow and its independent regression coverage. Its slow-sync support example is not the returns workflow above. The descriptions in this subsection apply only to that optional legacy mode.
+
+Legacy mode opens a chatbot beside its architecture and observability panel, sharing the selected disposable Brain with the primary workflow. The user explicitly loads sample ranking knowledge when empty, types questions and follow-ups, and gives feedback before continuing. **New conversation** clears its transcript while retaining Brain knowledge and learned weights. Its older **Restart isolated Brain** label means confirmed destructive reset, not the primary workflow's preserving restart; it never resets or seeds Support Lab.
 
 Anthropic interprets the question against the demo Brain's facts and relationships, returning only IDs from that Brain. The application records the interaction as a Brain episode and asks the Brain to rank its linked solutions and enforce its declared constraints. Anthropic then phrases an answer from the selected Brain evidence and ranking. The right rail shows actual Neurons, links, constraints, signals, request status/duration, candidate scores, vetoes, and feedback updates. These are recorded operations, not playback or simulated telemetry. Each interaction waits for the user's next action.
 
@@ -73,7 +123,7 @@ The demo Brain process and its random credentials are owned by the console. Its 
 
 `Authentication: auto` selects the route's correct token. `brain`, `admin`, and `none` let you deliberately test authentication failures while credentials remain server-side. Admin routes and unsupported episode operations reject an `Idempotency-Key`; the explorer allows sending it to verify that behavior. The executor never automatically retries.
 
-The 24-operation counter records successful 2xx operations in the current browser page, independently per selected connection. **It is not a certification of every possible input or failure condition.** History retains the most recent 50 executions per connection in browser memory; it and the explorer drafts clear on reload. The current view is restored from tab session storage. Other clients' requests and server logs are not captured by this history.
+The 29-operation counter records successful 2xx operations in the current browser page, independently per selected connection. **It is not a certification of every possible input or failure condition.** Knowledge operations reject `Idempotency-Key`; observation/feedback use event IDs, while publication retries must retain identical approval metadata. History retains the most recent 50 executions per connection in browser memory; it and the explorer drafts clear on reload. The current view is restored from tab session storage. Other clients' requests and server logs are not captured by this history.
 
 Only catalog operations on configured connections are accepted: there is no arbitrary URL/header proxy. Path parameters cannot override the connection's Brain. Execution bodies are bounded to 200 KB so the Brain's own 64 KB request limit can be tested. Transport failures or 5xx mutation responses show `effect: "unknown"`; inspect persisted state before retrying. Confirmation does not isolate the Brain from external writers or make a PUT transactional.
 
@@ -98,8 +148,8 @@ Download these from the Contracts view or consume the files directly:
 
 | Artifact | Contract |
 |---|---|
-| [brain.openapi.json](public/contracts/brain.openapi.json) | Existing Brain Server 0.3.0 HTTP API: all 24 operations, separate Brain/admin bearer schemes, inputs, outputs, and errors |
-| [adapter.openapi.json](public/contracts/adapter.openapi.json) | Local adapter API: native operation catalog/execution, connections, preview/import, conversation, messages, feedback, knowledge and history |
+| [brain.openapi.json](public/contracts/brain.openapi.json) | Brain Server 0.3.0 HTTP API: all 29 operations, separate Brain/admin bearer schemes, inputs, outputs, and errors |
+| [adapter.openapi.json](public/contracts/adapter.openapi.json) | Local adapter API: native executor, `/api/reuse/*` workflows/lifecycle, legacy demo, connections, preview/import, profile chat and history |
 | [seed.schema.json](public/contracts/seed.schema.json) | Seed document v1.0, JSON Schema draft-07 |
 | [profile.schema.json](public/contracts/profile.schema.json) | Interaction profile v1.0, JSON Schema draft-07 |
 | [interaction.schema.json](public/contracts/interaction.schema.json) | Named request/response definitions; validate against a specific `#/definitions/...`, not the definitions-only root |
@@ -204,4 +254,4 @@ npm run test:browser
 
 On a managed Windows machine with a certificate-chain error, Node 22.19+/24 supports `NODE_USE_SYSTEM_CA=1` to use trusted system certificates. Do not disable TLS verification.
 
-The two browser suites check the original import/chat workflow and execute **all 24 native operations through the UI**, including forms and JSON, canceled/confirmed mutations, PUT replacement, authentication errors, malformed JSON, missing resources, commit vetoes, idempotent replay, learning, request history, exports, connection isolation and resource-specific views. They also check asset loading, nonblank relationship rendering, and 360/390/1440/1920px layouts. Screenshots go to ignored `test-results/`. All test seeding uses temporary Brain storage; tests never reseed the user's running Brain. These are functional checks, not load testing or production security certification.
+The browser suites retain the original import/chat, ranking and guided-playback coverage and execute **all 29 native operations through the UI**. The reuse journey verifies candidates versus approval, first/warm answers, all four decisions, targeted optional feedback, policy/menu changes, same-session allergies, new guests, real process restart, reset confirmation/cancel and accurate counters. Native Explorer checks retain forms/JSON, mutation guards, replay, errors, learning, history and isolation. Asset loading, nonblank dependency pixels and desktop/mobile layouts are checked; screenshots go to ignored `test-results/`. All test seeding uses temporary Brain storage and the legacy provider is mocked; tests never reseed the user's running Brain or make paid calls. These are offline functional checks, not live economic evidence or production security certification.

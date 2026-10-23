@@ -198,6 +198,77 @@ export interface QueryResult extends Open {
   total: number;
 }
 
+export type KnowledgeScalar = string | number | boolean | null;
+export type KnowledgeJson = KnowledgeScalar | KnowledgeJson[] | { [key: string]: KnowledgeJson };
+export type KnowledgeValue = Record<string, KnowledgeJson>;
+export type KnowledgeOutcome = "accepted" | "rejected" | "lapsed";
+export type KnowledgeScope = "subject" | "tenant";
+
+export interface KnowledgeSource {
+  id: string;
+  revision: string;
+}
+
+export interface KnowledgeRefresh {
+  connector: string;
+  fields: string[];
+}
+
+interface KnowledgeClaimFields {
+  key: string;
+  requires?: string[];
+  match?: Record<string, KnowledgeScalar>;
+  dependencies?: KnowledgeSource[];
+}
+
+export type KnowledgeClaim = KnowledgeClaimFields & (
+  { kind: "fact"; value: KnowledgeValue; refresh?: null } |
+  { kind: "procedure"; value: null; refresh: KnowledgeRefresh }
+);
+
+export interface KnowledgeEvent {
+  event_id: string;
+  source: KnowledgeSource;
+  observed_at: number;
+  claim: KnowledgeClaim;
+}
+
+export interface KnowledgeRequest {
+  key: string;
+  context?: Record<string, KnowledgeScalar>;
+  episode?: string;
+  candidate_ids?: string[];
+}
+
+export interface KnowledgeEvidence extends KnowledgeSource {
+  source: KnowledgeSource;
+  valid_until: number;
+}
+
+interface KnowledgeResolutionBase extends Open {
+  evidence: KnowledgeEvidence[];
+  usage: { core_resolutions: 1; llm_calls: 0 };
+}
+
+export type KnowledgeResolution = KnowledgeResolutionBase & (
+  { decision: "answer"; answer: KnowledgeValue; missing: []; refresh: null } |
+  { decision: "refresh"; answer: null; missing: []; refresh: KnowledgeRefresh } |
+  { decision: "clarify"; answer: null; missing: string[]; refresh: null } |
+  { decision: "reason"; answer: null; missing: []; refresh: null }
+);
+
+export interface KnowledgeMutation<State extends "candidate" | "published" | "revoked"> extends Open {
+  id: string;
+  state: State;
+  replayed: boolean;
+}
+
+export interface KnowledgeFeedback extends Open {
+  id: string;
+  outcome: KnowledgeOutcome;
+  replayed: boolean;
+}
+
 // ---------------------------------------------------------------------------------------------- admin resources
 
 /** A FACT neuron. */
@@ -411,6 +482,32 @@ export class BrainClient {
   /** Execute a deterministic query over FACT and LEARNED neurons. */
   query(spec: QuerySpec = {}): Promise<QueryResult> {
     return this.call({ method: "POST", path: `${this.brainPath()}/query`, body: defined(spec as Record<string, unknown>), retry: "safe" });
+  }
+
+  observeKnowledge(event: KnowledgeEvent, options: { subject: string }): Promise<KnowledgeMutation<"candidate">> {
+    const body = structuredClone({ event, subject: options.subject });
+    return this.call({ method: "POST", path: `${this.brainPath()}/knowledge/observe`, body, retry: "safe" });
+  }
+
+  resolveKnowledge(request: KnowledgeRequest, options: { subject: string }): Promise<KnowledgeResolution> {
+    const body = structuredClone({ request, subject: options.subject });
+    return this.call({ method: "POST", path: `${this.brainPath()}/knowledge/resolve`, body, retry: "safe" });
+  }
+
+  knowledgeFeedback(eventId: string, id: string, outcome: KnowledgeOutcome,
+    options: { subject: string }): Promise<KnowledgeFeedback> {
+    const body = { event_id: eventId, id, outcome, subject: options.subject };
+    return this.call({ method: "POST", path: `${this.brainPath()}/knowledge/feedback`, body, retry: "safe" });
+  }
+
+  publishKnowledge(id: string, options: { validUntil: number; scope?: KnowledgeScope; supersedes?: string[] }):
+    Promise<KnowledgeMutation<"published">> {
+    const body = structuredClone(defined({ id, valid_until: options.validUntil, scope: options.scope, supersedes: options.supersedes }));
+    return this.admin({ method: "POST", path: `${this.adminPath()}/knowledge/publish`, body });
+  }
+
+  revokeKnowledge(id: string): Promise<KnowledgeMutation<"revoked">> {
+    return this.admin({ method: "POST", path: `${this.adminPath()}/knowledge/revoke`, body: { id } });
   }
 
   openEpisode(kind: string, options: { context?: Record<string, unknown>; subject?: string } = {}): Promise<Episode> {

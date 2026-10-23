@@ -19,7 +19,7 @@ try {
   await page.getByText('Connected', { exact: true }).waitFor();
   const catalog = (await lab.request('/api/operations')).body.operations;
   const covered = new Set();
-  assert.equal(await page.locator('#operation-select option').count(), 24);
+  assert.equal(await page.locator('#operation-select option').count(), 29);
   const choose = async (method, path, options = {}) => {
     const operation = catalog.find(item => item.method === method && item.path === path);
     await page.getByLabel('Operation', { exact: true }).selectOption(operation.id);
@@ -125,13 +125,26 @@ try {
   await execute('DELETE', edgePath, { path: { src: 'source:one', rel: 'recommends', dst: 'item:one' } });
   await execute('DELETE', constraintPath, { path: { id: 'constraint:test' }, query: { owner: 'usecase:test' } });
   await execute('DELETE', signalPath, { path: { id: 'signal:test' } });
+  const observed = await execute('POST', `${base}/knowledge/observe`, { body: { subject: 'alice', event: { event_id: 'browser-evidence', source: { id: 'browser:policy', revision: '1' }, observed_at: Date.now() / 1000, claim: { key: 'returns.policy', kind: 'fact', value: { days: 30 } } } } });
+  assert.equal(observed.state, 'candidate');
+  const resolveBody = { subject: 'alice', request: { key: 'returns.policy' } };
+  assert.equal((await execute('POST', `${base}/knowledge/resolve`, { body: resolveBody })).decision, 'reason');
+  const publish = await choose('POST', `${base}/admin/knowledge/publish`, { body: { id: observed.id, valid_until: Date.now() / 1000 + 300, scope: 'subject' } });
+  await page.getByRole('button', { name: 'Form', exact: true }).click();
+  assert.equal(await page.getByLabel('body.id', { exact: true }).inputValue(), observed.id);
+  await page.getByLabel('body.scope', { exact: true }).selectOption('tenant');
+  assert.equal((await executeSelected(publish)).state, 'published');
+  assert.equal((await execute('POST', `${base}/knowledge/resolve`, { body: resolveBody })).answer.days, 30);
+  assert.equal((await execute('POST', `${base}/knowledge/feedback`, { body: { event_id: 'browser-feedback', id: observed.id, subject: 'alice', outcome: 'accepted' } })).outcome, 'accepted');
+  assert.equal((await execute('POST', `${base}/admin/knowledge/revoke`, { body: { id: observed.id } })).state, 'revoked');
+  assert.equal((await execute('POST', `${base}/knowledge/resolve`, { body: resolveBody })).decision, 'reason');
   await execute('DELETE', factPath, { path: { id: 'disposable:one' }, query: { cascade: true } });
-  assert.equal(covered.size, 24);
-  await page.getByText('24 / 24 successful operations this session', { exact: true }).waitFor();
+  assert.equal(covered.size, 29);
+  await page.getByText('29 / 29 successful operations this session', { exact: true }).waitFor();
   await page.getByRole('button', { name: 'Request', exact: true }).click();
   assert.ok((await page.locator('.raw-response').innerText()).includes('DELETE'));
   await page.getByRole('button', { name: 'History', exact: true }).click();
-  assert.ok(await page.locator('.execution-row').count() >= 24);
+  assert.ok(await page.locator('.execution-row').count() >= 29);
   await page.locator('.execution-row').first().click();
   const exportEvent = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Export execution', exact: true }).click();
@@ -156,7 +169,7 @@ try {
     await page.screenshot({ path: `${output}/explorer-${width}.png`, fullPage: true });
   }
   assert.deepEqual(errors, []);
-  console.log('PASS: all 24 operations executed through browser controls; form editing, mutation/cancel guards, replay, learning, errors, request history, downloads, connection isolation and responsive layouts.');
+  console.log('PASS: all 29 operations executed through browser controls; knowledge observe/publish/resolve/feedback/revoke, form editing, mutation/cancel guards, replay, learning, errors, request history, downloads, connection isolation and responsive layouts.');
 } catch (error) {
   if (page) { await page.screenshot({ path: `${output}/explorer-failure.png`, fullPage: true }); console.error((await page.locator('body').innerText()).slice(-6000)); }
   throw error;

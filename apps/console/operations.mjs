@@ -4,7 +4,7 @@ import { InputError } from './seed.mjs';
 
 export const operations = Object.entries(brainOpenApi.paths).flatMap(([path, methods]) => Object.entries(methods).map(([method, operation]) => ({
   id: operation.operationId, method: method.toUpperCase(), path, summary: operation.summary,
-  group: path.includes('/synapses/') ? 'relationships' : path.includes('/admin/facts') ? 'facts' : path.includes('/constraints') ? 'constraints' : path.includes('/signals') ? 'signals' : path.includes('/episodes') ? 'episodes' : 'connection',
+  group: path.includes('/knowledge/') ? 'knowledge' : path.includes('/synapses/') ? 'relationships' : path.includes('/admin/facts') ? 'facts' : path.includes('/constraints') ? 'constraints' : path.includes('/signals') ? 'signals' : path.includes('/episodes') ? 'episodes' : 'connection',
   auth: operation.security[0].AdminToken ? 'admin' : 'brain', parameters: operation.parameters,
   body_schema: operation.requestBody?.content['application/json'].schema ?? null,
   keyed: operation.parameters.some(parameter => parameter.name === 'Idempotency-Key'),

@@ -96,6 +96,39 @@ export const schemas = {
 };
 
 Object.assign(schemas, {
+  KnowledgeSource: shape({ id: text, revision: text }, ['id', 'revision'], false),
+  KnowledgeRefresh: shape({ connector: { type: 'string', pattern: '^[A-Za-z][A-Za-z0-9_-]*$' }, fields: { ...list(text), maxItems: 64, uniqueItems: true } }, ['connector', 'fields'], false),
+  KnowledgeContext: { type: 'object', additionalProperties: { anyOf: [text, number, boolean, { type: 'null' }] } },
+  KnowledgeClaim: { oneOf: ['fact', 'procedure'].map(kind => shape({ key: text, kind: { const: kind }, value: kind === 'fact' ? object : { type: 'null' }, requires: { ...list(text), maxItems: 64, uniqueItems: true }, match: ref('KnowledgeContext'), dependencies: { ...list(ref('KnowledgeSource')), maxItems: 16, uniqueItems: true }, refresh: kind === 'fact' ? { type: 'null' } : ref('KnowledgeRefresh') }, kind === 'fact' ? ['key', 'kind', 'value'] : ['key', 'kind', 'value', 'refresh'], false)) },
+  KnowledgeEvent: shape({ event_id: text, source: ref('KnowledgeSource'), observed_at: number, claim: ref('KnowledgeClaim') }, ['event_id', 'source', 'observed_at', 'claim'], false),
+  KnowledgeRequest: shape({ key: text, context: ref('KnowledgeContext'), episode: text, candidate_ids: { ...list(text), maxItems: 64, uniqueItems: true } }, ['key'], false),
+  KnowledgeObserveInput: shape({ event: ref('KnowledgeEvent'), subject: text }, ['event', 'subject'], false),
+  KnowledgeResolveInput: shape({ request: ref('KnowledgeRequest'), subject: text }, ['request', 'subject'], false),
+  KnowledgePublishInput: shape({ id: text, valid_until: number, scope: enumText(['subject', 'tenant']), supersedes: { ...list(text), maxItems: 64, uniqueItems: true } }, ['id', 'valid_until'], false),
+  KnowledgeRevokeInput: shape({ id: text }, ['id'], false),
+  KnowledgeFeedbackInput: shape({ event_id: text, id: text, subject: text, outcome: enumText(['accepted', 'rejected', 'lapsed']) }, ['event_id', 'id', 'subject', 'outcome'], false),
+  KnowledgeCandidate: shape({ id: text, state: { const: 'candidate' }, replayed: boolean }),
+  KnowledgePublished: shape({ id: text, state: { const: 'published' }, replayed: boolean }),
+  KnowledgeRevoked: shape({ id: text, state: { const: 'revoked' }, replayed: boolean }),
+  KnowledgeFeedback: shape({ id: text, outcome: enumText(['accepted', 'rejected', 'lapsed']), replayed: boolean }),
+  KnowledgeEvidence: shape({ id: text, revision: text, source: ref('KnowledgeSource'), valid_until: number }),
+  KnowledgeResolution: { oneOf: ['answer', 'refresh', 'clarify', 'reason'].map(decision => shape({ decision: { const: decision }, answer: decision === 'answer' ? object : { type: 'null' }, missing: { ...list(text), ...(decision === 'clarify' ? { minItems: 1 } : { maxItems: 0 }) }, refresh: decision === 'refresh' ? ref('KnowledgeRefresh') : { type: 'null' }, evidence: list(ref('KnowledgeEvidence')), usage: shape({ core_resolutions: { const: 1 }, llm_calls: { const: 0 } }) })) },
+  ReuseConversationInput: shape({ brain_id: enumText(['support-demo', 'waiter-demo']), identity: enumText(['alice', 'bob']) }, [], false),
+  ReuseFields: { type: 'object', properties: Object.fromEntries(['country', 'category', 'order_id', 'condition', 'dish', 'allergies'].map(key => [key, key === 'allergies' ? enumText(['dairy', 'none']) : { type: 'string', minLength: 1, maxLength: 100, pattern: '\\S' }])), additionalProperties: false },
+  ReuseChatInput: shape({ conversation_id: text, message: { type: 'string', minLength: 1, maxLength: 4000, pattern: '\\S' }, fields: ref('ReuseFields') }, ['conversation_id', 'message'], false),
+  ReuseFeedbackInput: shape({ turn_id: text, knowledge_id: text, outcome: enumText(['accepted', 'rejected', 'lapsed']) }, ['turn_id', 'outcome'], false),
+  ReuseSourceInput: shape({ conversation_id: text, confirm: boolean }, ['conversation_id'], false),
+  ReuseApprovalInput: shape({ conversation_id: text, confirm: { const: true } }, ['conversation_id', 'confirm'], false),
+  ReuseChangeInput: shape({ conversation_id: text, confirm: { const: true }, change: enumText(['short-window', 'standard-window', 'invalidate', 'unavailable', 'available', 'incomplete']) }, ['conversation_id', 'confirm', 'change'], false),
+  ReuseLifecycleInput: shape({ brain_id: enumText(['support-demo', 'waiter-demo']), confirm: { const: true } }, ['brain_id', 'confirm'], false),
+  ReuseUsage: shape({ ...Object.fromEntries(['llm_calls', 'input_tokens', 'output_tokens', 'source_requests', 'core_resolutions', 'resolution_attempts', 'unknown_resolutions', 'observations', 'publications', 'revocations', 'http_requests', 'failures', 'unknown_mutations'].map(key => [key, { type: 'integer', minimum: 0 }])), ms: number, provider: { const: 'none' } }, ['llm_calls', 'input_tokens', 'output_tokens', 'source_requests', 'core_resolutions', 'resolution_attempts', 'unknown_resolutions', 'observations', 'publications', 'revocations', 'http_requests', 'failures', 'unknown_mutations']),
+  ReuseTrace: shape({ method: text, path: text, status: { type: 'integer' }, ms: number, complete: boolean }),
+  ReuseConversation: shape({ id: text, brain_id: text, identity: enumText(['alice', 'bob']), episode: text, trace: list(ref('ReuseTrace')), usage: ref('ReuseUsage') }),
+  ReuseTurn: shape({ id: text, conversation_id: text, message: text, context: ref('KnowledgeContext'), initial: ref('KnowledgeResolution'), resolution: ref('KnowledgeResolution'), feedback: nullable(enumText(['accepted', 'rejected', 'lapsed'])), trace: list(ref('ReuseTrace')), usage: ref('ReuseUsage') }),
+  ReuseItem: shape({ id: text, state: enumText(['candidate', 'unknown', 'published', 'revoked', 'superseded', 'expired']), replayed: boolean, claim: ref('KnowledgeClaim'), source: ref('KnowledgeSource'), subject: text, scope: enumText(['subject', 'tenant']), valid_until: number, published: boolean, approval: shape({ validUntil: number, scope: enumText(['subject', 'tenant']), supersedes: list(text) }) }, ['id', 'state', 'replayed', 'claim', 'source', 'subject', 'scope', 'valid_until']),
+  ReuseState: shape({ source_mode: { const: 'simulated' }, revision: { type: 'integer' }, totals: ref('ReuseUsage'), items: list(ref('ReuseItem')), activity: list(shape({ operation: text, usage: ref('ReuseUsage'), identity: enumText(['alice', 'bob']) })), candidates: list(ref('ReuseItem')), trace: list(ref('ReuseTrace')), usage: ref('ReuseUsage') }, ['source_mode', 'revision', 'totals', 'items', 'activity', 'trace', 'usage']),
+  ReuseFeedback: shape({ result: ref('KnowledgeFeedback'), trace: list(ref('ReuseTrace')), usage: ref('ReuseUsage') }),
+  ReuseLifecycle: shape({ brain_id: text, brain: text, base_url: text, operation: enumText(['restart', 'reset']), cleanup_pending: boolean, ms: number }),
   ExecuteInput: shape({
     operation_id: text,
     path: { type: 'object', additionalProperties: text },
@@ -152,6 +185,13 @@ for (const [suffix, input, output, keyed] of [['record', 'RecordInput', 'RecordR
 route(brainOpenApi, 'post', `${episode}/commitments/{commitment}/withdraw`, 'Withdraw commitment; empty body or {}', 'Episode');
 const admin = `${base}/admin`;
 const auth = 'AdminToken';
+for (const [operation, input, output, authority] of [
+  ['observe', 'KnowledgeObserveInput', 'KnowledgeCandidate', 'BrainToken'],
+  ['resolve', 'KnowledgeResolveInput', 'KnowledgeResolution', 'BrainToken'],
+  ['feedback', 'KnowledgeFeedbackInput', 'KnowledgeFeedback', 'BrainToken'],
+  ['publish', 'KnowledgePublishInput', 'KnowledgePublished', auth],
+  ['revoke', 'KnowledgeRevokeInput', 'KnowledgeRevoked', auth],
+]) route(brainOpenApi, 'post', `${authority === auth ? admin : base}/knowledge/${operation}`, `${operation} reusable knowledge`, output, { auth: authority, body: input, description: 'Rejects Idempotency-Key. Observation and feedback carry stable event_id values; publication uses immutable approval metadata. Candidates cannot answer until explicitly published by admin authority. Subject is supplied by a trusted caller, not end-user authentication. Core performs no model or source calls. Events are limited to 32768 JSON bytes and depth 16; semantic, scope, provenance and freshness validation is enforced by the server.' });
 route(brainOpenApi, 'get', `${admin}/facts`, 'List FACT neurons including rules', 'FactList', { auth, parameters: [query('type'), query('limit', { type: 'integer', minimum: 1, maximum: 1000, default: 200 })] });
 route(brainOpenApi, 'get', `${admin}/facts/{id}`, 'Read fact and FACT relationships', 'FactWithSynapses', { auth });
 route(brainOpenApi, 'put', `${admin}/facts/{id}`, 'Declare or replace fact properties', 'Fact', { auth, body: 'FactInput', created: true, replace: true });
@@ -166,10 +206,10 @@ for (const [plural, name] of [['constraints', 'Constraint'], ['signals', 'Signal
   route(brainOpenApi, 'delete', `${admin}/${plural}/{id}`, `Delete ${name}`, 'Deleted', { auth, parameters: plural === 'constraints' ? [query('owner', text, true)] : [] });
 }
 
-export const adapterOpenApi = api('Brain reference chat adapter', '1.1.0', 'Local single-user reference application, not part of neurons.server. Get a session token from /api/bootstrap and pass it as X-Console-Session on mutations. Connections and Brain credentials are configured server-side. The profile-based chat uses deterministic matching. The isolated interactive demo uses Anthropic for topic interpretation and grounded phrasing while the Brain performs candidate ranking, constraint evaluation, and explicit learning. Demo Brain data is temporary; questions and its demo knowledge are sent to Anthropic. Conversations and traces are memory-only. Imports are ordered, non-atomic, and require a fresh preview.', { ConsoleSession: { type: 'apiKey', in: 'header', name: 'X-Console-Session' } });
+export const adapterOpenApi = api('Brain reference chat adapter', '1.1.0', 'Local single-user reference application, not part of neurons.server. Get a session token from /api/bootstrap and pass it as X-Console-Session on mutations. Connections and Brain credentials are configured server-side. The primary reuse demo has simulated policy/order/menu sources, finite question matching and no model calls. Alice/Bob are trusted-local test identities, not end-user authentication. Core knowledge operations and process restarts are real. Explicit operator approval authorizes the bounded source-refresh workflow; feedback never grants authority. Restart preserves the selected disposable Brain; reset deletes it after confirmation. Adapter sessions/source bookkeeping are memory-only and do not survive console restart. The legacy ranking demo uses Anthropic and sends questions/demo knowledge to that provider. Imports are ordered, non-atomic, and require a fresh preview. Offline counters do not establish real economic savings or production readiness.', { ConsoleSession: { type: 'apiKey', in: 'header', name: 'X-Console-Session' } });
 adapterOpenApi.servers = [{ url: 'http://127.0.0.1:5173' }];
 const adapterRoute = (method, path, summary, response, options = {}) => route(adapterOpenApi, method, path, summary, response, { auth: 'ConsoleSession', ...options });
-adapterRoute('get', '/api/bootstrap', 'Read local session token, connections, profile, and interactive demo availability', shape({ session: text, brains: list(apiRef('Connection')), profile: apiRef('Profile'), live_demo: shape({ available: boolean, model: nullable(text), workspace_id_configured: boolean }) }));
+adapterRoute('get', '/api/bootstrap', 'Read local session token, connections, profile, and interactive demo availability', shape({ session: text, brains: list(apiRef('Connection')), profile: apiRef('Profile'), live_demo: shape({ available: boolean, model: nullable(text), workspace_id_configured: boolean }), reuse_demo: shape({ available: boolean, source_mode: { const: 'simulated' }, provider: { const: 'none' } }) }));
 adapterOpenApi.paths['/api/bootstrap'].get.security = [];
 adapterRoute('get', '/api/demo/state', 'Read the isolated interactive Brain graph, status, rules, and request trace', 'LiveDemoState');
 adapterRoute('post', '/api/demo/setup', 'Preview and import the sample dataset into the empty isolated demo Brain', 'LiveDemoSetup');
@@ -177,7 +217,8 @@ adapterRoute('post', '/api/demo/conversations', 'Start an in-memory demo convers
 adapterRoute('post', '/api/demo/chat', 'Interpret a question with Anthropic, request a Brain ranking, and compose a grounded answer', 'DemoTurn', { body: 'DemoChatInput' });
 adapterRoute('post', '/api/demo/feedback', 'Settle the Brain suggestion and close its episode with explicit feedback', 'DemoTurn', { body: 'DemoFeedbackInput' });
 adapterRoute('post', '/api/demo/reset', 'Replace the owned temporary Brain after explicit confirmation', 'LiveDemoState', { body: 'DemoResetInput' });
-adapterRoute('get', '/api/operations', 'Catalog of the 24 allowlisted native Brain operations', 'OperationCatalog');
+for (const [operation, input, output] of [['conversations', 'ReuseConversationInput', 'ReuseConversation'], ['chat', 'ReuseChatInput', 'ReuseTurn'], ['feedback', 'ReuseFeedbackInput', 'ReuseFeedback'], ['acquire', 'ReuseSourceInput', 'ReuseState'], ['approve', 'ReuseApprovalInput', 'ReuseState'], ['change-source', 'ReuseChangeInput', 'ReuseState'], ['state', 'ReuseSourceInput', 'ReuseState'], ['restart', 'ReuseLifecycleInput', 'ReuseLifecycle'], ['reset', 'ReuseLifecycleInput', 'ReuseLifecycle']]) adapterRoute('post', `/api/reuse/${operation}`, `${operation} in the isolated knowledge reuse workflow`, output, { body: input, created: operation === 'conversations', description: 'Requires the local console session. Identity/scope is bound by the adapter conversation. Unknown fields and use-case-incompatible context/source changes are rejected. State inspects adapter bookkeeping without charging observer reads as agent work. Explicit confirmation is required for approval, source changes, restart and reset.' });
+adapterRoute('get', '/api/operations', 'Catalog of the 29 allowlisted native Brain operations', 'OperationCatalog');
 adapterRoute('post', '/api/brains/{brain}/execute', 'Execute one native Brain operation; original HTTP status/body are inside response', 'Execution', {
   body: 'ExecuteInput', description: 'No automatic retries. Only configured connections and catalog operations are allowed. Mutations require confirm_write; PUT additionally requires confirm_replace and DELETE requires confirm_delete. Choose auto, brain, admin or none authentication without exposing tokens. Use body OR raw_body, not both. Raw bodies permit testing invalid JSON. Body validation is intentionally delegated to the Brain Server. HTTP 200 from the adapter is an execution envelope, not proof of upstream success; inspect response.status and effect. Status 0 or 5xx on a mutation has an unknown effect. Reusing an Idempotency-Key is supported only where the Brain permits it. Path parameters exclude brain; that comes from the selected connection.',
 });

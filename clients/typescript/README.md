@@ -81,7 +81,37 @@ const { learned } = await brain.closeEpisode(visit.id, "paid");
 | `settle(id, suggestionId, outcome, { idempotencyKey? })` | `POST .../suggestions/{sid}` |
 | `closeEpisode(id, outcome, { idempotencyKey? })` | `POST .../close` |
 
-## Admin
+## Knowledge Reuse
+
+These methods are for trusted product backends. Authenticate the user before supplying `subject`; never derive it from user text or give brain/admin tokens to browsers. One brain is one tenant. See the [knowledge contract](../../docs/KNOWLEDGE_REUSE.md) for authority, expiry and dependency rules.
+
+| Method | Route |
+|---|---|
+| `observeKnowledge(event, { subject })` | `POST .../knowledge/observe` |
+| `resolveKnowledge(request, { subject })` | `POST .../knowledge/resolve` |
+| `knowledgeFeedback(eventId, id, outcome, { subject })` | `POST .../knowledge/feedback` |
+| `publishKnowledge(id, { validUntil, scope?, supersedes? })` | `POST .../admin/knowledge/publish` |
+| `revokeKnowledge(id)` | `POST .../admin/knowledge/revoke` |
+
+Observation creates a private candidate, not an answerable fact. Publication and revocation require `adminToken`; publication is a separate trusted approval, never automatic validation of a model assertion. Times are UTC Unix seconds, not JavaScript milliseconds. Feedback cannot publish or extend validity.
+
+`KnowledgeResolution` is a discriminated union: `answer` carries structured values and evidence; `refresh` carries a symbolic connector plan; `clarify` carries missing fields; `reason` abstains. Core `usage.llm_calls: 0` excludes all caller extraction, retrieval and responder work. The SDK executes no connector or refund.
+
+```ts
+const result = await brain.resolveKnowledge(
+  { key: "returns.policy", context: { country: "ES", category: "standard" } },
+  { subject: authenticatedCustomerId },
+);
+if (result.decision === "answer") {
+  console.log(result.answer, result.evidence);
+} else if (result.decision === "clarify") {
+  console.log(result.missing);
+}
+```
+
+All five methods retry lost replies, timeouts, 408 and 503 using stable bodies, without an `Idempotency-Key` header. Observation/feedback identity and frozen publication/revocation semantics make these retries safe. Conflicting payloads return `BrainError` code `conflict` and are not retried. Mutable input objects are snapshotted for a call; keep the original event IDs and timestamps when retrying after your own process restarts. Follow-up context is explicit: record `knowledge_context` with `data.fields`, then resolve with that episode's ID and the same authenticated subject.
+
+## Admin Operations
 
 The admin routes take the server's admin token (`NEURONS_ADMIN_TOKEN`), never the brain token, and a client without
 `adminToken` rejects every admin call with a `TypeError` before sending anything. Declaring is `PUT` by id and replaces

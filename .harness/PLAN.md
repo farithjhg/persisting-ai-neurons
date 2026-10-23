@@ -1,84 +1,77 @@
-# Plan (T7): the admin API with fact reads
+# Plan: Knowledge Reuse Pilot
 
-Each step: tests first, seen failing; then the code; then the reviewer; commit after APPROVE.
+Base: feat/live-brain-observability@31b3455.
+The human approved the direction, not the frozen checks in this new packet. Execution starts only after the human promotes these files to `.harness/`, arms approval, and confirms the new gate.
 
-1. **Library 0.3.0: `declare_constraint` in the `constraint/v1` form, public `constraints` and `signals`** (AC4).
-   Files: `neurons/episodes.py`, `neurons/__init__.py`, `tests/brain/test_constraint_form.py` (new).
-   `declare_constraint(graph, id, paths=None, record=None, *, shape=None, **fields)`: validation of `shape`,
-   `expect`, `engine`, `owner`, `on_fail`; `path_hits_record` and `path`/`absent` validated and evaluated as today
-   (one code path, so the veto reason and `constraint_record_kinds` don't change); other kinds stored as given,
-   `enforced` false. Redeclaring unsets the previous declaration's stale props (`graph.unset_props`), since
-   `add_node` on an existing id merges props. `constraints(graph)` returns every constraint neuron with its fields and
-   `enforced`; `violations` and the recheck iterate the enforced ones only. Tests: each shape; `enforced`; pass-through
-   of `engine`/`owner`/`on_fail` and a shape's fields; each malformed field refused with `ValueError` and nothing
-   written (`graph.log.count` unchanged); replacement removes stale fields; a 0.2.0-style call stores exactly what
-   0.2.0 stored (compare the neuron's props with a literal); a declared rule survives `compact` + `open_brain` and a
-   replay; an unenforced rule never vetoes.
-   Verify: `PYTHONPATH=tests python3 -m unittest brain.test_constraint_form` failing before, passing after; the full
-   suite OK.
-   Refinement (step 1, 2026-10-18): the Base test `test_a_constraint_is_a_fact_neuron_holding_its_rule` pins the
-   exact 0.2.0 listing `{id, shape, paths, record}` for a bare `path_hits_record` rule, so `constraints()` keeps
-   that shape for a rule declared with no `constraint/v1` field and adds `enforced` (with every stored field) to
-   every rule that carries one or has another shape. Every rule declared over HTTP carries `owner`, so it lists
-   in the v1 form; the wrapper presents `enforced: true` for bare Python-declared rules (step 3).
+## Local Hypothesis
 
-2. **Server: the admin token and the facts routes** (AC1, AC2).
-   Files: `neurons/server.py`, `tests/server/support.py` (gains an admin token and `Running(admin_token=...)`),
-   `tests/server/test_admin_auth.py`, `tests/server/test_admin_facts.py` (new).
-   `make_server(..., admin_token=None)`; `_authorize` picks the expected token by route family (anything under
-   `/v1/brains/{b}/admin` is admin); the 403 message names `NEURONS_ADMIN_TOKEN`; the CLI reads it from the
-   environment only and refuses `--admin-token`. Routes: facts list/read/declare/delete and synapse declare/delete,
-   under the brain's lock with the same 503 budget; `op` logged as `admin.facts.<verb>`; `Idempotency-Key` refused
-   with 400. The declare of a fact replaces props (`add_node` for new keys, `unset_props` for the ones gone) and
-   answers 201 or 200 by whether the neuron existed; `ReferencedError` → 409 `referenced`, `ProtectedError` → 409
-   `protected`. Tests assert the event log's length is unchanged after each refusal, and that a candidate list built
-   from `GET A/facts/cake:carrot` gives the same ranking as the library given the same priors.
-   Verify: the new tests fail against step 1, pass after; `tests/server` and the full suite OK.
+The current `EpisodeBrain.close_episode` only reinforces declared relationship weights, and `query_graph` only searches existing fact structures. A separate lifecycle-aware resolver can answer a validated, scoped policy request with zero responder calls while returning refresh/clarify/reason for unsafe reuse. The cheapest discriminating check is an in-memory test that observes a policy interaction, refuses to answer while it is a candidate, publishes it, answers, then refuses reuse after revocation or expiry. The baseline lacks `neurons.KnowledgeBrain`, so the proposed DOD must currently fail before implementation.
 
-3. **Server: constraints and signals routes, ownership** (AC3).
-   Files: `neurons/server.py`, `tests/server/test_admin_rules.py` (new).
-   `PUT`/`GET`/`DELETE` on constraints and signals over the library's `declare_constraint`, `declare_signal`,
-   `constraints`, `signals` and `graph.delete_node`; the wrapper checks neuron existence for a `committed` signal's
-   `src` (422) before the library, maps the library's `ValueError` for a malformed rule to 400, and checks ownership
-   before any write (403 `not_owner`, nothing logged to the brain). Tests: a visit over HTTP with the allergen rule
-   declared over HTTP (veto in `suggest`, 409 `vetoed` on commit, a close that learns from HTTP-declared signals);
-   every kind stored and listed with `enforced`; the ownership matrix (tenant on usecase: 403; tenant on its own:
-   200; usecase on anything: 200; a Python-declared rule without owner: 403 for a tenant); a restart of the server on
-   the same directory lists the same rules.
-   Verify: as above; `bash .harness/dod.sh` clean through the Python probes (sections 2 and 3).
+## Steps
 
-4. **TypeScript client: admin methods and unit tests** (AC5, first half).
-   Files: `clients/typescript/src/index.ts`, `clients/typescript/test/client.test.ts` (gains tests),
-   `clients/typescript/test/fixtures.ts` (typed fixtures for `Fact`, `Synapse`, `Constraint`, `Signal`),
-   `clients/typescript/package.json` (version 0.3.0 only).
-   `adminToken?` option; `Call` gains which token to send; the thirteen methods with `retry: "safe"` and no key;
-   `TypeError` without `adminToken`. Unit tests: each method's method, path (ids encoded), body, `Authorization`
-   header carrying the admin token and never the brain token, retry on 503/timeout/unreachable/408, no
-   `Idempotency-Key`, the `TypeError`.
-   Verify: `npm ci && npm test` in `clients/typescript`, the new tests failing first against the unchanged client.
+1. **Contract and red lifecycle tests (AC1, AC2, AC3).**
+   Files: `docs/KNOWLEDGE_REUSE.md`, `tests/brain/test_knowledge.py`, existing `tests/brain/fakes.py` only if required.
+   Define exact request and response schemas for `KnowledgeBrain.observe`, `publish`, `revoke`, `resolve`, and `feedback`; choose a minimal declarative representation for validated claims and bounded procedures. Pin trust and visibility requirements, identity conflict handling, source revisions, stable keys, validity timestamps, and bounded evidence before implementation. Reuse Clock and BrainDir. Tests must initially fail against Base, beginning with the local hypothesis above. Add attack cases before writing the corresponding behavior. No LLM/network dependency in core tests.
+   Verify: `python -m unittest discover -s tests/brain -t tests -p test_knowledge.py` fails for the missing feature; reviewer checks coverage and the proposed contract against GOAL. No step approval is claimed merely because a red test exists.
 
-5. **End-to-end test seeding over HTTP** (AC5, second half).
-   Files: `clients/typescript/test/e2e.test.ts`, `clients/typescript/test/seed_cafe.py` (removed),
-   `clients/typescript/README.md`.
-   The server starts on an empty directory with both tokens in the environment; the test declares the café through
-   the admin methods, reads `fact("cake:carrot")` to build `DRINKS` from the `pairs_with` weights, then runs the T8
-   visit unchanged on top; a stranger with the brain token gets 401 on an admin route; `SHAPES` gains the admin
-   objects' fields. README: the admin methods, the two tokens, the seeding example.
-   Verify: `npm test` runs the visit end to end from an empty brain; `npm pack` + offline install imports the
-   client (dod section 5).
+2. **Persisted knowledge acquisition and lifecycle (AC1, AC3).**
+   Files: `neurons/knowledge.py`, `neurons/__init__.py`, `tests/brain/test_knowledge.py`; minimal query/read protection if necessary.
+   Implement schema validation before writes, idempotent observations, candidate state, explicit publication, revisions/dependencies, supersession, revocation, expiration, and factual authority independent of feedback. Use Graph public mutations and the existing snapshot format. Avoid storing derived state that cannot be reconstructed. Reserved knowledge types must not be mistaken for ordinary usable facts by legacy queries. Do not embed restaurant/returns vocabulary in core.
+   Verify: lifecycle tests pass, restart and compaction tests pass, the unchanged graph/store/episode tests pass; reviewer examines partial-write risks, source spoofing, and alternate read paths.
 
-6. **Release 0.3.0 and the docs** (AC4, AC6).
-   Files: `pyproject.toml`, `neurons/__init__.py`, `neurons/CHANGELOG.md`, `neurons/README.md`, `README.md`,
-   `docs/BRAIN_SERVER_DESIGN.md`, `docs/PLATFORM.md`, `docs/CONSTRAINT_CONTRACT.md` (status line),
-   `tests/brain/test_packaging.py` (VERSION 0.3.0; the README's install line at `v0.3.0`; `constraints` and `signals`
-   importable from the installed package).
-   Verify: `bash .harness/dod.sh` → "DOD PASS"; then the final review on the full diff vs Base.
+3. **Resolution and context (AC2, AC3).**
+   Files: `neurons/knowledge.py`, `tests/brain/test_knowledge.py`, `examples/returns/` adapters/declarations and acquisition fixtures.
+   Implement the four resolution decisions with fail-closed applicability, scope, conflict and validity checks. Exact and structured lookup are the deterministic baseline. Semantic candidate providers are an adapter interface, with parity tests showing that fabricated/high-similarity candidates cannot bypass validation. Implement the returns workflow in its adapter, including authoritative policy extraction from structured source responses and an extraction-provider boundary for conversational evidence. Keep candidates distinct from approved evidence. Reuse authorized episode context for follow-ups; do not persist rendered answers as universal truth. No general NLP claim from a controlled fixture.
+   Verify: all four decisions and denial cases; deterministic conversation acquisition replay; independent expected eligibility values; no responder calls on safe direct-answer cases. Review phase before adding transports.
 
-## Assumptions to confirm on approval
+4. **HTTP, MCP, and authorization boundaries (AC3, AC4).**
+   Files: `neurons/server.py`, `neurons/mcp.py`, `tests/server/test_knowledge.py`, `tests/server/support.py` if necessary, existing MCP tests additively.
+   Add observation/resolution/feedback operations for trusted backend callers and publication/revocation operations under admin authorization. Define exact routes and tool schemas in the contract first. Bind tenant to the served brain. Validate body fields and limits; preserve the existing lock, error, timeout and logging patterns. Do not trust user text as backend identity. Test requests without tokens, swapped tokens, cross-subject references, malicious candidate IDs, and inference through error text. Test two separate brain servers and restart persistence. No extra public endpoints to read unfiltered candidates.
+   Verify: new HTTP/MCP integration tests fail first then pass; existing auth/query/route/MCP tests remain green. Reviewer checks all new and legacy ways to retrieve knowledge.
 
-- `add_node` on an existing id merges props and keeps the type and layer (`neurons/graph.py`, `_apply`): a `PUT` of a
-  fact with another type is therefore a 409 `conflict`, and "replace" is done with `add_node` plus `unset_props`.
-- The Python suite takes about 60 s on this machine (`Ran 463 tests in 59.566s`) and the client's `npm ci && npm test`
-  about 5 s, so dod.sh fits the 2-minute budget with the probes; the suite's packaging test already covers the wheel,
-  so dod.sh does not build a second virtual environment as T8's did.
-- Node v22.22.0 and npm 10.9.4 are on this machine; `clients/typescript/node_modules` is installed by dod.sh.
+5. **TypeScript consumer and end-to-end reuse (AC4).**
+   Files: `clients/typescript/src/index.ts`, existing test fixtures/client/e2e test files, client README.
+   Add typed discriminated decision responses and knowledge methods. Test encoded IDs, token selection, retries, idempotency payload conflicts and no retry of unsafe operations. Extend the existing disposable Python server fixture for acquisition, publication, follow-up, refresh, replay and revocation. A client must not need to read every graph fact to resolve a request.
+   Verify: `npm --prefix clients/typescript test`, including existing tests; reviewer validates wire parity and safe retries.
+
+6. **Held-out experiment and measured economics (AC5).**
+   Files: `examples/returns/evaluate.py`, distinct acquisition/evaluation fixture files, `tests/brain/test_reuse_evaluation.py`.
+   Author at least 24 held-out cases independently of resolver branching and keep expected results outside production logic. Add an offline standard-library runner that checks both paths against the same oracle and reports cold/warm routing and actual instrumented operations. Include acquisition/maintenance counts; no synthetic token/dollar estimates presented as measured usage. Test the runner's accounting and nonzero exit when quality, safety, or warm-call gates fail. Include an optional explicit-budget live runner using adapters and provider-reported usage; missing credentials/budget skips live work visibly and never grants product-readiness status. Run the live comparison only after the human authorizes a concrete budget.
+   Verify: `python -m unittest discover -s tests/brain -t tests -p test_reuse_evaluation.py`; `python examples/returns/evaluate.py --offline --check`; failure injection proves the evaluator cannot pass empty cases, copied expected results, or silent fallback leaks. Reviewer distinguishes routing proof from live economic evidence.
+
+7. **Compatibility, readiness report, and final review (AC6).**
+   Files: existing packaging test for Windows path portability, documentation, README/changelog, `.harness/STATUS.md` and PLAN progress only.
+   Correct `venv/bin/python` selection to use `Scripts/python.exe` on Windows while preserving packaging assertions. Run full Python and TypeScript tests and the console's non-browser tests; do not update UI or real brain data. Record measured evidence, skipped external requirements, baseline defects, and the remaining production gates. Run the frozen DOD and obtain a final independent reviewer verdict against Base. A green pilot does not close the live-economic or production-security gates.
+   Verify: `python -m unittest discover -s tests -t tests`, `npm --prefix clients/typescript test`, `npm --prefix apps/console test`, and `bash .harness/dod.sh`. Reviewer must approve the complete diff. Report any environmental test blocker rather than dropping its assertions.
+
+## Execution Rules
+
+### Human-Armed UI Amendment (2026-10-22)
+
+The human promoted next/GOAL.md and next/dod.sh, ran approval, and said "Go". Active hashes verified OK. Execute the five steps in [next/UI_PLAN.md](next/UI_PLAN.md): (1) session safety and knowledge-first orchestration; (2) returns/waiter source workflows; (3) restart versus reset; (4) UI and contracts; (5) regression and combined final review. Each requires focused verification and reviewer approval. Prior core steps/rejections remain intact; original step 7 final review is still required. The prior prohibition on UI edits is superseded only by the narrowly approved amended GOAL, not by a general redesign authorization.
+
+UI phase3 assumption disproven: matching configured aliases to the runtime's current URL is not a stable identity once restart changes the port. Third review rejected this remaining defect; execution is BLOCKED at3/3. If the human authorizes continuation, bind configured aliases to logical demo IDs before lifecycle changes, route their clients through the current runtime, and use the stable binding for locks/session/preview cleanup. First reproduce numeric and localhost alias reset after an actual port-changing restart, including generic conversation invalidation and other-Brain isolation. Preserve the three rejection verdicts; no automatic reset of the review count or fourth review.
+
+Human adjudication (2026-10-22): user answered "yes" to the explicit request to continue the alias fix and finish the UI. Resume that repair and its additional independent review; retain the prior3/3 rejection history. This is permission to repair/re-review within the armed scope, not acceptance of the defect or a final approval.
+
+- Approved scope amendment (step 5): human promoted the narrow SDK-test correction scope, re-armed approval, and said "Go". GOAL/DOD hashes verified OK before work. The previously reproduced baseline failures are corrected only in the authorized SDK tests: membership expectation, stdin-triggered existing SIGTERM handler for portable clean exit, cleanup retries, and npm CLI invocation through Node. Production constraint/shutdown behavior and existing authorization/package assertions remain unchanged.
+- Human adjudication (step 4): the human explicitly accepted the independently reproduced baseline Windows AdminCliTest shutdown failure as a documented exception for review. Keep the test and shutdown behavior unchanged, run/report it in full compatibility checks, and never claim an entirely green suite. No other failures inherit this exception.
+- Human adjudication (2026-10-22): after the explicit request to accept step 1's expected-red baseline and resume, the human answered "let's continue". Treat step 1 as human-accepted, preserving all three reviewer verdicts; do not fabricate a reviewer approval or reset that step's count.
+- Step 2 refinement: the approved lifecycle tests observe resolution before/after publication, expiry, dependency invalidation and revocation. Implement the minimal resolver with the lifecycle facade so those invariants can be executed together. Step 3 remains the domain adapter, extraction/retrieval boundary, returns declarations and additional end-to-end resolution checks. This moves supporting code within the approved scope, not acceptance criteria.
+
+- One step at a time. Use the reviewer agent after each step and on the full diff. Repair the same slice and rerun its focused tests after a failure; three reviewer rejections block the step.
+- Paste exact validation summaries and reviewer verdicts into STATUS. Never claim a test, paid benchmark, security review, or deployment happened when it did not.
+- Do not commit or create branches without explicit user authorization. The harness's prescribed commits are deferred until that permission; review the working-tree diff against Base in the meantime. Do not stage unrelated work.
+- Update PLAN before changing a disproven implementation assumption. A change to frozen scope/acceptance criteria requires human reapproval.
+- Installed dependencies and a usable Python/Node toolchain are prerequisites for the offline DOD. It performs no dependency installs or paid calls. Target the approximately two-minute focused budget; full regression runs remain a separate mandatory step.
+
+## Baseline Evidence
+
+Client-demo closeout (human authorized2026-10-23): shared bounded readiness diagnostics and immediate monitoring of both fixture children, preserving15sdeadlines and ownership; deterministic timeout/invalid/exit coverage. Isolated no-provider console entry mode and goal-aligned run sheet, with environment-isolation regression. Legacy responsive test assumption disproven: locator-held observer can detach during full-dialog re-render; compare both current panes atomically, demonstrate detachment and retain geometry assertions. Run focused checks, frozenDOD, completebrowser and authorized full-diff review. Prior rejections and baseline exceptions remain intact; original startup intermittency remains unconfirmed, not declared fixed.
+
+- Execution blocker (2026-10-22, step 1): the reviewer rejected twice for contract/test omissions, which were corrected. On the third review it reported no additional blocking code findings, but returned REJECT because its policy disallows approval after any failed command. That conflicts with step 1's required expected-red verification and the protocol's verify-first workflow. The expected-red wrapper and diff check passed. Per the three-rejection rule, stop; do not silently change the frozen GOAL/DOD, add implementation before step approval, reset the rejection count, or invent approval. Human adjudication must authorize an expected-red review criterion and resumption before further execution. Implementation has not started.
+
+- Worktree clean at planning start; current branch `feat/live-brain-observability`, commit `31b3455`.
+- Prior review ran 181 core tests without behavior failures; packaging setup failed because it hard-codes `bin/python` on Windows. Three MCP tests and four live-demo tests passed.
+- Direct in-memory probes confirmed that late allergy records report conflicts without cancelling commitments, capacity suggestions can be vetoed at commitment, and ordinary graph queries do not apply episode scope constraints. These existing behaviors are not fixed incidentally; new knowledge reuse must not mistake them for its own authorization guarantees.
+- Existing active/.approved files refer to the completed T7 task. They are untouched; the new packet cannot borrow that approval.

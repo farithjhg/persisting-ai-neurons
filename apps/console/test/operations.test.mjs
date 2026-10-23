@@ -9,8 +9,8 @@ export const operationId = (method, path) => operations.find(operation => operat
 const connection = { id: 'test', brain: 'test', base_url: 'http://127.0.0.1:8001', token: 'private-brain', adminToken: 'private-admin' };
 
 test('catalog matches all native operations and guards all writes, parameters and targets', () => {
-  assert.equal(operations.length, 24);
-  assert.equal(new Set(operations.map(item => item.id)).size, 24);
+  assert.equal(operations.length, 29);
+  assert.equal(new Set(operations.map(item => item.id)).size, 29);
   for (const operation of operations.filter(item => item.method !== 'GET')) {
     const input = { operation_id: operation.id, path: Object.fromEntries(operation.parameters.filter(parameter => parameter.in === 'path' && parameter.name !== 'brain').map(parameter => [parameter.name, 'example'])) };
     assert.throws(() => prepareOperation(connection, input), /confirmation/);
@@ -43,7 +43,7 @@ test('executor preserves native error bodies, uses one attempt and never returns
   assert.ok(!JSON.stringify(unknown).includes('private-admin'));
 });
 
-test('all 24 operations execute against a temporary Brain including replay, veto, CRUD and errors', { timeout: 60000 }, async () => {
+test('all 29 operations execute against a temporary Brain including replay, veto, CRUD and errors', { timeout: 60000 }, async () => {
   const lab = await fixture();
   const covered = new Set();
   try {
@@ -99,7 +99,22 @@ test('all 24 operations execute against a temporary Brain including replay, veto
     await execute('DELETE', constraintPath, { path: { id: 'constraint:test' }, query: { owner: 'usecase:test' } });
     await execute('DELETE', signalPath, { path: { id: 'signal:test' } });
     await execute('DELETE', factPath, { path: { id: 'disposable:one' }, query: { cascade: true } });
-    assert.equal(covered.size, 24);
+    const event = { event_id: 'explorer-evidence', source: { id: 'test:policy', revision: '1' }, observed_at: Date.now() / 1000, claim: { key: 'returns.policy', kind: 'fact', value: { days: 30 } } };
+    const observed = await execute('POST', `${base}/knowledge/observe`, { body: { event, subject: 'alice' } });
+    assertSchema('KnowledgeCandidate', observed);
+    const resolveBody = { request: { key: 'returns.policy' }, subject: 'alice' };
+    assert.equal((await execute('POST', `${base}/knowledge/resolve`, { body: resolveBody })).decision, 'reason');
+    const published = await execute('POST', `${base}/admin/knowledge/publish`, { body: { id: observed.id, valid_until: Date.now() / 1000 + 300 } });
+    assertSchema('KnowledgePublished', published);
+    const answer = await execute('POST', `${base}/knowledge/resolve`, { body: resolveBody });
+    assertSchema('KnowledgeResolution', answer);
+    assert.equal(answer.answer.days, 30);
+    const feedback = await execute('POST', `${base}/knowledge/feedback`, { body: { event_id: 'explorer-feedback', id: observed.id, subject: 'alice', outcome: 'accepted' } });
+    assertSchema('KnowledgeFeedback', feedback);
+    assertSchema('KnowledgeRevoked', await execute('POST', `${base}/admin/knowledge/revoke`, { body: { id: observed.id } }));
+    assert.equal((await execute('POST', `${base}/knowledge/resolve`, { body: resolveBody })).decision, 'reason');
+    await execute('POST', `${base}/knowledge/resolve`, { body: resolveBody, idempotency_key: 'unsupported' }, 400);
+    assert.equal(covered.size, 29);
     const blocked = await lab.request('/api/brains/test/execute', { operation_id: operationId('PUT', factPath), path: { id: 'must-not-exist' }, body: { type: 'fact' }, confirm_write: true });
     assert.equal(blocked.status, 409);
     await assert.rejects(lab.client.fact('must-not-exist'), error => error.status === 404);

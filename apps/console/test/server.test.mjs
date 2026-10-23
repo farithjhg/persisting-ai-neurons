@@ -4,8 +4,37 @@ import { readFileSync } from 'node:fs';
 import { fixture } from './support.mjs';
 import { assertSchema } from '../contracts.mjs';
 import { createApp, listen, resolveAnthropicWorkspaceId } from '../server.mjs';
+import * as consoleServer from '../server.mjs';
 
 const seed = JSON.parse(readFileSync(new URL('../public/examples/support.seed.json', import.meta.url)));
+
+test('isolated client demo ignores configured connections and paid model settings', async () => {
+  const names = ['CONSOLE_CONNECTIONS', 'ANTHROPIC_API_KEY', 'ANTHROPIC_WORKSPACE_ID'];
+  const previous = Object.fromEntries(names.map(name => [name, process.env[name]]));
+  let running;
+  try {
+    process.env.CONSOLE_CONNECTIONS = new URL('./server.test.mjs', import.meta.url).pathname;
+    process.env.ANTHROPIC_API_KEY = 'unused-test-key';
+    process.env.ANTHROPIC_WORKSPACE_ID = 'invalid-unused-workspace';
+    running = await consoleServer.startConsole({ isolatedDemo: true, port: 0 });
+    const bootstrap = await (await fetch(`http://127.0.0.1:${running.server.address().port}/api/bootstrap`)).json();
+    assert.deepEqual(bootstrap.brains.map(brain => brain.id), ['support-demo', 'waiter-demo']);
+    assert.deepEqual(bootstrap.reuse_demo, { available: true, source_mode: 'simulated', provider: 'none' });
+    assert.equal(bootstrap.live_demo.available, false);
+    assert.equal(bootstrap.live_demo.workspace_id_configured, false);
+    assert.equal(JSON.stringify(bootstrap).includes('unused-test-key'), false);
+  } finally {
+    for (const name of names) {
+      if (previous[name] === undefined) delete process.env[name];
+      else process.env[name] = previous[name];
+    }
+    if (running) {
+      running.server.closeAllConnections();
+      await new Promise(resolveClosed => running.server.close(resolveClosed));
+      await running.demoRuntime.close();
+    }
+  }
+});
 
 test('console chooses another port when the requested port is occupied', async () => {
   const first = await listen(createApp([]), 0);

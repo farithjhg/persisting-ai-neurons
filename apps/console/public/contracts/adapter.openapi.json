@@ -3,7 +3,7 @@
   "info": {
     "title": "Brain reference chat adapter",
     "version": "1.1.0",
-    "description": "Local single-user reference application, not part of neurons.server. Get a session token from /api/bootstrap and pass it as X-Console-Session on mutations. Connections and Brain credentials are configured server-side. The profile-based chat uses deterministic matching. The isolated interactive demo uses Anthropic for topic interpretation and grounded phrasing while the Brain performs candidate ranking, constraint evaluation, and explicit learning. Demo Brain data is temporary; questions and its demo knowledge are sent to Anthropic. Conversations and traces are memory-only. Imports are ordered, non-atomic, and require a fresh preview."
+    "description": "Local single-user reference application, not part of neurons.server. Get a session token from /api/bootstrap and pass it as X-Console-Session on mutations. Connections and Brain credentials are configured server-side. The primary reuse demo has simulated policy/order/menu sources, finite question matching and no model calls. Alice/Bob are trusted-local test identities, not end-user authentication. Core knowledge operations and process restarts are real. Explicit operator approval authorizes the bounded source-refresh workflow; feedback never grants authority. Restart preserves the selected disposable Brain; reset deletes it after confirmation. Adapter sessions/source bookkeeping are memory-only and do not survive console restart. The legacy ranking demo uses Anthropic and sends questions/demo knowledge to that provider. Imports are ordered, non-atomic, and require a fresh preview. Offline counters do not establish real economic savings or production readiness."
   },
   "paths": {
     "/api/bootstrap": {
@@ -58,13 +58,34 @@
                         "workspace_id_configured"
                       ],
                       "additionalProperties": true
+                    },
+                    "reuse_demo": {
+                      "type": "object",
+                      "properties": {
+                        "available": {
+                          "type": "boolean"
+                        },
+                        "source_mode": {
+                          "const": "simulated"
+                        },
+                        "provider": {
+                          "const": "none"
+                        }
+                      },
+                      "required": [
+                        "available",
+                        "source_mode",
+                        "provider"
+                      ],
+                      "additionalProperties": true
                     }
                   },
                   "required": [
                     "session",
                     "brains",
                     "profile",
-                    "live_demo"
+                    "live_demo",
+                    "reuse_demo"
                   ],
                   "additionalProperties": true
                 }
@@ -318,9 +339,414 @@
         }
       }
     },
+    "/api/reuse/conversations": {
+      "post": {
+        "summary": "conversations in the isolated knowledge reuse workflow",
+        "operationId": "post__api_reuse_conversations",
+        "security": [
+          {
+            "ConsoleSession": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReuseConversation"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error: bad_request, unauthorized, forbidden, not_found, timeout, conflict, vetoed, too_large, unknown_neuron, bad_prior, internal or busy. See the server guide for the full code table.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReuseConversationInput"
+              }
+            }
+          }
+        },
+        "description": "Requires the local console session. Identity/scope is bound by the adapter conversation. Unknown fields and use-case-incompatible context/source changes are rejected. State inspects adapter bookkeeping without charging observer reads as agent work. Explicit confirmation is required for approval, source changes, restart and reset."
+      }
+    },
+    "/api/reuse/chat": {
+      "post": {
+        "summary": "chat in the isolated knowledge reuse workflow",
+        "operationId": "post__api_reuse_chat",
+        "security": [
+          {
+            "ConsoleSession": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReuseTurn"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error: bad_request, unauthorized, forbidden, not_found, timeout, conflict, vetoed, too_large, unknown_neuron, bad_prior, internal or busy. See the server guide for the full code table.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReuseChatInput"
+              }
+            }
+          }
+        },
+        "description": "Requires the local console session. Identity/scope is bound by the adapter conversation. Unknown fields and use-case-incompatible context/source changes are rejected. State inspects adapter bookkeeping without charging observer reads as agent work. Explicit confirmation is required for approval, source changes, restart and reset."
+      }
+    },
+    "/api/reuse/feedback": {
+      "post": {
+        "summary": "feedback in the isolated knowledge reuse workflow",
+        "operationId": "post__api_reuse_feedback",
+        "security": [
+          {
+            "ConsoleSession": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReuseFeedback"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error: bad_request, unauthorized, forbidden, not_found, timeout, conflict, vetoed, too_large, unknown_neuron, bad_prior, internal or busy. See the server guide for the full code table.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReuseFeedbackInput"
+              }
+            }
+          }
+        },
+        "description": "Requires the local console session. Identity/scope is bound by the adapter conversation. Unknown fields and use-case-incompatible context/source changes are rejected. State inspects adapter bookkeeping without charging observer reads as agent work. Explicit confirmation is required for approval, source changes, restart and reset."
+      }
+    },
+    "/api/reuse/acquire": {
+      "post": {
+        "summary": "acquire in the isolated knowledge reuse workflow",
+        "operationId": "post__api_reuse_acquire",
+        "security": [
+          {
+            "ConsoleSession": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReuseState"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error: bad_request, unauthorized, forbidden, not_found, timeout, conflict, vetoed, too_large, unknown_neuron, bad_prior, internal or busy. See the server guide for the full code table.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReuseSourceInput"
+              }
+            }
+          }
+        },
+        "description": "Requires the local console session. Identity/scope is bound by the adapter conversation. Unknown fields and use-case-incompatible context/source changes are rejected. State inspects adapter bookkeeping without charging observer reads as agent work. Explicit confirmation is required for approval, source changes, restart and reset."
+      }
+    },
+    "/api/reuse/approve": {
+      "post": {
+        "summary": "approve in the isolated knowledge reuse workflow",
+        "operationId": "post__api_reuse_approve",
+        "security": [
+          {
+            "ConsoleSession": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReuseState"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error: bad_request, unauthorized, forbidden, not_found, timeout, conflict, vetoed, too_large, unknown_neuron, bad_prior, internal or busy. See the server guide for the full code table.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReuseApprovalInput"
+              }
+            }
+          }
+        },
+        "description": "Requires the local console session. Identity/scope is bound by the adapter conversation. Unknown fields and use-case-incompatible context/source changes are rejected. State inspects adapter bookkeeping without charging observer reads as agent work. Explicit confirmation is required for approval, source changes, restart and reset."
+      }
+    },
+    "/api/reuse/change-source": {
+      "post": {
+        "summary": "change-source in the isolated knowledge reuse workflow",
+        "operationId": "post__api_reuse_change_source",
+        "security": [
+          {
+            "ConsoleSession": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReuseState"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error: bad_request, unauthorized, forbidden, not_found, timeout, conflict, vetoed, too_large, unknown_neuron, bad_prior, internal or busy. See the server guide for the full code table.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReuseChangeInput"
+              }
+            }
+          }
+        },
+        "description": "Requires the local console session. Identity/scope is bound by the adapter conversation. Unknown fields and use-case-incompatible context/source changes are rejected. State inspects adapter bookkeeping without charging observer reads as agent work. Explicit confirmation is required for approval, source changes, restart and reset."
+      }
+    },
+    "/api/reuse/state": {
+      "post": {
+        "summary": "state in the isolated knowledge reuse workflow",
+        "operationId": "post__api_reuse_state",
+        "security": [
+          {
+            "ConsoleSession": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReuseState"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error: bad_request, unauthorized, forbidden, not_found, timeout, conflict, vetoed, too_large, unknown_neuron, bad_prior, internal or busy. See the server guide for the full code table.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReuseSourceInput"
+              }
+            }
+          }
+        },
+        "description": "Requires the local console session. Identity/scope is bound by the adapter conversation. Unknown fields and use-case-incompatible context/source changes are rejected. State inspects adapter bookkeeping without charging observer reads as agent work. Explicit confirmation is required for approval, source changes, restart and reset."
+      }
+    },
+    "/api/reuse/restart": {
+      "post": {
+        "summary": "restart in the isolated knowledge reuse workflow",
+        "operationId": "post__api_reuse_restart",
+        "security": [
+          {
+            "ConsoleSession": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReuseLifecycle"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error: bad_request, unauthorized, forbidden, not_found, timeout, conflict, vetoed, too_large, unknown_neuron, bad_prior, internal or busy. See the server guide for the full code table.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReuseLifecycleInput"
+              }
+            }
+          }
+        },
+        "description": "Requires the local console session. Identity/scope is bound by the adapter conversation. Unknown fields and use-case-incompatible context/source changes are rejected. State inspects adapter bookkeeping without charging observer reads as agent work. Explicit confirmation is required for approval, source changes, restart and reset."
+      }
+    },
+    "/api/reuse/reset": {
+      "post": {
+        "summary": "reset in the isolated knowledge reuse workflow",
+        "operationId": "post__api_reuse_reset",
+        "security": [
+          {
+            "ConsoleSession": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReuseLifecycle"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error: bad_request, unauthorized, forbidden, not_found, timeout, conflict, vetoed, too_large, unknown_neuron, bad_prior, internal or busy. See the server guide for the full code table.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReuseLifecycleInput"
+              }
+            }
+          }
+        },
+        "description": "Requires the local console session. Identity/scope is bound by the adapter conversation. Unknown fields and use-case-incompatible context/source changes are rejected. State inspects adapter bookkeeping without charging observer reads as agent work. Explicit confirmation is required for approval, source changes, restart and reset."
+      }
+    },
     "/api/operations": {
       "get": {
-        "summary": "Catalog of the 24 allowlisted native Brain operations",
+        "summary": "Catalog of the 29 allowlisted native Brain operations",
         "operationId": "get__api_operations",
         "security": [
           {
@@ -3477,6 +3903,1236 @@
           "constraints",
           "signals",
           "trace"
+        ],
+        "additionalProperties": true
+      },
+      "KnowledgeSource": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "revision"
+        ],
+        "additionalProperties": false
+      },
+      "KnowledgeRefresh": {
+        "type": "object",
+        "properties": {
+          "connector": {
+            "type": "string",
+            "pattern": "^[A-Za-z][A-Za-z0-9_-]*$"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 64,
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "connector",
+          "fields"
+        ],
+        "additionalProperties": false
+      },
+      "KnowledgeContext": {
+        "type": "object",
+        "additionalProperties": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "KnowledgeClaim": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "fact"
+              },
+              "value": {
+                "type": "object",
+                "additionalProperties": true
+              },
+              "requires": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 64,
+                "uniqueItems": true
+              },
+              "match": {
+                "$ref": "#/components/schemas/KnowledgeContext"
+              },
+              "dependencies": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/KnowledgeSource"
+                },
+                "maxItems": 16,
+                "uniqueItems": true
+              },
+              "refresh": {
+                "type": "null"
+              }
+            },
+            "required": [
+              "key",
+              "kind",
+              "value"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "procedure"
+              },
+              "value": {
+                "type": "null"
+              },
+              "requires": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 64,
+                "uniqueItems": true
+              },
+              "match": {
+                "$ref": "#/components/schemas/KnowledgeContext"
+              },
+              "dependencies": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/KnowledgeSource"
+                },
+                "maxItems": 16,
+                "uniqueItems": true
+              },
+              "refresh": {
+                "$ref": "#/components/schemas/KnowledgeRefresh"
+              }
+            },
+            "required": [
+              "key",
+              "kind",
+              "value",
+              "refresh"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "KnowledgeEvent": {
+        "type": "object",
+        "properties": {
+          "event_id": {
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/KnowledgeSource"
+          },
+          "observed_at": {
+            "type": "number"
+          },
+          "claim": {
+            "$ref": "#/components/schemas/KnowledgeClaim"
+          }
+        },
+        "required": [
+          "event_id",
+          "source",
+          "observed_at",
+          "claim"
+        ],
+        "additionalProperties": false
+      },
+      "KnowledgeRequest": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "context": {
+            "$ref": "#/components/schemas/KnowledgeContext"
+          },
+          "episode": {
+            "type": "string"
+          },
+          "candidate_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 64,
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "key"
+        ],
+        "additionalProperties": false
+      },
+      "KnowledgeObserveInput": {
+        "type": "object",
+        "properties": {
+          "event": {
+            "$ref": "#/components/schemas/KnowledgeEvent"
+          },
+          "subject": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "event",
+          "subject"
+        ],
+        "additionalProperties": false
+      },
+      "KnowledgeResolveInput": {
+        "type": "object",
+        "properties": {
+          "request": {
+            "$ref": "#/components/schemas/KnowledgeRequest"
+          },
+          "subject": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "request",
+          "subject"
+        ],
+        "additionalProperties": false
+      },
+      "KnowledgePublishInput": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "valid_until": {
+            "type": "number"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "subject",
+              "tenant"
+            ]
+          },
+          "supersedes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 64,
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "id",
+          "valid_until"
+        ],
+        "additionalProperties": false
+      },
+      "KnowledgeRevokeInput": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "KnowledgeFeedbackInput": {
+        "type": "object",
+        "properties": {
+          "event_id": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "accepted",
+              "rejected",
+              "lapsed"
+            ]
+          }
+        },
+        "required": [
+          "event_id",
+          "id",
+          "subject",
+          "outcome"
+        ],
+        "additionalProperties": false
+      },
+      "KnowledgeCandidate": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "state": {
+            "const": "candidate"
+          },
+          "replayed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "replayed"
+        ],
+        "additionalProperties": true
+      },
+      "KnowledgePublished": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "state": {
+            "const": "published"
+          },
+          "replayed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "replayed"
+        ],
+        "additionalProperties": true
+      },
+      "KnowledgeRevoked": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "state": {
+            "const": "revoked"
+          },
+          "replayed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "replayed"
+        ],
+        "additionalProperties": true
+      },
+      "KnowledgeFeedback": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "accepted",
+              "rejected",
+              "lapsed"
+            ]
+          },
+          "replayed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "outcome",
+          "replayed"
+        ],
+        "additionalProperties": true
+      },
+      "KnowledgeEvidence": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/KnowledgeSource"
+          },
+          "valid_until": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "revision",
+          "source",
+          "valid_until"
+        ],
+        "additionalProperties": true
+      },
+      "KnowledgeResolution": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "decision": {
+                "const": "answer"
+              },
+              "answer": {
+                "type": "object",
+                "additionalProperties": true
+              },
+              "missing": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 0
+              },
+              "refresh": {
+                "type": "null"
+              },
+              "evidence": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/KnowledgeEvidence"
+                }
+              },
+              "usage": {
+                "type": "object",
+                "properties": {
+                  "core_resolutions": {
+                    "const": 1
+                  },
+                  "llm_calls": {
+                    "const": 0
+                  }
+                },
+                "required": [
+                  "core_resolutions",
+                  "llm_calls"
+                ],
+                "additionalProperties": true
+              }
+            },
+            "required": [
+              "decision",
+              "answer",
+              "missing",
+              "refresh",
+              "evidence",
+              "usage"
+            ],
+            "additionalProperties": true
+          },
+          {
+            "type": "object",
+            "properties": {
+              "decision": {
+                "const": "refresh"
+              },
+              "answer": {
+                "type": "null"
+              },
+              "missing": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 0
+              },
+              "refresh": {
+                "$ref": "#/components/schemas/KnowledgeRefresh"
+              },
+              "evidence": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/KnowledgeEvidence"
+                }
+              },
+              "usage": {
+                "type": "object",
+                "properties": {
+                  "core_resolutions": {
+                    "const": 1
+                  },
+                  "llm_calls": {
+                    "const": 0
+                  }
+                },
+                "required": [
+                  "core_resolutions",
+                  "llm_calls"
+                ],
+                "additionalProperties": true
+              }
+            },
+            "required": [
+              "decision",
+              "answer",
+              "missing",
+              "refresh",
+              "evidence",
+              "usage"
+            ],
+            "additionalProperties": true
+          },
+          {
+            "type": "object",
+            "properties": {
+              "decision": {
+                "const": "clarify"
+              },
+              "answer": {
+                "type": "null"
+              },
+              "missing": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "minItems": 1
+              },
+              "refresh": {
+                "type": "null"
+              },
+              "evidence": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/KnowledgeEvidence"
+                }
+              },
+              "usage": {
+                "type": "object",
+                "properties": {
+                  "core_resolutions": {
+                    "const": 1
+                  },
+                  "llm_calls": {
+                    "const": 0
+                  }
+                },
+                "required": [
+                  "core_resolutions",
+                  "llm_calls"
+                ],
+                "additionalProperties": true
+              }
+            },
+            "required": [
+              "decision",
+              "answer",
+              "missing",
+              "refresh",
+              "evidence",
+              "usage"
+            ],
+            "additionalProperties": true
+          },
+          {
+            "type": "object",
+            "properties": {
+              "decision": {
+                "const": "reason"
+              },
+              "answer": {
+                "type": "null"
+              },
+              "missing": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 0
+              },
+              "refresh": {
+                "type": "null"
+              },
+              "evidence": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/KnowledgeEvidence"
+                }
+              },
+              "usage": {
+                "type": "object",
+                "properties": {
+                  "core_resolutions": {
+                    "const": 1
+                  },
+                  "llm_calls": {
+                    "const": 0
+                  }
+                },
+                "required": [
+                  "core_resolutions",
+                  "llm_calls"
+                ],
+                "additionalProperties": true
+              }
+            },
+            "required": [
+              "decision",
+              "answer",
+              "missing",
+              "refresh",
+              "evidence",
+              "usage"
+            ],
+            "additionalProperties": true
+          }
+        ]
+      },
+      "ReuseConversationInput": {
+        "type": "object",
+        "properties": {
+          "brain_id": {
+            "type": "string",
+            "enum": [
+              "support-demo",
+              "waiter-demo"
+            ]
+          },
+          "identity": {
+            "type": "string",
+            "enum": [
+              "alice",
+              "bob"
+            ]
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "ReuseFields": {
+        "type": "object",
+        "properties": {
+          "country": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "pattern": "\\S"
+          },
+          "category": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "pattern": "\\S"
+          },
+          "order_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "pattern": "\\S"
+          },
+          "condition": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "pattern": "\\S"
+          },
+          "dish": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "pattern": "\\S"
+          },
+          "allergies": {
+            "type": "string",
+            "enum": [
+              "dairy",
+              "none"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "ReuseChatInput": {
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000,
+            "pattern": "\\S"
+          },
+          "fields": {
+            "$ref": "#/components/schemas/ReuseFields"
+          }
+        },
+        "required": [
+          "conversation_id",
+          "message"
+        ],
+        "additionalProperties": false
+      },
+      "ReuseFeedbackInput": {
+        "type": "object",
+        "properties": {
+          "turn_id": {
+            "type": "string"
+          },
+          "knowledge_id": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "accepted",
+              "rejected",
+              "lapsed"
+            ]
+          }
+        },
+        "required": [
+          "turn_id",
+          "outcome"
+        ],
+        "additionalProperties": false
+      },
+      "ReuseSourceInput": {
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string"
+          },
+          "confirm": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "conversation_id"
+        ],
+        "additionalProperties": false
+      },
+      "ReuseApprovalInput": {
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string"
+          },
+          "confirm": {
+            "const": true
+          }
+        },
+        "required": [
+          "conversation_id",
+          "confirm"
+        ],
+        "additionalProperties": false
+      },
+      "ReuseChangeInput": {
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string"
+          },
+          "confirm": {
+            "const": true
+          },
+          "change": {
+            "type": "string",
+            "enum": [
+              "short-window",
+              "standard-window",
+              "invalidate",
+              "unavailable",
+              "available",
+              "incomplete"
+            ]
+          }
+        },
+        "required": [
+          "conversation_id",
+          "confirm",
+          "change"
+        ],
+        "additionalProperties": false
+      },
+      "ReuseLifecycleInput": {
+        "type": "object",
+        "properties": {
+          "brain_id": {
+            "type": "string",
+            "enum": [
+              "support-demo",
+              "waiter-demo"
+            ]
+          },
+          "confirm": {
+            "const": true
+          }
+        },
+        "required": [
+          "brain_id",
+          "confirm"
+        ],
+        "additionalProperties": false
+      },
+      "ReuseUsage": {
+        "type": "object",
+        "properties": {
+          "llm_calls": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "input_tokens": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "output_tokens": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "source_requests": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "core_resolutions": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "resolution_attempts": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "unknown_resolutions": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "observations": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "publications": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "revocations": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "http_requests": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "failures": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "unknown_mutations": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "ms": {
+            "type": "number"
+          },
+          "provider": {
+            "const": "none"
+          }
+        },
+        "required": [
+          "llm_calls",
+          "input_tokens",
+          "output_tokens",
+          "source_requests",
+          "core_resolutions",
+          "resolution_attempts",
+          "unknown_resolutions",
+          "observations",
+          "publications",
+          "revocations",
+          "http_requests",
+          "failures",
+          "unknown_mutations"
+        ],
+        "additionalProperties": true
+      },
+      "ReuseTrace": {
+        "type": "object",
+        "properties": {
+          "method": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "status": {
+            "type": "integer"
+          },
+          "ms": {
+            "type": "number"
+          },
+          "complete": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "method",
+          "path",
+          "status",
+          "ms",
+          "complete"
+        ],
+        "additionalProperties": true
+      },
+      "ReuseConversation": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "brain_id": {
+            "type": "string"
+          },
+          "identity": {
+            "type": "string",
+            "enum": [
+              "alice",
+              "bob"
+            ]
+          },
+          "episode": {
+            "type": "string"
+          },
+          "trace": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReuseTrace"
+            }
+          },
+          "usage": {
+            "$ref": "#/components/schemas/ReuseUsage"
+          }
+        },
+        "required": [
+          "id",
+          "brain_id",
+          "identity",
+          "episode",
+          "trace",
+          "usage"
+        ],
+        "additionalProperties": true
+      },
+      "ReuseTurn": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "conversation_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "context": {
+            "$ref": "#/components/schemas/KnowledgeContext"
+          },
+          "initial": {
+            "$ref": "#/components/schemas/KnowledgeResolution"
+          },
+          "resolution": {
+            "$ref": "#/components/schemas/KnowledgeResolution"
+          },
+          "feedback": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "accepted",
+                  "rejected",
+                  "lapsed"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "trace": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReuseTrace"
+            }
+          },
+          "usage": {
+            "$ref": "#/components/schemas/ReuseUsage"
+          }
+        },
+        "required": [
+          "id",
+          "conversation_id",
+          "message",
+          "context",
+          "initial",
+          "resolution",
+          "feedback",
+          "trace",
+          "usage"
+        ],
+        "additionalProperties": true
+      },
+      "ReuseItem": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "candidate",
+              "unknown",
+              "published",
+              "revoked",
+              "superseded",
+              "expired"
+            ]
+          },
+          "replayed": {
+            "type": "boolean"
+          },
+          "claim": {
+            "$ref": "#/components/schemas/KnowledgeClaim"
+          },
+          "source": {
+            "$ref": "#/components/schemas/KnowledgeSource"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "subject",
+              "tenant"
+            ]
+          },
+          "valid_until": {
+            "type": "number"
+          },
+          "published": {
+            "type": "boolean"
+          },
+          "approval": {
+            "type": "object",
+            "properties": {
+              "validUntil": {
+                "type": "number"
+              },
+              "scope": {
+                "type": "string",
+                "enum": [
+                  "subject",
+                  "tenant"
+                ]
+              },
+              "supersedes": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "validUntil",
+              "scope",
+              "supersedes"
+            ],
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "replayed",
+          "claim",
+          "source",
+          "subject",
+          "scope",
+          "valid_until"
+        ],
+        "additionalProperties": true
+      },
+      "ReuseState": {
+        "type": "object",
+        "properties": {
+          "source_mode": {
+            "const": "simulated"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/ReuseUsage"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReuseItem"
+            }
+          },
+          "activity": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "operation": {
+                  "type": "string"
+                },
+                "usage": {
+                  "$ref": "#/components/schemas/ReuseUsage"
+                },
+                "identity": {
+                  "type": "string",
+                  "enum": [
+                    "alice",
+                    "bob"
+                  ]
+                }
+              },
+              "required": [
+                "operation",
+                "usage",
+                "identity"
+              ],
+              "additionalProperties": true
+            }
+          },
+          "candidates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReuseItem"
+            }
+          },
+          "trace": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReuseTrace"
+            }
+          },
+          "usage": {
+            "$ref": "#/components/schemas/ReuseUsage"
+          }
+        },
+        "required": [
+          "source_mode",
+          "revision",
+          "totals",
+          "items",
+          "activity",
+          "trace",
+          "usage"
+        ],
+        "additionalProperties": true
+      },
+      "ReuseFeedback": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "$ref": "#/components/schemas/KnowledgeFeedback"
+          },
+          "trace": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReuseTrace"
+            }
+          },
+          "usage": {
+            "$ref": "#/components/schemas/ReuseUsage"
+          }
+        },
+        "required": [
+          "result",
+          "trace",
+          "usage"
+        ],
+        "additionalProperties": true
+      },
+      "ReuseLifecycle": {
+        "type": "object",
+        "properties": {
+          "brain_id": {
+            "type": "string"
+          },
+          "brain": {
+            "type": "string"
+          },
+          "base_url": {
+            "type": "string"
+          },
+          "operation": {
+            "type": "string",
+            "enum": [
+              "restart",
+              "reset"
+            ]
+          },
+          "cleanup_pending": {
+            "type": "boolean"
+          },
+          "ms": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "brain_id",
+          "brain",
+          "base_url",
+          "operation",
+          "cleanup_pending",
+          "ms"
         ],
         "additionalProperties": true
       },

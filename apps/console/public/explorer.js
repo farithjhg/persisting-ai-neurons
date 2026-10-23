@@ -3,7 +3,7 @@ export function createExplorer(ui) {
   const stores = new Map();
   let catalog = [];
   let schemas = {};
-  const groups = { connection: 'Connection', facts: 'Facts', relationships: 'Relationships', constraints: 'Constraints', signals: 'Signals', episodes: 'Episodes' };
+  const groups = { connection: 'Connection', facts: 'Facts', relationships: 'Relationships', constraints: 'Constraints', signals: 'Signals', episodes: 'Episodes', knowledge: 'Reusable knowledge' };
   const templates = {
     OpenEpisode: { kind: 'test', context: {} }, RecordInput: { kind: 'context', data: {}, mentions: [] },
     SuggestInput: { need: 'item', for: 'source:example', candidates: [{ item: 'item:example', prior: 1 }] },
@@ -11,6 +11,11 @@ export function createExplorer(ui) {
     FactInput: { type: 'item', props: { name: 'Example' } }, SynapseInput: { weight: 1, props: {} },
     ConstraintInput: { shape: 'path', expect: 'absent', paths: [['incompatible_with']], record: 'context', owner: 'usecase:console', engine: 'constraint/v1' },
     SignalInput: { on: 'accepted', relation: 'recommends', delta: 0.2 },
+    KnowledgeObserveInput: { subject: 'console:test', event: { event_id: crypto.randomUUID(), source: { id: 'console:policy', revision: '1' }, observed_at: Date.now() / 1000, claim: { key: 'returns.policy', kind: 'fact', value: { days: 30 } } } },
+    KnowledgeResolveInput: { subject: 'console:test', request: { key: 'returns.policy', context: {} } },
+    KnowledgePublishInput: { id: 'knowledge:replace-with-observed-id', valid_until: Date.now() / 1000 + 3600, scope: 'subject' },
+    KnowledgeRevokeInput: { id: 'knowledge:replace-with-observed-id' },
+    KnowledgeFeedbackInput: { event_id: crypto.randomUUID(), id: 'knowledge:replace-with-observed-id', subject: 'console:test', outcome: 'accepted' },
   };
   const store = () => {
     if (!stores.has(ui.brain())) stores.set(ui.brain(), { selected: {}, drafts: {}, ids: {}, history: [], successful: new Set(), result: null, resultTab: 'response' });

@@ -18,7 +18,9 @@ It's a design-validation prototype: the aim is to prove the design covers everyt
 
 ## Quick start
 
-For the generic Brain Server, use the [Brain Console](apps/console/README.md): a local web client with Brain selection, JSON knowledge import, Brain-only chat, evidence inspection, and downloadable OpenAPI/JSON Schema contracts.
+For the generic Brain Server, use the [Brain Console](apps/console/README.md): a local web client with all 29 native operations, JSON knowledge import, evidence inspection, and downloadable OpenAPI/JSON Schema contracts. Its **DEMO** contains returns and waiter reuse workflows with simulated sources, explicit approval, measured work and separate preserving-restart/reset controls; the primary flows need no model key.
+
+The additive [knowledge reuse pilot](docs/KNOWLEDGE_REUSE.md) exposes `KnowledgeBrain.observe/publish/revoke/resolve/feedback` through Python, HTTP, MCP and TypeScript. Current scoped evidence may answer without repeated model reasoning; otherwise the resolver returns `refresh`, `clarify` or `reason`. Feedback is not factual authority. Offline fixtures demonstrate call routing, not real dollar savings. The offline gate passes with documented baseline compatibility exceptions; production readiness is **NOT ESTABLISHED**.
 
 ```
 pip install -r requirements.txt                   # python-dotenv for .env; the Anthropic SDK for the LLM layer

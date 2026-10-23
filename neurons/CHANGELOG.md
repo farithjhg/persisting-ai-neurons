@@ -9,6 +9,8 @@ The admin API over HTTP, fact reads, and constraints in the `constraint/v1` form
 public API, HTTP API or on-disk format changes.
 
 ### Added
+- Unreleased knowledge-reuse pilot: public `KnowledgeBrain` and `KnowledgeError`, candidate observation, explicit administrative publication/revocation, subject/tenant scope, pinned provenance/dependencies, expiry/conflict refusal, persisted episode context, and authority-independent feedback. Resolution returns `answer`, `refresh`, `clarify` or `reason` with no core model/network calls. Additive HTTP/MCP operations and typed TypeScript client methods preserve existing episode/fact APIs and storage format. See [the contract/readiness report](../docs/KNOWLEDGE_REUSE.md); no version bump, release or production-readiness claim.
+- Offline returns acquisition/evaluation fixtures and a console returns/waiter reuse workspace with simulated sources, real Brain operations, measured counters, optional targeted feedback, preserving process restart and confirmed isolated reset. All five knowledge operations join the existing API Explorer and generated contracts. Live economic evaluation remains unrun and compatibility exceptions remain explicitly documented.
 - The admin API in `neurons/server.py`, under `/v1/brains/{brain}/admin`, behind its own token from
   `NEURONS_ADMIN_TOKEN` (`make_server(..., admin_token=)`): facts listed by type, one fact with its FACT synapses in
   both directions (what a client builds candidates and priors from), facts and synapses declared with `PUT` (which

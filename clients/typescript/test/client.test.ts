@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { BrainClient, BrainError, type BrainClientOptions } from "../src/index.js";
+import { BrainClient, BrainError, type BrainClientOptions, type KnowledgeEvent } from "../src/index.js";
 
 interface Call {
   url: string;
@@ -57,6 +57,66 @@ function client(fetch: BrainClientOptions["fetch"], extra: Partial<BrainClientOp
 }
 
 const refused = (err: Error) => Object.assign(new TypeError("fetch failed"), { cause: err });
+
+const knowledgeEvent: KnowledgeEvent = {
+  event_id: "observation/1", source: { id: "policy", revision: "1" }, observed_at: 1000,
+  claim: { key: "returns.policy", kind: "fact", value: { days: 30 } },
+};
+
+test("knowledge routes preserve bodies, credentials and event replay without header keys", async () => {
+  const { fetch, calls } = scripted(...Array.from({ length: 5 }, () => ({ status: 200, body: {} })));
+  const { c } = client(fetch, { brain: "tenant / one", adminToken: "admin" });
+  await c.observeKnowledge(knowledgeEvent, { subject: "alice" });
+  await c.resolveKnowledge({ key: "returns.policy", candidate_ids: ["id / ?"] }, { subject: "alice" });
+  await c.knowledgeFeedback("feedback/1", "id / ?", "accepted", { subject: "alice" });
+  await c.publishKnowledge("id / ?", { validUntil: 2000, scope: "tenant", supersedes: ["old"] });
+  await c.revokeKnowledge("id / ?");
+  const prefix = "http://brain.test:8000/v1/brains/tenant%20%2F%20one";
+  assert.deepEqual(calls.map((call) => call.url), [
+    `${prefix}/knowledge/observe`, `${prefix}/knowledge/resolve`, `${prefix}/knowledge/feedback`,
+    `${prefix}/admin/knowledge/publish`, `${prefix}/admin/knowledge/revoke`,
+  ]);
+  assert.deepEqual(calls.map((call) => call.body), [
+    { event: knowledgeEvent, subject: "alice" },
+    { request: { key: "returns.policy", candidate_ids: ["id / ?"] }, subject: "alice" },
+    { event_id: "feedback/1", id: "id / ?", outcome: "accepted", subject: "alice" },
+    { id: "id / ?", valid_until: 2000, scope: "tenant", supersedes: ["old"] }, { id: "id / ?" },
+  ]);
+  assert.deepEqual(calls.map((call) => call.headers["authorization"]), ["Bearer t0k", "Bearer t0k", "Bearer t0k", "Bearer admin", "Bearer admin"]);
+  assert.ok(calls.every((call) => call.method === "POST" && call.headers["idempotency-key"] === undefined));
+});
+
+test("knowledge calls retry lost replies with identical bodies and never retry conflicts", async () => {
+  const operations = [
+    (c: BrainClient) => c.observeKnowledge(knowledgeEvent, { subject: "alice" }),
+    (c: BrainClient) => c.resolveKnowledge({ key: "returns.policy" }, { subject: "alice" }),
+    (c: BrainClient) => c.knowledgeFeedback("feedback/1", "id", "accepted", { subject: "alice" }),
+    (c: BrainClient) => c.publishKnowledge("id", { validUntil: 2000 }),
+    (c: BrainClient) => c.revokeKnowledge("id"),
+  ];
+  for (const operation of operations) {
+    const scriptedReply = scripted(new Error("lost reply"), { status: 200, body: {} });
+    await operation(client(scriptedReply.fetch, { adminToken: "admin" }).c);
+    assert.equal(scriptedReply.calls.length, 2);
+    assert.deepEqual(scriptedReply.calls[0]?.body, scriptedReply.calls[1]?.body);
+    const conflict = scripted({ status: 409, body: { code: "conflict", error: "conflict" } });
+    await assert.rejects(operation(client(conflict.fetch, { adminToken: "admin" }).c), (error: unknown) => error instanceof BrainError && error.code === "conflict");
+    assert.equal(conflict.calls.length, 1);
+  }
+});
+
+test("knowledge retries snapshot caller inputs and admin calls require an admin credential", async () => {
+  const event = structuredClone(knowledgeEvent);
+  const { fetch, calls } = scripted(new Error("lost reply"), { status: 200, body: {} });
+  const { c } = client(fetch, { sleep: async () => { event.claim.value = { days: 999 }; } });
+  await c.observeKnowledge(event, { subject: "alice" });
+  assert.deepEqual(calls[0]?.body, calls[1]?.body);
+  const empty = scripted();
+  const withoutAdmin = client(empty.fetch).c;
+  await assert.rejects(withoutAdmin.publishKnowledge("id", { validUntil: 2000 }), TypeError);
+  await assert.rejects(withoutAdmin.revokeKnowledge("id"), TypeError);
+  assert.equal(empty.calls.length, 0);
+});
 
 test("requests carry the token, JSON and encoded ids", async () => {
   const { fetch, calls } = scripted({ status: 200, body: { record: "visit:0001:r001", conflicts: [] } });

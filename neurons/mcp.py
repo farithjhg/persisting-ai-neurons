@@ -20,12 +20,18 @@ from . import __version__
 from .episodes import (CONSTRAINT, SIGNAL, AlreadySettled, EpisodeBrain, EpisodeClosed, Vetoed, constraints,
                        declare_constraint, declare_signal, signals)
 from .graph import FACT, ProtectedError, ReferencedError
+from .knowledge import KnowledgeBrain, KnowledgeError, _dispatch
 from .query import query_graph
 from .server import ADMIN_ENV, TOKEN_ENV
 from .store import open_brain
 
 PROTOCOL_VERSION = "2024-11-05"
 RULES = (CONSTRAINT, SIGNAL)
+KNOWLEDGE_OPERATIONS = {
+    "brain_observe_knowledge": "observe", "brain_resolve_knowledge": "resolve",
+    "brain_knowledge_feedback": "feedback", "brain_publish_knowledge": "publish",
+    "brain_revoke_knowledge": "revoke",
+}
 
 
 class McpToolError(Exception):
@@ -44,11 +50,16 @@ class LocalBackend:
     def __init__(self, graph, name="brain"):
         self.graph = graph
         self.episodes = EpisodeBrain(graph)
+        self.knowledge = KnowledgeBrain(graph)
         self.name = name
 
     def call(self, tool, args):
         try:
+            if tool in KNOWLEDGE_OPERATIONS:
+                return _dispatch(self.knowledge, KNOWLEDGE_OPERATIONS[tool], args)
             return getattr(self, f"_tool_{tool}")(args or {})
+        except KnowledgeError as exc:
+            raise McpToolError(exc.code, str(exc)) from None
         except Vetoed as exc:
             raise McpToolError("vetoed", f"{exc.item} is vetoed", item=exc.item, reason=exc.reason) from None
         except EpisodeClosed as exc:
@@ -277,6 +288,11 @@ class HttpBackend:
     def call(self, tool, args):
         args = args or {}
         seg = lambda s: urllib.parse.quote(str(s), safe="")
+        if tool in KNOWLEDGE_OPERATIONS:
+            operation = KNOWLEDGE_OPERATIONS[tool]
+            admin = operation in ("publish", "revoke")
+            prefix = "/admin" if admin else ""
+            return self._request("POST", f"{self.prefix}{prefix}/knowledge/{operation}", args, admin=admin)
         if tool == "brain_status":
             return self._request("GET", self.prefix)
         if tool == "brain_query":
@@ -369,7 +385,62 @@ class HttpBackend:
         raise McpToolError("not_found", f"unknown tool {tool!r}")
 
 
+KNOWLEDGE_EVENT_SCHEMA = {
+    "type": "object", "required": ["event_id", "source", "observed_at", "claim"], "additionalProperties": False,
+    "properties": {
+        "event_id": {"type": "string", "minLength": 1, "maxLength": 200},
+        "source": {"type": "object", "properties": {"id": {"type": "string"}, "revision": {"type": "string"}},
+                   "required": ["id", "revision"], "additionalProperties": False},
+        "observed_at": {"type": "number", "description": "UTC Unix seconds, not in the future."},
+        "claim": {
+            "type": "object", "required": ["key", "kind", "value"], "additionalProperties": False,
+            "properties": {
+                "key": {"type": "string"}, "kind": {"type": "string", "enum": ["fact", "procedure"]},
+                "value": {"type": ["object", "null"], "description": "Object for a fact; null for a procedure."},
+                "requires": {"type": "array", "items": {"type": "string"}, "maxItems": 64, "uniqueItems": True},
+                "match": {"type": "object", "additionalProperties": {"type": ["string", "number", "boolean", "null"]}},
+                "dependencies": {"type": "array", "maxItems": 16, "items": {
+                    "type": "object", "properties": {"id": {"type": "string"}, "revision": {"type": "string"}},
+                    "required": ["id", "revision"], "additionalProperties": False}},
+                "refresh": {"type": ["object", "null"], "properties": {
+                    "connector": {"type": "string"}, "fields": {"type": "array", "items": {"type": "string"}}},
+                    "required": ["connector", "fields"], "additionalProperties": False,
+                    "description": "Required for a procedure, null for a fact. Symbolic read-only connector, never executable code."},
+            },
+        },
+    },
+}
+KNOWLEDGE_REQUEST_SCHEMA = {
+    "type": "object", "required": ["key"], "additionalProperties": False,
+    "properties": {
+        "key": {"type": "string"}, "episode": {"type": "string"},
+        "context": {"type": "object", "additionalProperties": {"type": ["string", "number", "boolean", "null"]}},
+        "candidate_ids": {"type": "array", "items": {"type": "string"}, "maxItems": 64},
+    },
+}
+
+
 AGENT_TOOLS = [
+    {
+        "name": "brain_observe_knowledge",
+        "description": "Propose private candidate evidence. Does not publish. Subject must come from a trusted authenticated backend.",
+        "inputSchema": {"type": "object", "properties": {"event": KNOWLEDGE_EVENT_SCHEMA, "subject": {"type": "string"}},
+                        "required": ["event", "subject"], "additionalProperties": False},
+    },
+    {
+        "name": "brain_resolve_knowledge",
+        "description": "Resolve a canonical intent to answer, refresh, clarify or reason using current authorized evidence; does not execute tools.",
+        "inputSchema": {"type": "object", "properties": {"request": KNOWLEDGE_REQUEST_SCHEMA, "subject": {"type": "string"}},
+                        "required": ["request", "subject"], "additionalProperties": False},
+    },
+    {
+        "name": "brain_knowledge_feedback",
+        "description": "Record idempotent private feedback without changing authority, scope or validity.",
+        "inputSchema": {"type": "object", "properties": {
+            "event_id": {"type": "string"}, "id": {"type": "string"}, "subject": {"type": "string"},
+            "outcome": {"type": "string", "enum": ["accepted", "rejected", "lapsed"]}},
+            "required": ["event_id", "id", "subject", "outcome"], "additionalProperties": False},
+    },
     {
         "name": "brain_status",
         "description": "Read the Brain's status, layer node/edge counts, and open episode count.",
@@ -556,6 +627,21 @@ AGENT_TOOLS = [
 ]
 
 ADMIN_TOOLS = [
+    {
+        "name": "brain_publish_knowledge",
+        "description": "Administratively approve verified evidence with explicit expiry and visibility; never approve solely on model assertions.",
+        "inputSchema": {"type": "object", "properties": {
+            "id": {"type": "string"}, "valid_until": {"type": "number"},
+            "scope": {"type": "string", "enum": ["subject", "tenant"]},
+            "supersedes": {"type": "array", "items": {"type": "string"}}},
+            "required": ["id", "valid_until"], "additionalProperties": False},
+    },
+    {
+        "name": "brain_revoke_knowledge",
+        "description": "Administratively revoke knowledge and prevent dependent reuse. Does not physically erase stored evidence.",
+        "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}},
+                        "required": ["id"], "additionalProperties": False},
+    },
     {
         "name": "brain_declare_fact",
         "description": "Declare or replace a curated FACT neuron.",

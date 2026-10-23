@@ -6,6 +6,7 @@
   "engines": { "node": ">=22" },
   "scripts": {
     "start": "tsx server.mjs",
+    "demo": "tsx server.mjs --isolated-demo",
     "test": "tsx --test test/*.test.mjs",
     "contracts": "tsx contracts.mjs",
     "demo:record": "tsx test/demo-scenario.mjs",

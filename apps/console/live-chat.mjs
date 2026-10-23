@@ -165,7 +165,7 @@ export function createLiveChat({ clientFor, model, getConnection }) {
     const resolvedId = resolveDemoId(brainId);
     if (conversations.size >= 100) throw new InputError('Demo session limit reached. Restart the demo to clear it.', 409);
     brainStates.get(resolvedId).activeNeuronIds = [];
-    const conversation = { id: randomUUID(), brain_id: resolvedId, turns: [], history: [] };
+    const conversation = { id: randomUUID(), brain_id: resolvedId, turns: [], history: [], contextIds: [] };
     conversations.set(conversation.id, conversation);
     return { id: conversation.id, brain_id: resolvedId, turns: [] };
   }
@@ -219,7 +219,9 @@ export function createLiveChat({ clientFor, model, getConnection }) {
       throw failure;
     }
     const topicId = topics.some(fact => fact.id === selection.topic_id) ? selection.topic_id : null;
-    const contextIds = [...new Set((selection.context_ids ?? []).filter(id => contexts.some(fact => fact.id === id)))];
+    const selectedContexts = (selection.context_ids ?? []).filter(id => contexts.some(fact => fact.id === id));
+    const contextIds = [...new Set([...conversation.contextIds, ...selectedContexts])];
+    if (resolvedId === 'waiter-demo') conversation.contextIds = contextIds;
     if (!selection.relevant || !topicId) {
       recordActivity(resolvedId, turn, {});
       conversation.turns.push(turn);

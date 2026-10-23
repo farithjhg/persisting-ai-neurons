@@ -3,6 +3,48 @@
 @font-face { font-family: 'Plex'; src: url('/assets/sans/ibm-plex-sans-latin-600-normal.woff2') format('woff2'); font-weight: 600; font-display: swap; }
 @font-face { font-family: 'Plex Mono'; src: url('/assets/mono/ibm-plex-mono-latin-400-normal.woff2') format('woff2'); font-weight: 400; font-display: swap; }
 :root { --ink: #202723; --muted: #68726b; --paper: #fff; --ground: #f5f7f5; --line: #dce3dd; --green: #196747; --tint: #e8f1eb; --amber: #925d12; --red: #a63737; --cyan: #187b87; }
+.reuse-dialog { padding: 0; width: min(1460px, 96vw); height: 94dvh; max-width: 100vw; max-height: 100dvh; }
+.reuse-dialog[open] { display: flex; flex-direction: column; }
+:fullscreen .reuse-dialog { width: 100vw; height: 100dvh; }
+.reuse-header, .reuse-toolbar { flex-shrink: 0; }
+.reuse-toolbar { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 12px 20px; border-bottom: 1px solid var(--line); }
+.reuse-layout { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(360px, 1fr); flex: 1; min-height: 0; overflow: hidden; }
+.reuse-chat { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--paper); }
+.reuse-session-bar { display: flex; align-items: end; justify-content: space-between; gap: 12px; padding: 16px 22px 8px; }
+.reuse-session-bar label { margin: 0; flex: 1; max-width: 220px; }
+.reuse-context { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 14px; padding: 8px 22px 16px; border-bottom: 1px solid var(--line); }
+.reuse-context label { margin: 0; }
+.reuse-context input, .reuse-context select { margin-top: 3px; }
+.reuse-messages { flex: 1; overflow: auto; min-height: 160px; padding: 0 22px; }
+.reuse-empty { display: grid; gap: 12px; padding: 32px 0; color: var(--muted); overflow-wrap: anywhere; }
+.reuse-turn { border-bottom: 1px solid var(--line); padding: 18px 0; display: grid; gap: 10px; overflow-wrap: anywhere; }
+.reuse-question { white-space: pre-wrap; color: var(--muted); }
+.reuse-answer { font-size: 17px; line-height: 1.6; }
+.reuse-evidence { display: grid; gap: 4px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.reuse-composer { display: flex; align-items: end; gap: 12px; padding: 16px 22px; border-top: 1px solid var(--line); }
+.reuse-composer textarea { resize: vertical; min-height: 70px; max-height: 160px; }
+.reuse-observer { min-width: 0; overflow: auto; border-left: 1px solid var(--line); background: linear-gradient(135deg, #f5f8f5, #f0f6f7); }
+.reuse-section { padding: 18px 20px; border-bottom: 1px solid var(--line); display: grid; gap: 12px; }
+.reuse-section > .toolbar { justify-content: space-between; }
+.reuse-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 8px; }
+.reuse-metrics > div { display: grid; gap: 2px; }
+.reuse-metrics strong { font: 22px 'Plex Mono', monospace; color: var(--green); }
+.reuse-metrics small { font-size: 11px; }
+.reuse-warning { color: var(--red); }
+.reuse-graph { position: relative; min-height: 190px; isolation: isolate; }
+.reuse-brain-image { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; opacity: .12; z-index: -2; }
+.reuse-graph canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: -1; }
+.reuse-nodes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px 10px; padding: 20px 0; }
+.reuse-node { display: flex; flex-direction: column; align-items: start; justify-content: center; min-width: 0; height: 80px; padding: 7px; text-align: left; overflow-wrap: anywhere; background: #fffffff0; }
+.reuse-node strong { font-size: 11px; font-weight: 500; }
+.reuse-node small { font-size: 10px; }
+.reuse-node.is-active { border: 2px solid var(--cyan); background: #edf7f7; }
+.reuse-trace { list-style: none; padding: 0; margin: 0; }
+.reuse-trace li { display: grid; gap: 3px; padding: 8px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.reuse-dialog .live-demo-footer { flex-wrap: wrap; gap: 8px; }
+.reuse-dialog .live-demo-footer button { font-size: 11px; min-height: 30px; }
+@media (max-width: 900px) { .reuse-layout { grid-template-columns: minmax(0, 1fr) minmax(300px, 1fr); } .reuse-nodes { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 700px) { .reuse-dialog { width: 100vw; height: 100dvh; margin: 0; border-radius: 0; } .reuse-layout { display: block; overflow: auto; } .reuse-chat { min-height: 560px; } .reuse-messages { max-height: 360px; min-height: 150px; } .reuse-observer { overflow: visible; border-left: 0; border-top: 1px solid var(--line); } .reuse-session-bar, .reuse-context, .reuse-composer { padding-left: 14px; padding-right: 14px; } .reuse-toolbar { padding: 8px 12px; } .reuse-header { padding: 12px !important; } .reuse-header h2 { font-size: 16px; } .reuse-dialog .live-demo-footer { padding: 8px 12px; } .reuse-nodes { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 * { box-sizing: border-box; letter-spacing: 0; }
 body { margin: 0; color: var(--ink); background: var(--ground); font: 14px/1.5 'Plex', sans-serif; }
 button, input, textarea, select { font: inherit; color: inherit; }

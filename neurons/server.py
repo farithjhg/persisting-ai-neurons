@@ -35,6 +35,7 @@ from . import __version__
 from .episodes import (CONSTRAINT, COUNTER, EPISODE, OUTCOMES, OWNER, SIGNAL, SIGNAL_ON, AlreadySettled,
                        EpisodeBrain, EpisodeClosed, Vetoed, constraints, declare_constraint, declare_signal, signals)
 from .graph import EPISODIC, FACT, ProtectedError, ReferencedError, edge_key
+from .knowledge import KnowledgeBrain, KnowledgeError, _dispatch
 from .store import open_brain
 
 TOKEN_ENV = "NEURONS_BRAIN_TOKEN"
@@ -203,6 +204,7 @@ class Api:
     def __init__(self, graph, name, lock_timeout):
         self.graph = graph
         self.episodes = EpisodeBrain(graph)
+        self.knowledge = KnowledgeBrain(graph)
         self.name = name
         self.lock_timeout = lock_timeout
         E = r"/v1/brains/([^/]+)/episodes/([^/]+)"
@@ -210,6 +212,8 @@ class Api:
         S = A + r"/facts/([^/]+)/synapses/([^/]+)/([^/]+)"
         # (method, pattern, op); the first group is the brain's name, the rest are URL-decoded path segments.
         self.routes = [
+            ("POST", A + r"/knowledge/(publish|revoke)", "admin.knowledge"),
+            ("POST", r"/v1/brains/([^/]+)/knowledge/(observe|resolve|feedback)", "knowledge"),
             ("GET", A + r"/facts", "admin.facts.list"),
             ("GET", A + r"/facts/([^/]+)", "admin.facts.read"),
             ("PUT", A + r"/facts/([^/]+)", "admin.facts.declare"),
@@ -281,6 +285,9 @@ class Api:
         """Call the library, mapping its errors to the error table."""
         try:
             return fn(*args, **kwargs)
+        except KnowledgeError as exc:
+            status = {"bad_request": 400, "forbidden": 403, "not_found": 404, "conflict": 409, "too_large": 413}[exc.code]
+            raise ApiError(status, exc.code, str(exc)) from None
         except Vetoed as exc:
             raise ApiError(409, "vetoed", f"{exc.item} is vetoed", item=exc.item, reason=exc.reason) from None
         except EpisodeClosed as exc:
@@ -328,6 +335,22 @@ class Api:
         return out
 
     # ------------------------------------------------------------------- routes
+
+    def op_knowledge(self, request, operation):
+        request.key("knowledge")
+        if request.query:
+            raise _bad(str(KnowledgeError()))
+        try:
+            body = json.loads(request.raw.decode("utf-8"), parse_constant=_reject_constant) if request.raw else {}
+        except RecursionError:
+            raise ApiError(413, "too_large", str(KnowledgeError("too_large"))) from None
+        except (UnicodeDecodeError, ValueError):
+            raise _bad(str(KnowledgeError())) from None
+        with self._locked():
+            return 200, self._library(_dispatch, self.knowledge, operation, body)
+
+    def op_admin_knowledge(self, request, operation):
+        return self.op_knowledge(request, operation)
 
     def _query(self, request, allowed):
         """The query parameters, each given once with a value; one outside ``allowed`` is a 400."""

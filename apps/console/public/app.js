@@ -1,6 +1,6 @@
 import { createExplorer } from './explorer.js';
 import { createDemo } from './demo.js';
-import { createLiveDemo } from './live-demo.js';
+import { createReuseDemo as createLiveDemo } from './reuse-demo.js';
 
 const root = document.querySelector('#app');
 const state = { brains: [], brain: '', session: '', liveDemo: null, view: 'explorer', knowledgeView: 'import', profile: null, profiles: {}, conversations: {}, history: [], knowledge: null, info: null, busy: false, error: '', notice: '', seed: '', preview: null, imported: null, replace: false, message: '', context: new Set(), selected: null, inspect: 'decision', episode: null };
@@ -231,7 +231,7 @@ function render() {
 }
 window.addEventListener('resize', drawGraph);
 try {
-  const bootstrap = await api('/api/bootstrap'); Object.assign(state, { session: bootstrap.session, brains: bootstrap.brains, profile: bootstrap.profile, liveDemo: bootstrap.live_demo, brain: bootstrap.brains[0]?.id ?? '' });
+  const bootstrap = await api('/api/bootstrap'); Object.assign(state, { session: bootstrap.session, brains: bootstrap.brains, profile: bootstrap.profile, liveDemo: { ...bootstrap.live_demo, reuse_available: bootstrap.reuse_demo?.available === true }, brain: bootstrap.brains[0]?.id ?? '' });
   await explorer.load();
   try {
     const saved = JSON.parse(sessionStorage.getItem('neurons-console') ?? '{}');

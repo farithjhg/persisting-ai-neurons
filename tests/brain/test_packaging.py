@@ -38,7 +38,7 @@ class PackagingTest(unittest.TestCase):
                         ignore=shutil.ignore_patterns("__pycache__"))
         venv = os.path.join(cls.work, "venv")
         subprocess.run([sys.executable, "-m", "venv", venv], check=True, capture_output=True, timeout=300)
-        cls.python = os.path.join(venv, "bin", "python")
+        cls.python = os.path.join(venv, "Scripts", "python.exe") if os.name == "nt" else os.path.join(venv, "bin", "python")
         cls.dist = os.path.join(cls.work, "dist")
         built = subprocess.run([cls.python, "-m", "pip", "wheel", "--no-deps", "-q", "-w", cls.dist, src],
                                capture_output=True, text=True, timeout=300)

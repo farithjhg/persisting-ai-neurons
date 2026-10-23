@@ -13,6 +13,8 @@ after a restart knowing what it learned.
 
 ## Install
 
+The current working tree also contains an additive knowledge-reuse pilot: `KnowledgeBrain(graph)` exposes `observe`, `publish`, `revoke`, `resolve` and `feedback`. It keeps candidate evidence separate from approved, scoped, fresh knowledge and returns `answer`, `refresh`, `clarify` or `reason` without calling a model. HTTP/MCP and TypeScript expose the same lifecycle with separate publication authority. See [the contract and readiness report](../docs/KNOWLEDGE_REUSE.md). This unreleased pilot is not implied to be present in the pinned tag below; live economics and production readiness are not established.
+
 Pin a tag, so a later change on the default branch never reaches you by surprise:
 
 ```
