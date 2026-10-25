@@ -10,6 +10,12 @@ The snapshot carries ``"format": 1``; a snapshot without one is format 1, and an
 than misread. Waking up = load the snapshot, then replay the events with a higher sequence
 number. Compaction writes a fresh snapshot and empties the log, which is what
 makes a delete or a forget physically remove the data from disk.
+
+A line of the log is committed only when it ends with a newline; an append returns only after its whole line is
+written (and fsync'd when durable). Bytes after the last newline are a torn tail left by a crash mid-write: they are
+never applied. Opening the brain copies them to ``events.jsonl.torn.<n>`` for forensics and truncates the log to its
+last committed line, so the next append starts on a fresh line. A committed line that is not JSON is corruption, not a
+crash: opening refuses with ``CorruptLogError`` and rewrites nothing.
 """
 
 import json
@@ -21,7 +27,21 @@ from .graph import Graph
 EVENTS = "events.jsonl"
 SNAPSHOT = "snapshot.json"
 ARCHIVE = "archive"
+TORN = EVENTS + ".torn."
 SNAPSHOT_FORMAT = 1
+
+
+class CorruptLogError(json.JSONDecodeError):
+    """A committed line of the event log is not valid JSON. The message names the log and its 1-based line."""
+
+    def __init__(self, path, line, error):
+        super().__init__(error.msg, error.doc, error.pos)
+        self.path, self.line = path, line
+        ValueError.__init__(self, f"{path}: line {line} of the event log is not valid JSON ({error.msg}); the brain "
+                                  f"was not opened and nothing was changed")
+
+    def __reduce__(self):
+        return CorruptLogError, (self.path, self.line, json.JSONDecodeError(self.msg, self.doc, self.pos))
 
 
 def _write_atomic(path, data):
@@ -32,6 +52,62 @@ def _write_atomic(path, data):
         f.flush()
         os.fsync(f.fileno())
     os.replace(tmp, path)
+
+
+def _fsync_directory(directory):
+    """Make a truncation or a new file in ``directory`` durable (POSIX; Windows cannot fsync a directory)."""
+    if os.name == "nt":
+        return
+    fd = os.open(directory, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _scan(path):
+    """Read the log as bytes: (committed events, byte offset where committed lines end, torn tail bytes).
+    Raises CorruptLogError for a committed line that is not JSON."""
+    try:
+        with open(path, "rb") as f:
+            raw = f.read()
+    except FileNotFoundError:
+        return [], 0, b""
+    end = raw.rfind(b"\n") + 1
+    events = []
+    for number, line in enumerate(raw[:end].split(b"\n")[:-1], 1):
+        if not line.strip():
+            continue
+        try:
+            events.append(json.loads(line.decode("utf-8")))
+        except UnicodeDecodeError as error:
+            raise CorruptLogError(path, number, json.JSONDecodeError(f"not UTF-8 ({error.reason})", "", 0)) from None
+        except json.JSONDecodeError as error:
+            raise CorruptLogError(path, number, error) from None
+    return events, end, raw[end:]
+
+
+def _repair(path, end, tail):
+    """Keep a torn tail in a new forensic file, then cut the log back to its last committed line."""
+    if not tail:
+        return
+    number = 1
+    while True:
+        forensic = f"{path}.torn.{number}"
+        try:
+            fd = os.open(forensic, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0))
+            break
+        except FileExistsError:
+            number += 1
+    with os.fdopen(fd, "wb") as f:
+        f.write(tail)
+        f.flush()
+        os.fsync(f.fileno())
+    with open(path, "r+b") as f:
+        f.truncate(end)
+        f.flush()
+        os.fsync(f.fileno())
+    _fsync_directory(os.path.dirname(os.path.abspath(path)))
 
 
 class EventLog:
@@ -50,19 +126,9 @@ class EventLog:
         self.count += 1
 
     def replay(self):
-        if not os.path.exists(self.path):
-            return
-        with open(self.path, encoding="utf-8") as f:
-            lines = f.readlines()
-        for i, line in enumerate(lines):
-            if not line.strip():
-                continue
-            try:
-                event = json.loads(line)
-            except json.JSONDecodeError:
-                if i == len(lines) - 1:
-                    return  # torn final write after a crash: the event never happened
-                raise
+        """The committed events, in order. A torn tail is never applied; a corrupt committed line raises."""
+        events, _end, _tail = _scan(self.path)
+        for event in events:
             self.count += 1
             yield event
 
@@ -74,7 +140,9 @@ class EventLog:
         self.count = 0
 
     def close(self):
-        self._file.close()
+        """Close the file. Idempotent."""
+        if not self._file.closed:
+            self._file.close()
 
 
 class ColdStorage:
@@ -132,9 +200,15 @@ def compact(graph, directory):
 
 
 def open_brain(directory, clock=time.time, durable=True, half_life_days=30.0):
-    """Wake the brain up: load the last snapshot, then replay what happened after it."""
+    """Wake the brain up: load the last snapshot, then replay what happened after it.
+
+    A torn tail of the log is kept in ``events.jsonl.torn.<n>`` and cut off before anything is written; a corrupt
+    committed line raises ``CorruptLogError`` and leaves every file as it was."""
     os.makedirs(directory, exist_ok=True)
-    log = EventLog(os.path.join(directory, EVENTS), durable=durable)
+    path = os.path.join(directory, EVENTS)
+    events, end, tail = _scan(path)  # refuses corruption before any file is touched
+    _repair(path, end, tail)
+    log = EventLog(path, durable=durable)
     graph = Graph(log=None, clock=clock, half_life_days=half_life_days)
     try:
         snap_path = os.path.join(directory, SNAPSHOT)
@@ -145,7 +219,8 @@ def open_brain(directory, clock=time.time, durable=True, half_life_days=30.0):
             if type(fmt) is not int or fmt != SNAPSHOT_FORMAT:
                 raise ValueError(f"{snap_path}: unknown snapshot format {fmt!r} (this version reads {SNAPSHOT_FORMAT})")
             graph.load_snapshot(snap)
-        for event in log.replay():
+        for event in events:
+            log.count += 1
             if event.get("seq", graph.seq + 1) > graph.seq:
                 graph._apply(event)
     except Exception:

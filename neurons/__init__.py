@@ -23,10 +23,10 @@ from .privacy import mask
 from .query import query_graph
 from .knowledge import KnowledgeBrain, KnowledgeError
 from .trust import TrustBrain, TrustError
-from .store import ColdStorage, compact, open_brain
+from .store import ColdStorage, CorruptLogError, compact, open_brain
 
 __all__ = ["Graph", "open_brain", "compact", "ColdStorage", "mask", "edge_key", "ProtectedError", "ReferencedError",
            "FACT", "EPISODIC", "LEARNED", "LAYERS", "LEARNED_MIN", "LEARNED_MAX",
            "EpisodeBrain", "Vetoed", "EpisodeClosed", "AlreadySettled", "declare_constraint", "declare_signal",
            "constraints", "signals", "query_graph", "KnowledgeBrain", "KnowledgeError", "TrustBrain", "TrustError",
-           "__version__"]
+           "CorruptLogError", "__version__"]
