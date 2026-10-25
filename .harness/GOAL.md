@@ -1,181 +1,47 @@
-# Goal (T7): the admin API with fact reads, per brain, over HTTP
+# Automatic Trust Core (Brain-as-a-Service, no human in the loop)
 
-Serve a per-brain admin API under `/v1/brains/{brain}/admin/...`, behind its own token, through which a client
-declares facts, synapses, constraints (in the `constraint/v1` form) and signals, and reads facts, so a Node.js backend
-(ai-waiter-pro first) needs neither a Python seed script nor its own copy of the menu and the sommelier priors to call
-`suggest`.
+Move the trust ladder proven in `examples/baas_trial/` into the `neurons` core so a brain builds trusted knowledge from use and machine evidence alone, with no human review on the automatic path.
 
-Task type: feature. Base: main after PR #6 (f8b67d9, `neurons` 0.2.0, the T8 harness COMPLETE). Design sources:
-`docs/BRAIN_SERVER_DESIGN.md` (T7 in "Next tasks"; "What the use case supplies, and how": the admin API per brain
-with its own token; "Authentication": the brain token does not open the admin API and the admin token does not open
-the episode API; "Versioning": additive only within `/v1`), `docs/CONSTRAINT_CONTRACT.md` (`constraint/v1`: the
-check kinds, `engine`, `owner`, `on_fail`, ownership) as recorded in the T8 harness's PLAN.md ("Constraints on later
-tasks", 2026-10-17), and `waiter_brain/admin.py` as the pattern (one token, constant-time compare, 403 when none is
-configured, `{"error", "code"}`).
+Task type: feature (core + API surfaces) and measured re-run.
+Base: feat/live-brain-observability@228baf2.
+Design source: `docs/BRAIN_AS_A_SERVICE.md` revision 3, with the owner decisions of this session: (1a) knowledge with no independent evidence stays provisional and is served only behind a same-model verify gate (E0); (2) Anthropic is the only provider, so cross-family verification (E3) has no configured verifier pair and therefore counts as E0.
 
 ## Scope
 
 May change:
-- `neurons/server.py`: the admin routes, the admin token, their log lines and the CLI's `NEURONS_ADMIN_TOKEN`.
-  Standard library only. Everything the episode API does today keeps doing it, byte for byte on the wire.
-- `neurons/episodes.py` and `neurons/__init__.py`, additively, as the 0.3.0 library release: `declare_constraint`
-  takes the `constraint/v1` fields, `constraints` and `signals` become public, nothing existing changes meaning.
-- `pyproject.toml`, `neurons/__init__.py`: version 0.3.0 (a minor release: additive, nothing removed).
-- `neurons/README.md`, `neurons/CHANGELOG.md`, `README.md`, `clients/typescript/README.md`,
-  `docs/BRAIN_SERVER_DESIGN.md` ("Built so far" and the T7 row), `docs/PLATFORM.md` (status rows only),
-  `docs/CONSTRAINT_CONTRACT.md` (its status line only: what of it is built).
-- `tests/brain/` (new tests; `test_packaging.py` moves its expected version to 0.3.0 and may gain checks) and
-  `tests/server/` (new files; existing files may only gain tests). Python, standard library only.
-- `clients/typescript/`: `src/index.ts`, `test/`, `README.md`, `package.json` (version 0.3.0; no new dependencies).
-  `test/seed_cafe.py` goes: the end-to-end test seeds the café over HTTP, which is what T7 is for.
+- Add `neurons/trust.py` with a public `TrustBrain` facade and `TrustError`, exported additively from `neurons/__init__.py`. Standard library only, stored through the existing Graph and write-ahead persistence APIs (new node types only; no storage-format change).
+- Extend `neurons/server.py` and `neurons/mcp.py` additively with trust operations. Existing routes, tools, authentication and error meanings are unchanged.
+- Extend `clients/typescript/src/index.ts`, its tests and README with the trust operations.
+- Add `tests/brain/test_trust.py` and `tests/server/test_trust.py`.
+- Rewrite `examples/baas_trial/trial.py` (and `world.py` only where the catalogue must be declared through the core) so the trial drives the core trust API instead of its private policy; update `tests/brain/test_baas_trial.py` accordingly without weakening its assertions.
+- Update `docs/BRAIN_AS_A_SERVICE.md` (implementation status section), `neurons/README.md` and `neurons/CHANGELOG.md` (Unreleased).
 
 Must not change:
-- `neurons/graph.py`, `neurons/store.py`, `neurons/privacy.py`: byte-identical to Base. The admin API uses `Graph`'s
-  public methods (`add_node`, `add_edge`, `delete_node`, `delete_edge`, `set_props`, `unset_props`, `node`, `find`,
-  `out`, `inn`) and the public `neurons` names only; if it needs something else, that is a scope change (BLOCKED).
-- The library's existing behaviour: every Base test keeps passing, none is removed, renamed or weakened. A
-  `path_hits_record` constraint declared with 0.2.0 is evaluated exactly as before, and a brain directory written by
-  0.2.0 opens unchanged (the snapshot format stays 1).
-- `waiter_brain/`, `simulate.py`, `demo.py`, `requirements.txt`, `.claude/`, `.harness/dod.sh` and this file once
-  approved.
+- `KnowledgeBrain` behaviour, existing graph storage format, fact/constraint/preference semantics, `waiter_brain/`, `apps/console/` (the DEMO update is a later task), infrastructure, credentials, live brain directories.
+- Existing tests, except the authorised trial-test update above. Never remove or weaken a test to get green.
+- `.harness/active`, `.harness/.approved`, `approve.sh` (human only); this GOAL and dod after approval.
 
-## The contract this task fixes
+## Contract
 
-**Tokens.** The admin token comes from `NEURONS_ADMIN_TOKEN` (never a command-line argument; `make_server` takes
-it as the keyword `admin_token`), is printable ASCII, compared with `secrets.compare_digest`, never logged. Every
-route under `/v1/brains/{brain}/admin` takes the admin token and only it; every other route takes the brain token and
-only it (the wrong token of the two is a 401, exactly as a missing one). With no admin token configured, every admin
-route answers 403 `forbidden` while the episode routes serve as before; the health route stays a brain-token route.
-One brain, one process, one admin token: the admin token is the tenant's, since tenant isolation stays one brain and
-one token per tenant.
+`TrustBrain(graph)` operations (each also an HTTP route and an MCP tool; admin ones need the admin token):
+- `declare_key` (admin): key, fields, risk (`low|medium|grants|high`), grants flag, connector name or null, scope (`tenant|subject`), phrasing patterns, answer template, ttl days.
+- `ground_document` (admin): stores a source document by id and revision for E1 checks.
+- `capture`: key, condition values, answer, origin (`model|seed|connector`), subject, idempotent event id. Returns claim id and current state.
+- `evidence`: claim id, kind (`E0|E1|E2|E3|E4|E5`), idempotent event id, plus kind-specific payload. E1 is accepted only if the quote occurs verbatim in a grounded document and an independent second extraction yields the same condition set. E2 compares a connector value with the claim (mismatch withdraws). E3 counts as independent only for a configured verifier/generator family pair; none is configured in this task. E4 outcomes are accept/reject/reopen/escalate/correct with subject and weight. E5 is an optional admin override, never required.
+- `answer`: question text or key, plus context and subject. Returns exactly one of `trusted` (rendered template, claim id, evidence summary), `provisional` (answer the caller must pass through an E0 gate before serving), `clarify` (missing fields), `miss` (call the model, then `capture`), or `unknown`.
+- `stats`: claims by state, promotions by evidence basis, answers by decision.
 
-**Routes**, all under `A = /v1/brains/{brain}/admin`. Declaring is `PUT` by id and replaces what was there (the
-library's "declaring again replaces the rule"): the answer is `201` when the thing was created and `200` when it was
-replaced. Deleting is idempotent: `200 {"deleted": <id>, "existed": true|false}`. No admin route takes an
-`Idempotency-Key` (400 if sent), and reads take the brain's lock like the episode routes, with the same 503 budget.
+Policy (pure function of a claim's evidence, policy version and the clock, so replay gives identical states): low risk becomes trusted on one independent item (E1, E2, or bounded E3) plus enough weighted E4 accepts without negatives; medium needs E1 from the system of record or E2, plus E4; grants and high need E2 (E4 never promotes them); E0 and E4 alone never make a claim trusted; probation demotes on negatives; ttl expiry needs re-confirmation; an E2 mismatch withdraws. Subject-scoped claims never answer another subject.
 
-| Route | Body | Answer |
-|---|---|---|
-| `GET A/facts?type=&limit=` | | `200 {"facts": [fact...], "total": n}`: FACT-layer neurons, id order, at most `limit` (default 200, at most 1000); an unknown query parameter is a 400, as on the episode list |
-| `GET A/facts/{id}` | | `200` the fact with its FACT synapses: `{"id", "type", "layer", "props", "out": [{"rel", "dst", "weight", "props"}], "in": [{"src", "rel", "weight", "props"}]}`; 404 unless `id` is a FACT-layer neuron |
-| `PUT A/facts/{id}` | `{"type", "props"?}` | `201`/`200` the fact (`{"id", "type", "layer": "fact", "props"}`); `props` replaces the old ones; 409 `conflict` if `id` exists with another type or in another layer |
-| `DELETE A/facts/{id}?cascade=true` | | `200 {"deleted", "existed"}`; 409 `referenced` (synapses remain, no cascade) or `protected` (the library refuses: episode history, or an allergen still linked) |
-| `PUT A/facts/{src}/synapses/{rel}/{dst}` | `{"weight"?, "props"?}` | `201`/`200` the FACT synapse (`{"src", "rel", "dst", "layer": "fact", "weight", "props"}`); 422 `unknown_neuron` when an end is missing |
-| `DELETE A/facts/{src}/synapses/{rel}/{dst}` | | `200 {"deleted", "existed"}` |
-| `GET A/constraints` | | `200 {"constraints": [constraint...]}`, id order |
-| `GET A/constraints/{id}` | | `200` the constraint |
-| `PUT A/constraints/{id}` | `{"shape", "owner", "engine"?, "on_fail"?, ...the shape's fields}` | `201`/`200` the constraint as the list shows it; 403 `not_owner` (below) |
-| `DELETE A/constraints/{id}?owner=` | | `200 {"deleted", "existed"}`; 403 `not_owner`; 400 without `owner` |
-| `GET A/signals` | | `200 {"signals": [signal...]}`, id order |
-| `PUT A/signals/{id}` | `{"on", "relation", "delta", "src"?}` | `201`/`200` the signal (`{"id", "on", "relation", "delta", "src"}`); 422 `unknown_neuron` when a `committed` signal's `src` is missing |
-| `DELETE A/signals/{id}` | | `200 {"deleted", "existed"}` |
+## Acceptance Criteria
 
-Ids are the library's (`constraint:` and `signal:` are prefixed when missing; the answer carries the full id; `:`
-may be sent as `%3A`). `props` and synapse `weight` follow the library's rules (JSON-storable; a finite number).
+1. `neurons.TrustBrain` is public, standard-library-only, and `tests/brain/test_trust.py` proves every policy rule above, including: no promotion from E0/E4 alone, no E4 promotion for grants/high, E2 mismatch withdrawal, probation demotion, ttl re-confirmation, subject isolation, and deterministic replay after reopening the brain from disk.
+2. A no-human lifecycle test: declare catalogue, ground a document, capture, add machine evidence only, and reach `trusted` with zero E5 calls; a claim with no independent evidence is served only as `provisional`.
+3. `tests/server/test_trust.py` covers every HTTP route and MCP tool, brain-versus-admin token separation, validation errors, and idempotent event ids; existing brain and server suites still pass.
+4. The TypeScript SDK exposes the trust operations with tests; `npm --prefix clients/typescript test` passes.
+5. `examples/baas_trial/trial.py` contains no private trust policy and drives the core API; `tests/brain/test_baas_trial.py` passes offline and still asserts zero wrong trusted answers.
+6. Docs record what is implemented, what is not (E3 verifier, signed report-back, hard-rule wiring, storage redesign, DEMO), and that product readiness is not established.
 
-**Constraints, in the `constraint/v1` form.** A constraint is `{"id", "shape", "enforced", "owner", "engine",
-"on_fail", ...the shape's fields}`, every stored field passed through as given:
-- `shape` is one of `path`, `membership`, `compare`, `count`, `required`, `scope`, or 0.2.0's `path_hits_record`
-  (which is `path` with `expect: absent`). Any other value is a 400.
-- `path` carries `expect` (`absent`, `present` or `all_in`) and `paths`; `absent` also carries `record` (the record
-  kind whose mentions are the `against` set, as 0.2.0's `path_hits_record` does). The library validates these as it
-  validates `path_hits_record` today.
-- `engine` (a string, `constraint/v1` expected), `owner` (`usecase:<name>` or `tenant:<id>`; required when declaring
-  over HTTP) and `on_fail` (one outcome, or a map from moment `suggest`, `act`, `recheck` to an outcome; the outcomes
-  are the contract's: `handover`, `refuse`, `refuse_with_alternative`, `cancel`, `confirm`, `drop`, `flag`) are
-  accepted, stored and returned; a malformed one is a 400, never silently dropped. The other fields of a shape
-  (`against`, `values`, `allowed`, `left`, `op`, `right`, `set`, `min`, `max`, `ref`, `a`, `b`, `keys`, ...) pass
-  through unvalidated.
-- `enforced` says whether this brain's engine evaluates the rule: true for `path_hits_record` and `path` with
-  `expect: absent`, which the engine evaluates exactly as 0.2.0 evaluates `path_hits_record`; false for every other
-  kind, which is stored and listed but takes part in no veto until a later release evaluates it. The declare answer
-  and the list say so, so a client can never mistake a stored rule for an enforced one.
-- Ownership: a constraint whose stored `owner` is `usecase:<name>` is not changed or deleted by a `tenant:<id>`
-  actor: the `PUT`'s body `owner` and the `DELETE`'s `owner` query say who acts, and the answer is 403 `not_owner`,
-  with nothing written. A constraint declared with the 0.2.0 library has no owner; it counts as the use case's (not
-  the tenant's to remove). The brain enforces this on the owner the caller declares; with one admin token per brain,
-  the product's backend is what keeps a tenant from claiming to be the use case.
+## Non-Goals
 
-**Errors.** The 0.2.0 shape and table, with these rows added (codes never change meaning):
-
-| Status | `code` | When |
-|---|---|---|
-| 403 | `forbidden` | (existing) also: an admin route when `NEURONS_ADMIN_TOKEN` is unset |
-| 403 | `not_owner` | A `tenant:` actor changing or deleting a use case's constraint |
-| 409 | `conflict` | A fact declared under an id that exists with another type or in another layer, or a constraint/signal id that exists as another kind of neuron |
-| 409 | `referenced` | Deleting a fact that still has synapses, without `cascade=true` |
-| 409 | `protected` | The library refuses the delete (`ProtectedError`) |
-| 422 | `unknown_neuron` | (existing) also: a synapse end, or a `committed` signal's `src`, that is not a neuron |
-
-**Logs.** One JSON line per admin request too, on the same logger, `op` being `admin.<resource>.<verb>` (for
-example `admin.facts.declare`), `episode` null, and never a body, a prop value or either token.
-
-**Library 0.3.0** (public API, `neurons.__all__`), additive:
-- `declare_constraint(graph, id, paths=None, record=None, *, shape=None, **fields)`: with no `shape`, or
-  `path_hits_record`, exactly 0.2.0's call and storage; `shape="path"` takes `expect` and the fields above; the other
-  kinds take their fields. `engine`, `owner` and `on_fail` are validated for form and stored. Every stored field is
-  JSON-storable. Redeclaring replaces the whole rule (stale fields of the previous declaration are removed).
-- `constraints(graph)` returns every declared constraint, in id order, with all its stored fields plus `enforced`;
-  `signals(graph, on=None)` as today. Both exported from `neurons`.
-- `violations` and the recheck of commitments consider enforced constraints only; for a `path_hits_record` or
-  `path`/`absent` rule they behave as 0.2.0.
-
-**TypeScript client 0.3.0.** `BrainClient` takes an optional `adminToken`; the admin methods (`facts`, `fact`,
-`declareFact`, `deleteFact`, `declareSynapse`, `deleteSynapse`, `constraints`, `constraint`, `declareConstraint`,
-`deleteConstraint`, `signals`, `declareSignal`, `deleteSignal`) send it instead of the brain token and throw a
-`TypeError` when the client has none. They follow the existing retry rules: every admin call is safe to repeat
-(reads, `PUT` upserts, idempotent deletes), so each retries on 503, timeouts, connection errors and 408 like `suggest`
-does, with no `Idempotency-Key`. Types `Fact`, `Synapse`, `Constraint` and `Signal` are open objects like the rest.
-
-## Acceptance criteria
-
-- **AC1 Admin authentication.** With `NEURONS_ADMIN_TOKEN` unset every admin route answers 403 while the episode
-  routes keep serving; with it set, an admin route refuses the brain token and no token (401), an episode route and
-  health refuse the admin token (401), and only the right token of the two serves. The CLI refuses `--admin-token`
-  and the token never appears in a log line. Each is pinned by a Python test.
-- **AC2 Facts over HTTP.** A client declares neurons and FACT synapses, lists neurons by type (id order, `total`,
-  `limit`), reads one neuron with its FACT synapses in both directions, replaces a neuron's props, and deletes a
-  neuron or a synapse, through the routes above; each error row above is produced by at least one Python test, and a
-  refused request writes nothing to the event log. A `suggest` whose candidates and priors were built from
-  `GET A/facts/{id}` (the `pairs_with` synapses' weights) ranks as the library does.
-- **AC3 Constraints and signals over HTTP.** A `path`/`absent` constraint declared over HTTP vetoes a commit and a
-  candidate in an episode run over HTTP, exactly as the same rule declared in Python; `engine`, `owner` and `on_fail`
-  come back as sent; every other kind is stored, listed with `enforced: false` and takes part in no veto; shapes and
-  fields the contract doesn't name are 400; a tenant's change or delete of a use case's constraint is 403 `not_owner`
-  and writes nothing, while its own constraints it may replace and delete; signals of the three kinds are declared,
-  listed and deleted, and a close learns from the ones declared over HTTP. Declarations survive a restart of the
-  server on the same directory.
-- **AC4 Library 0.3.0.** `declare_constraint` with the new fields and `constraints` are tested in `tests/brain/`
-  (shapes, `enforced`, pass-through, validation, replacement removing stale fields, persistence through a snapshot and
-  a replay); every 0.2.0 test passes unchanged; `neurons/graph.py`, `store.py` and `privacy.py` are byte-identical to
-  Base; `constraints` and `signals` are in `neurons.__all__`; the version is 0.3.0 in `pyproject.toml` and
-  `neurons.__version__`; the CHANGELOG has a 0.3.0 section listing the admin API, the library additions and the client.
-- **AC5 TypeScript client.** The admin methods exist with the types above, unit tests with an injected fetch pin each
-  method's route, body, token and retry rule (including the `TypeError` without `adminToken` and that no
-  `Idempotency-Key` is sent); the end-to-end test starts `python -m neurons.server` on an empty directory, seeds the
-  café through the admin methods, builds the drinks' priors from `fact("cake:carrot")`, and runs the T8 visit on top
-  of that; `npm pack` still installs offline and imports; the client's README documents the admin methods.
-- **AC6 Docs.** `neurons/README.md` documents the admin token, the routes, the constraint form (`enforced`,
-  ownership), the new error rows, and no longer says seeding stays in Python; `docs/BRAIN_SERVER_DESIGN.md`'s
-  "Built so far" and T7 row say what 0.3.0 built and what it left out; `docs/PLATFORM.md`'s status rows and
-  `docs/CONSTRAINT_CONTRACT.md`'s status line say which part of the contract is built; the install lines point at
-  `v0.3.0`.
-
-## Non-goals
-
-- Evaluating the kinds beyond `path`/`absent` (`present`, `all_in`, `membership`, `compare`, `count`, `required`,
-  `scope`), the `on_fail` outcomes, `refuse_with_alternative`, the `as_of` input, structured verdicts, the learning
-  write policy, `violations()` failing closed on an unknown item: the engine of `constraint/v1` is a library task.
-  This task stores and returns the form; the brain's vetoes are what 0.2.0 vetoes.
-- Reading or editing LEARNED or EPISODIC neurons and synapses over HTTP, `PATCH` routes, cold storage, recall and
-  forget, the awareness report, the orchestrator: the waiter's admin routes beyond facts, constraints and signals.
-- A second (use case or operator) admin token, roles, or more than one tenant per brain.
-- Tasks, `advance`, `query` suggestions, `depends_on`, the resolution memory, the brain setup format (roadmap item
-  2), the MCP server (item 6), publishing the client to a registry, tagging `v0.3.0`, deploying: the human does the
-  tag after review.
-- Known issues, listed so they stay out of this task's diff:
-  - Learning overreacts: priors run from 0 to 1 while learned weights clamp at 5 (`LEARNED_MAX`).
-  - The `committed` signal adds to an item's score in every context, not only the one it was learned in.
-  - Suggestions never explore: the top-scored candidate always wins.
-  - `_known_key` in `neurons/server.py` reads the library's internal `keys` prop; it should become a library error
-    type in a later release. Not touched here.
+Storage redesign (SQLite/PostgreSQL), DEMO/console changes, cross-family verifier, signed report-back (HMAC), hard-rule (constraint) wiring into `answer`, the 1,000-item registry limit of `KnowledgeBrain`, releases or deployment. A live Anthropic re-run is done after the offline gate, capped at USD 1, and reported, but it is not part of dod.
