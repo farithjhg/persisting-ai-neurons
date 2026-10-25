@@ -6,7 +6,7 @@
   "reviews_per_week": 40,
   "setup": {
     "brain": "acme-returns",
-    "upload_requests": 77,
+    "upload_requests": 98,
     "fact_neurons": 21,
     "graph_stats": {
       "fact": {
@@ -14,29 +14,33 @@
         "edges": 45
       },
       "episodic": {
-        "nodes": 1,
+        "nodes": 19,
         "edges": 0
       }
     },
     "seed_claims_extracted": 6,
     "seed_claims_accepted_e1": 6,
     "seed_claims_rejected": 0,
-    "knowledge_items": 6
+    "seed_claims_dropped_by_trial": 0,
+    "knowledge_items": 6,
+    "trust_keys": 12
   },
+  "policy": "trust/1",
   "totals": {
-    "llm_calls": 372,
-    "input_tokens": 190571,
-    "output_tokens": 16471,
-    "dollars": 0.02729,
-    "brain_http_requests": 695,
-    "source_reads": 38,
-    "reviews": 1,
+    "llm_calls": 359,
+    "input_tokens": 183934,
+    "output_tokens": 14527,
+    "dollars": 0.02566,
+    "brain_http_requests": 3194,
+    "source_reads": 54,
+    "reviews": 0,
+    "captures_refused": 0,
     "baseline_llm_calls": 600,
-    "baseline_dollars_estimate": 0.0448
+    "baseline_dollars_estimate": 0.04276
   },
   "paths": {
     "llm": {
-      "answers": 93,
+      "answers": 81,
       "wrong": 0,
       "no_answer": 0
     },
@@ -51,7 +55,7 @@
       "no_answer": 0
     },
     "brain_provisional": {
-      "answers": 200,
+      "answers": 212,
       "wrong": 0,
       "no_answer": 0
     }
@@ -64,9 +68,9 @@
       "share_brain_provisional": 0.1867,
       "share_llm": 0.36,
       "share_llm_unrecognised": 0.1467,
-      "llm_calls": 54,
-      "dollars": 0.00394,
-      "baseline_dollars": 0.0056,
+      "llm_calls": 52,
+      "dollars": 0.00377,
+      "baseline_dollars": 0.00534,
       "wrong_answers": 0
     },
     {
@@ -76,9 +80,9 @@
       "share_brain_provisional": 0.2667,
       "share_llm": 0.2267,
       "share_llm_unrecognised": 0.1067,
-      "llm_calls": 47,
-      "dollars": 0.00341,
-      "baseline_dollars": 0.0056,
+      "llm_calls": 45,
+      "dollars": 0.00323,
+      "baseline_dollars": 0.00534,
       "wrong_answers": 1
     },
     {
@@ -88,9 +92,9 @@
       "share_brain_provisional": 0.3467,
       "share_llm": 0.1333,
       "share_llm_unrecognised": 0.1067,
-      "llm_calls": 46,
-      "dollars": 0.00323,
-      "baseline_dollars": 0.0056,
+      "llm_calls": 44,
+      "dollars": 0.003,
+      "baseline_dollars": 0.00534,
       "wrong_answers": 1
     },
     {
@@ -100,9 +104,9 @@
       "share_brain_provisional": 0.3467,
       "share_llm": 0.1333,
       "share_llm_unrecognised": 0.1467,
-      "llm_calls": 51,
-      "dollars": 0.00381,
-      "baseline_dollars": 0.0056,
+      "llm_calls": 47,
+      "dollars": 0.0034,
+      "baseline_dollars": 0.00534,
       "wrong_answers": 0
     },
     {
@@ -112,9 +116,9 @@
       "share_brain_provisional": 0.4667,
       "share_llm": 0.0533,
       "share_llm_unrecognised": 0.08,
-      "llm_calls": 46,
-      "dollars": 0.00352,
-      "baseline_dollars": 0.0056,
+      "llm_calls": 45,
+      "dollars": 0.0033,
+      "baseline_dollars": 0.00534,
       "wrong_answers": 0
     },
     {
@@ -125,32 +129,32 @@
       "share_llm": 0.0533,
       "share_llm_unrecognised": 0.08,
       "llm_calls": 42,
-      "dollars": 0.00285,
-      "baseline_dollars": 0.0056,
+      "dollars": 0.00283,
+      "baseline_dollars": 0.00534,
       "wrong_answers": 0
     },
     {
       "week": 7,
       "questions": 75,
       "share_brain_trusted": 0.5067,
-      "share_brain_provisional": 0.2267,
-      "share_llm": 0.1333,
+      "share_brain_provisional": 0.2933,
+      "share_llm": 0.0667,
       "share_llm_unrecognised": 0.1333,
-      "llm_calls": 37,
-      "dollars": 0.00274,
-      "baseline_dollars": 0.0056,
+      "llm_calls": 38,
+      "dollars": 0.00269,
+      "baseline_dollars": 0.00534,
       "wrong_answers": 0
     },
     {
       "week": 8,
       "questions": 75,
       "share_brain_trusted": 0.4,
-      "share_brain_provisional": 0.4,
-      "share_llm": 0.1467,
+      "share_brain_provisional": 0.4933,
+      "share_llm": 0.0533,
       "share_llm_unrecognised": 0.0533,
-      "llm_calls": 48,
-      "dollars": 0.00342,
-      "baseline_dollars": 0.0056,
+      "llm_calls": 45,
+      "dollars": 0.00308,
+      "baseline_dollars": 0.00534,
       "wrong_answers": 0
     }
   ],
@@ -159,51 +163,69 @@
     "trusted_now": 12,
     "ever_trusted": 12,
     "ever_trusted_learned": 11,
+    "ever_trusted_model_proposed": 11,
     "ever_trusted_seed": 1,
     "wrong_ever_trusted": 0,
-    "withdrawn": 1,
-    "promotions": 23,
+    "withdrawn": 0,
+    "promotions": 12,
     "promotions_with_human_review": 0,
     "promotions_from_use": 0,
     "state_counts": {
-      "provisional": 25,
-      "trusted": 12,
-      "withdrawn": 1,
-      "observed": 6
+      "observed": 8,
+      "provisional": 24,
+      "trusted": 12
     },
     "reasons": {
-      "grants key: E2/E5": 12,
-      "ttl re-confirmed by E2": 11
+      "E2": 12
     }
   },
   "last_two_weeks": {
     "questions": 150,
     "share_brain_trusted": 0.4533,
-    "share_brain_provisional": 0.3133,
-    "share_llm": 0.14,
+    "share_brain_provisional": 0.3933,
+    "share_llm": 0.06,
     "share_llm_unrecognised": 0.0933,
     "learned_trusted_share": 0.38,
     "trusted_share_by_basis": {
-      "source of record (E2)": 0.4533
+      "E2": 0.4533
+    }
+  },
+  "trust_stats": {
+    "policy": "trust/1",
+    "keys": 12,
+    "documents": 1,
+    "claims": {
+      "observed": 8,
+      "provisional": 24,
+      "trusted": 12
+    },
+    "promotions": {
+      "E2": 12
+    },
+    "answers": {
+      "miss": 80,
+      "provisional": 213,
+      "trusted": 243,
+      "unknown": 64
     }
   },
   "events": [
     {
       "input_tokens": 269,
-      "output_tokens": 695,
-      "dollars": 0.0003744,
+      "output_tokens": 663,
+      "dollars": 0.0003584,
       "event": "seed extraction"
     }
   ],
   "validation": [
     {
       "check": "Brain serves without the model (G4/K1 mechanism)",
-      "value": "243 of 600 answers from trusted Brain knowledge; 372 model calls vs 600 baseline",
+      "value": "243 of 600 answers from trusted Brain knowledge; 359 model calls vs 600 baseline",
       "verdict": "PASS"
     },
     {
       "check": "Trusted answers no worse than the model (G1/K3)",
-      "value": "trusted wrong 0/243 [0.0, 0.0156]; model wrong 2/157 [0.0035, 0.0453]",
+      "value": "trusted wrong 0/243 [0.0, 0.0156]; model wrong 2/145 [0.0038, 0.0489]",
       "verdict": "PASS"
     },
     {
@@ -213,17 +235,17 @@
     },
     {
       "check": "Learning from use, not only seed or source reads (G2/K2, CH-3.1)",
-      "value": "0 of 23 promotions needed customer outcomes (E4); traffic share served by use-promoted claims in the last two weeks 0.0%; by basis {'source of record (E2)': 0.4533}",
+      "value": "0 of 12 promotions needed customer outcomes (E4); traffic share served by use-promoted claims in the last two weeks 0.0%; by basis {'E2': 0.4533}",
       "verdict": "FAIL"
     },
     {
       "check": "Promotion without a human bottleneck (G2 >= 50% automatic, CH-3.2)",
-      "value": "23 of 23 promotions without human review",
+      "value": "12 of 12 promotions without human review",
       "verdict": "PASS"
     },
     {
       "check": "Token cost below baseline (K1, token term only)",
-      "value": "$0.02729 actual vs $0.0448 estimated model-only baseline",
+      "value": "$0.02566 actual vs $0.04276 estimated model-only baseline",
       "verdict": "PASS"
     }
   ]

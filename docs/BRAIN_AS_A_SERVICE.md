@@ -86,6 +86,8 @@ All results are offline unless marked live.
 | TypeScript client | 44 pass, including an end-to-end run against a real server |
 | Offline trial, fake model, 600 questions | 243 trusted answers, 0 wrong; 358 model calls against a 600-call baseline |
 | Offline trial promotions | 12, all from source reads (E2); 0 needed human review; 0 needed customer outcomes |
+| **Live** trial, Claude Haiku 5.5, 600 questions, 2026-10-25 | 243 trusted answers, 0 wrong; 359 model calls against a 600-call baseline; cost $0.02566 |
+| **Live** trial promotions | 12, all from source reads (E2); 0 needed human review; 0 needed customer outcomes |
 
 The offline trial still **fails** the design's learning-from-use check: no claim became trusted because of customer
 outcomes. Every promotion came from a source read. Customer outcomes only add to an independent item. In this run 12
@@ -102,8 +104,11 @@ many customers accept it (owner decision 1a); only the optional E5 approval or a
 independent item. The trial's zero human reviews is close to guaranteed by construction, because its reviewer only
 spot-checks trusted claims on keys without a connector and none became trusted. In the trial, the E1 second extraction
 is looked up by the first extraction's key and conditions, so the core really checks only the quote and the answer.
-The live run reported in `examples/baas_trial/results` used the trial's earlier private policy, not this core. A live
-run on the core has not been done.
+The live run on the core used Claude Haiku 5.5 with the same simulated customers, connector and reviewer. It matches
+the offline run: no wrong trusted answer, and the same learning-from-use FAIL. The model itself answered 2 of 145
+questions wrong, both in phrasings the catalogue does not recognise. These figures come from one run of 600 questions
+in a simulated world, so they show the mechanics and the cost of this setup, not accuracy on real traffic. The earlier
+live report of 2026-10-24, made with the trial's private policy, remains in git history (commit `8b1c341`).
 
 Unverified: deployment, sustained load, restore drills, and evaluation on real customer data.
 
