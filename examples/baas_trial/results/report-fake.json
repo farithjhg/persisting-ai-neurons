@@ -21,6 +21,7 @@
     "seed_claims_extracted": 6,
     "seed_claims_accepted_e1": 6,
     "seed_claims_rejected": 0,
+    "seed_claims_dropped_by_trial": 0,
     "knowledge_items": 6,
     "trust_keys": 12
   },
@@ -162,6 +163,7 @@
     "trusted_now": 12,
     "ever_trusted": 12,
     "ever_trusted_learned": 11,
+    "ever_trusted_model_proposed": 11,
     "ever_trusted_seed": 1,
     "wrong_ever_trusted": 0,
     "withdrawn": 0,

@@ -9,7 +9,7 @@ Simulated customers, outcomes, connector and reviewer; real Brain server over HT
 | Brain | `acme-returns` (disposable `neurons` server) |
 | FACT neurons created | 21 |
 | Graph nodes / edges | {'fact': {'nodes': 21, 'edges': 45}, 'episodic': {'nodes': 19, 'edges': 0}} |
-| Seed claims extracted by the model / accepted with E1 fidelity / rejected | 6 / 6 / 0 |
+| Seed claims extracted by the model / accepted by the core (E1) / refused by the core / dropped by the trial (no second extraction) | 6 / 6 / 0 / 0 |
 | Upload HTTP requests | 98 |
 
 ## 2. LLM versus Brain access
@@ -38,7 +38,7 @@ Model calls 358 (baseline 600); tokens 250800 in / 3732 out; cost $0.02695 (base
 
 ## 4. Claims and promotions
 
-Claims 44; states {'observed': 8, 'provisional': 24, 'trusted': 12}; ever trusted 12 (1 seed, 11 learned); promotions 12 (0 from customer outcomes, 0 needed human review); reasons {'E2': 12}; withdrawn 0.
+Claims 44; states {'observed': 8, 'provisional': 24, 'trusted': 12}; ever trusted 12 (1 seed, 11 model-proposed); promotions 12 (0 from customer outcomes, 0 needed human review); reasons {'E2': 12}; withdrawn 0.
 
 ## 5. Design validation
 

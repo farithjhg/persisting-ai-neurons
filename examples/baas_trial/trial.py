@@ -226,12 +226,14 @@ class Trial:
         # The independent second extraction for E1: a rule-based parser, not the model that proposed the claim.
         second = {(key, json.dumps(when, sort_keys=True)): (when, answer)
                   for key, when, answer, _line in world.parse_seed(world.SEED_DOCUMENT)}
-        accepted, rejected = 0, 0
+        accepted, rejected, dropped = 0, 0, 0
         for row in extracted.get("claims", []):
             key, when, quote, answer = row.get("key"), row.get("when"), row.get("quote"), row.get("answer")
             match = second.get((key, json.dumps(when, sort_keys=True))) if isinstance(when, dict) else None
+            # A row the second extractor cannot match (looked up by the first extraction's own key and conditions, so
+            # the core then checks the quote and the answer) never reaches the core: counted apart from its refusals.
             if key not in world.CATALOGUE or match is None or answer is None or not isinstance(quote, str):
-                rejected += 1
+                dropped += 1
                 continue
             claim = self._capture(key, when, answer, "seed", "tenant-seed", 1.0)
             grounding = {"document": "faq", "quote": quote.strip(), "conditions": match[0], "answer": match[1]}
@@ -246,6 +248,7 @@ class Trial:
         self.setup = {"brain": NAME, "upload_requests": self.brain.requests - started, "fact_neurons": facts["total"],
                       "graph_stats": stats, "seed_claims_extracted": len(extracted.get("claims", [])),
                       "seed_claims_accepted_e1": accepted, "seed_claims_rejected": rejected,
+                      "seed_claims_dropped_by_trial": dropped,
                       "knowledge_items": len(self.claims), "trust_keys": len(world.CATALOGUE)}
         return self.setup
 
@@ -441,7 +444,8 @@ class Trial:
             "paths": by_path, "weeks": weeks,
             "claims": {"total": len(self.claims), "trusted_now": trust["claims"].get("trusted", 0),
                        "ever_trusted": len(trusted),
-                       "ever_trusted_learned": sum(views[c]["origin"] == "model" for c in trusted),
+                       "ever_trusted_learned": sum(views[c]["origin"] == "model" for c in trusted),  # kept for old readers
+                       "ever_trusted_model_proposed": sum(views[c]["origin"] == "model" for c in trusted),
                        "ever_trusted_seed": sum(views[c]["origin"] == "seed" for c in trusted),
                        "wrong_ever_trusted": sum(not _same(world.truth(info[c]["key"], info[c]["conditions"]), info[c]["answer"])
                                                  for c in trusted),
@@ -518,7 +522,7 @@ def markdown(report):
              f"| Brain | `{s['brain']}` (disposable `neurons` server) |",
              f"| FACT neurons created | {s['fact_neurons']} |",
              f"| Graph nodes / edges | {s['graph_stats']} |",
-             f"| Seed claims extracted by the model / accepted with E1 fidelity / rejected | {s['seed_claims_extracted']} / {s['seed_claims_accepted_e1']} / {s['seed_claims_rejected']} |",
+             f"| Seed claims extracted by the model / accepted by the core (E1) / refused by the core / dropped by the trial (no second extraction) | {s['seed_claims_extracted']} / {s['seed_claims_accepted_e1']} / {s['seed_claims_rejected']} / {s['seed_claims_dropped_by_trial']} |",
              f"| Upload HTTP requests | {s['upload_requests']} |", "",
              "## 2. LLM versus Brain access", "",
              "| Path | Answers | Wrong | No answer |", "|---|---|---|---|"]
@@ -531,7 +535,7 @@ def markdown(report):
     lines += [f"| {w['week']} | {w['questions']} | {w['share_brain_trusted']:.0%} | {w['share_brain_provisional']:.0%} | {w['share_llm']:.0%} | "
               f"{w['share_llm_unrecognised']:.0%} | {w['llm_calls']} | ${w['dollars']} | ${w['baseline_dollars']} | {w['wrong_answers']} |" for w in report["weeks"]]
     lines += ["", "## 4. Claims and promotions", "", f"Claims {c['total']}; states {c['state_counts']}; ever trusted {c['ever_trusted']} "
-              f"({c['ever_trusted_seed']} seed, {c['ever_trusted_learned']} learned); promotions {c['promotions']} "
+              f"({c['ever_trusted_seed']} seed, {c['ever_trusted_model_proposed']} model-proposed); promotions {c['promotions']} "
               f"({c['promotions_from_use']} from customer outcomes, {c['promotions_with_human_review']} needed human review); reasons {c['reasons']}; withdrawn {c['withdrawn']}.", "",
               "## 5. Design validation", "", "| Check | Measured | Verdict |", "|---|---|---|"]
     lines += [f"| {v['check']} | {v['value']} | {v['verdict']} |" for v in report["validation"]]

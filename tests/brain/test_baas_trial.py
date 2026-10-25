@@ -24,6 +24,7 @@ class BaasTrialTest(unittest.TestCase):
         self.assertEqual(setup["fact_neurons"], keys + values + 1)
         self.assertEqual(setup["seed_claims_accepted_e1"], len(world.SEED_ROWS))
         self.assertEqual(setup["seed_claims_rejected"], 0)
+        self.assertEqual(setup["seed_claims_dropped_by_trial"], 0)
         self.assertEqual(setup["trust_keys"], keys)
 
     def test_brain_takes_over_repeated_questions_without_trusting_a_wrong_model_answer(self):
@@ -55,7 +56,21 @@ class BaasTrialTest(unittest.TestCase):
 
         setup, _report = self.run_trial(WrongExtraction(), questions=1)
         self.assertEqual(setup["seed_claims_accepted_e1"], len(world.SEED_ROWS) - 1)
-        self.assertEqual(setup["seed_claims_rejected"], 1)
+        self.assertEqual(setup["seed_claims_rejected"], 1)  # refused by the core, not dropped by the trial
+        self.assertEqual(setup["seed_claims_dropped_by_trial"], 0)
+
+    def test_a_seed_row_without_a_second_extraction_is_dropped_by_the_trial(self):
+        class UnknownRow(FakeModel):
+            def _complete(self, system, user, output_limit):
+                text, usage = super()._complete(system, user, output_limit)
+                if '"extract"' in user:
+                    text = text.replace('"country": "ES", "category": "standard"', '"country": "PT", "category": "standard"', 1)
+                return text, usage
+
+        setup, _report = self.run_trial(UnknownRow(), questions=1)
+        self.assertEqual(setup["seed_claims_dropped_by_trial"], 1)  # never reached the core
+        self.assertEqual(setup["seed_claims_rejected"], 0)
+        self.assertEqual(setup["seed_claims_accepted_e1"], len(world.SEED_ROWS) - 1)
 
     def test_the_trial_owns_no_trust_policy(self):
         source = inspect.getsource(trial_module)

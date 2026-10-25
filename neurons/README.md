@@ -128,6 +128,45 @@ compact(disk, directory)                                   # snapshot.json now s
 disk.log.close()
 ```
 
+## Automatic trust (unreleased)
+
+`TrustBrain(graph)` builds trusted, condition-scoped answers from use and machine evidence alone, with no human on
+the automatic path (policy `trust/1`, design in [BRAIN_AS_A_SERVICE.md](../docs/BRAIN_AS_A_SERVICE.md), sections 6
+and 7):
+
+```python
+from neurons import TrustBrain, open_brain
+
+trust = TrustBrain(open_brain("./brain"))
+trust.declare_key("shipping.days", fields=["country"], risk="low", patterns=["how long does delivery take"],
+                  template="Delivery to {country} takes {answer} days.")
+trust.ground_document("faq", revision="1", text="| shipping.days | country=ES | 2 |")
+claim = trust.capture("shipping.days", conditions={"country": "ES"}, answer=2, origin="model",
+                      subject="customer-1", event_id="c-1")["id"]
+trust.evidence(claim, kind="E1", event_id="g-1", subject="extractor", document="faq",
+               quote="| shipping.days | country=ES | 2 |", conditions={"country": "ES"}, answer=2)
+# ... three verified customers accept it (E4 with weight=1.0; the default weight is 0.25); seven days later:
+trust.answer(subject="customer-9", question="How long does delivery take?", context={"country": "ES"})
+# {"decision": "trusted", "text": "Delivery to ES takes 2 days.", ...}
+```
+
+- `answer` returns exactly one of `trusted`, `provisional` (run your own verify step, E0, before serving), `clarify`,
+  `miss` (call the model, then `capture`) or `unknown`.
+- Evidence kinds: E0 same-model verification, E1 grounding in a document, E2 a source-of-record read, E3
+  cross-family verification (independent only for a configured verifier pair), E4 customer outcomes, E5 an optional
+  admin review. E0 and E4 alone never make a claim trusted.
+- Every write takes an event id and is idempotent. States are recomputed from the stored evidence and the clock, so a
+  restart gives the same answers.
+- Personal data is refused with `TrustError` code `personal_data`. Answers, quotes and source values are checked for
+  email, phone and card numbers. Subjects, event ids and condition values are checked for email addresses only.
+- Over HTTP: `POST /v1/brains/{brain}/trust/(capture|evidence|answer|claim)`, `GET /v1/brains/{brain}/trust/stats`,
+  and the admin routes `POST /v1/brains/{brain}/admin/trust/(keys|documents|evidence)`. MCP has the same tools and the
+  TypeScript client the same methods.
+
+What is not built yet, including authenticated evidence, hard constraints in `answer`, storage recovery and
+single-writer locking, erasure and operations, is listed in the design's implementation status. Product readiness is
+not established.
+
 ## Concepts
 
 - **Neurons and synapses** in three layers. `FACT` is curated by the use case and never learned. `EPISODIC` is what

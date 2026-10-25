@@ -9,6 +9,14 @@ The admin API over HTTP, fact reads, and constraints in the `constraint/v1` form
 public API, HTTP API or on-disk format changes.
 
 ### Added
+- Unreleased automatic trust core: public `TrustBrain` and `TrustError` (policy `trust/1`, standard library only).
+  Catalogue keys, grounded documents and claims are EPISODIC nodes in the existing write-ahead log; the storage format
+  is unchanged. Operations `declare_key`, `ground_document`, `capture`, `evidence` (E0-E5, idempotent event ids),
+  `answer`, `claim` and `stats`, over HTTP (`/trust/...`, admin `/admin/trust/...`), MCP (`brain_trust_*`) and the
+  TypeScript client. E1 grounding needs a verbatim quote stating whole values and an agreeing second extraction; every
+  independent item expires with the key's ttl; personal data is refused (`personal_data`, HTTP 422). The Brain-as-a-
+  Service trial now drives this core. No release, version bump or production-readiness claim: see the implementation
+  status in [BRAIN_AS_A_SERVICE.md](../docs/BRAIN_AS_A_SERVICE.md).
 - Unreleased knowledge-reuse pilot: public `KnowledgeBrain` and `KnowledgeError`, candidate observation, explicit administrative publication/revocation, subject/tenant scope, pinned provenance/dependencies, expiry/conflict refusal, persisted episode context, and authority-independent feedback. Resolution returns `answer`, `refresh`, `clarify` or `reason` with no core model/network calls. Additive HTTP/MCP operations and typed TypeScript client methods preserve existing episode/fact APIs and storage format. See [the contract/readiness report](../docs/KNOWLEDGE_REUSE.md); no version bump, release or production-readiness claim.
 - Offline returns acquisition/evaluation fixtures and a console returns/waiter reuse workspace with simulated sources, real Brain operations, measured counters, optional targeted feedback, preserving process restart and confirmed isolated reset. All five knowledge operations join the existing API Explorer and generated contracts. Live economic evaluation remains unrun and compatibility exceptions remain explicitly documented.
 - The admin API in `neurons/server.py`, under `/v1/brains/{brain}/admin`, behind its own token from
