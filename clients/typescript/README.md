@@ -130,8 +130,8 @@ trusted product backends: `subject` is a pseudonymous id from your authenticatio
 
 Call `answerTrust` before your model. `trusted` carries the rendered `text`. `provisional` means you must run your
 own verify step (E0) before serving `claim.answer`. On `miss`, call the model and `captureTrust` its answer. `clarify`
-lists missing fields, and `unknown` means no single key matched. `TrustEvidence` is a union by `kind`. E3 counts as
-independent only for a verifier pair the server configures, and none is configured by default.
+lists missing fields, and `unknown` means no single key matched. `TrustEvidence` is a union by `kind`. The HTTP server
+configures no verifier pair and has no option for one, so E3 never counts as independent evidence over HTTP.
 
 Every write carries your `eventId`, so a retry with the same body is replayed, never applied twice. All methods retry
 like reads and send no `Idempotency-Key`. Personal data in an answer, quote or source value is refused with status 422

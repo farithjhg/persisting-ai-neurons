@@ -123,7 +123,7 @@ test("trust routes carry bodies, credentials and event ids without header keys",
   const { c } = client(fetch, { brain: "tenant / one", adminToken: "admin" });
   await c.declareTrustKey("shipping.days", { fields: ["country"], risk: "grants", connector: "orders", patterns: ["when"], ttlDays: 10 });
   await c.groundTrustDocument("faq / 1", { revision: "r1", text: "| x |", sourceOfRecord: true });
-  await c.captureTrust("shipping.days", { conditions: { country: "ES" }, answer: 2, origin: "model", subject: "alice", eventId: "c/1" });
+  await c.captureTrust("shipping.days", { conditions: { country: "ES" }, answer: 2, origin: "model", subject: "alice", eventId: "c/1", weight: 0.5 });
   await c.trustEvidence("trust:claim:1", { kind: "E4", outcome: "accept", weight: 0.5 }, { eventId: "e/1", subject: "bob" });
   await c.answerTrust({ subject: "zoe", question: "when", context: { country: "ES" } });
   await c.trustClaim("trust:claim:1", { subject: "zoe" });
@@ -138,7 +138,7 @@ test("trust routes carry bodies, credentials and event ids without header keys",
   assert.deepEqual(calls.map((call) => call.body), [
     { key: "shipping.days", fields: ["country"], risk: "grants", connector: "orders", patterns: ["when"], ttl_days: 10 },
     { id: "faq / 1", revision: "r1", text: "| x |", source_of_record: true },
-    { key: "shipping.days", conditions: { country: "ES" }, answer: 2, origin: "model", subject: "alice", event_id: "c/1" },
+    { key: "shipping.days", conditions: { country: "ES" }, answer: 2, origin: "model", subject: "alice", event_id: "c/1", weight: 0.5 },
     { kind: "E4", outcome: "accept", weight: 0.5, id: "trust:claim:1", event_id: "e/1", subject: "bob" },
     { subject: "zoe", question: "when", context: { country: "ES" } },
     { id: "trust:claim:1", subject: "zoe" }, undefined,
@@ -153,7 +153,11 @@ test("trust writes retry lost replies with identical bodies, never retry refusal
   const operations = [
     (c: BrainClient) => c.captureTrust("k", { conditions: { a: "x" }, answer: 1, origin: "model", subject: "s", eventId: "e" }),
     (c: BrainClient) => c.trustEvidence("id", { kind: "E0", verdict: "pass" }, { eventId: "e", subject: "s" }),
+    (c: BrainClient) => c.answerTrust({ subject: "s", key: "k", context: { a: "x" } }),
+    (c: BrainClient) => c.trustClaim("id", { subject: "s" }),
+    (c: BrainClient) => c.trustStats(),
     (c: BrainClient) => c.declareTrustKey("k", { fields: ["a"], risk: "low" }),
+    (c: BrainClient) => c.groundTrustDocument("d", { revision: "1", text: "x" }),
     (c: BrainClient) => c.adminTrustEvidence("id", { kind: "E5", decision: "reject" }, { eventId: "e", subject: "s" }),
   ];
   for (const operation of operations) {
@@ -171,6 +175,12 @@ test("trust writes retry lost replies with identical bodies, never retry refusal
   const { c } = client(snapshot.fetch, { sleep: async () => { conditions.country = "FR"; } });
   await c.captureTrust("k", { conditions, answer: 1, origin: "model", subject: "s", eventId: "e" });
   assert.deepEqual(snapshot.calls[0]?.body, snapshot.calls[1]?.body);
+  const extraction = { country: "ES" };
+  const grounding = scripted(new Error("lost reply"), { status: 200, body: {} });
+  const second = client(grounding.fetch, { sleep: async () => { extraction.country = "FR"; } }).c;
+  await second.trustEvidence("id", { kind: "E1", document: "faq", quote: "| x | country=ES | 2 |", conditions: extraction, answer: 2 },
+    { eventId: "g", subject: "extractor" });
+  assert.deepEqual(grounding.calls[0]?.body, grounding.calls[1]?.body);
   const empty = scripted();
   const withoutAdmin = client(empty.fetch).c;
   await assert.rejects(withoutAdmin.declareTrustKey("k", { fields: [], risk: "low" }), TypeError);
