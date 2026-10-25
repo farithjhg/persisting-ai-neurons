@@ -1,47 +1,54 @@
-# Automatic Trust Core (Brain-as-a-Service, no human in the loop)
+# Storage Integrity (torn log tail and single-writer ownership)
 
-Move the trust ladder proven in `examples/baas_trial/` into the `neurons` core so a brain builds trusted knowledge from use and machine evidence alone, with no human review on the automatic path.
+Make a brain directory safe against a crash mid-write and against a second writer, so that no acknowledged write is lost and a brain never becomes unopenable, without changing the on-disk format.
 
-Task type: feature (core + API surfaces) and measured re-run.
-Base: feat/live-brain-observability@228baf2.
-Design source: `docs/BRAIN_AS_A_SERVICE.md` revision 3, with the owner decisions of this session: (1a) knowledge with no independent evidence stays provisional and is served only behind a same-model verify gate (E0); (2) Anthropic is the only provider, so cross-family verification (E3) has no configured verifier pair and therefore counts as E0.
+Task type: bug fix (two data-loss defects in `neurons/store.py`) with a bounded fault test.
+Base: feat/live-brain-observability@9f16f6c (trust core COMPLETE; `neurons/store.py` and its tests are identical to e2d2908, where the probes were first run).
+Phase: storage integrity, the first production-readiness phase after the automatic trust core (owner-approved phased plan). Evidence boundaries, erasure, operations and the readiness command are later phases with their own contracts.
+
+## Defects (reproduced on Base with disposable temp-dir probes, 2026-10-25)
+
+1. **Torn final line is skipped but never truncated.** `EventLog.replay` ignores an unparsable final line, but `open_brain` opened the log in append mode first, so the next event is written onto the end of the torn bytes. Reproduction: write node `n:1`; append `{"seq":` to `events.jsonl`; reopen; write node `n:2` (the write returns, so it is acknowledged); reopen: `n:2` is gone. Write `n:3` and `n:4`; reopen: `JSONDecodeError: Expecting ',' delimiter: line 2 column 1`, and the brain refuses to open.
+2. **No single-writer ownership.** Two `open_brain()` calls on one directory both write. Reproduction: process A opens and writes `a:1` (seq 1); process B opens the same directory and writes `b:1` (seq 2); A writes `a:2` (seq 2 again). On disk: seq 1, 2, 2. On reopen `a:2` is lost because its seq is not above the replayed seq. Two opens in one process behave the same. ECS `desired_count = 1` with `deployment_maximum_percent = 100` only mitigates this; the storage layer has no lock.
 
 ## Scope
 
 May change:
-- Add `neurons/trust.py` with a public `TrustBrain` facade and `TrustError`, exported additively from `neurons/__init__.py`. Standard library only, stored through the existing Graph and write-ahead persistence APIs (new node types only; no storage-format change).
-- Extend `neurons/server.py` and `neurons/mcp.py` additively with trust operations. Existing routes, tools, authentication and error meanings are unchanged.
-- Extend `clients/typescript/src/index.ts`, its tests and README with the trust operations.
-- Add `tests/brain/test_trust.py` and `tests/server/test_trust.py`.
-- Rewrite `examples/baas_trial/trial.py` (and `world.py` only where the catalogue must be declared through the core) so the trial drives the core trust API instead of its private policy; update `tests/brain/test_baas_trial.py` accordingly without weakening its assertions.
-- Update `docs/BRAIN_AS_A_SERVICE.md` (implementation status section), `neurons/README.md` and `neurons/CHANGELOG.md` (Unreleased).
+- `neurons/store.py`: torn-tail repair, a named corruption error, an exclusive directory lock.
+- `neurons/__init__.py`: export `BrainLockedError` and `CorruptLogError` additively.
+- `neurons/server.py` and `neurons/mcp.py`: only their `main()` functions, to turn `BrainLockedError` into a one-line error and a non-zero exit.
+- New tests: `tests/brain/test_store_integrity.py`, `tests/brain/test_store_lock.py`, `tests/brain/test_store_faults.py` (with a non-test helper such as `tests/brain/fault_child.py`), `tests/server/test_durable.py`.
+- `tests/server/support.py`: an additive `durable` keyword on `Running`, default `False`, so every existing caller is unchanged.
+- Docs: `neurons/README.md` (persistence section), `neurons/CHANGELOG.md` (unreleased), `docs/DEPLOY_AWS.md` (EFS lock note).
 
 Must not change:
-- `KnowledgeBrain` behaviour, existing graph storage format, fact/constraint/preference semantics, `waiter_brain/`, `apps/console/` (the DEMO update is a later task), infrastructure, credentials, live brain directories.
-- Existing tests, except the authorised trial-test update above. Never remove or weaken a test to get green.
-- `.harness/active`, `.harness/.approved`, `approve.sh` (human only); this GOAL and dod after approval.
+- The on-disk data format: event lines in `events.jsonl` (same keys, one JSON object per line, written in text mode as today, so CRLF on Windows and LF on POSIX), `snapshot.json` (format 1, same keys), `archive/`. Only new sidecar files are allowed: one lock file and the forensic copies of torn tails. Older code ignores both.
+- `Graph` semantics, `compact`, `ColdStorage`, `KnowledgeBrain`, `TrustBrain`, `EpisodeBrain`, `waiter_brain/`, `apps/console/`, `.harness/next/`, `infra/`, `Dockerfile`, credentials, live brain directories.
+- Existing tests. Never remove, skip or weaken one. `tests/brain/test_store.py` and `tests/test_graph.py` must pass unchanged, including their `assertRaises(json.JSONDecodeError)` for mid-file corruption.
+- `.harness/active`, `.harness/.approved`, `approve.sh` (human only); this GOAL and dod.sh after approval.
 
 ## Contract
 
-`TrustBrain(graph)` operations (each also an HTTP route and an MCP tool; admin ones need the admin token):
-- `declare_key` (admin): key, fields, risk (`low|medium|grants|high`), grants flag, connector name or null, scope (`tenant|subject`), phrasing patterns, answer template, ttl days.
-- `ground_document` (admin): stores a source document by id and revision for E1 checks.
-- `capture`: key, condition values, answer, origin (`model|seed|connector`), subject, idempotent event id. Returns claim id and current state.
-- `evidence`: claim id, kind (`E0|E1|E2|E3|E4|E5`), idempotent event id, plus kind-specific payload. E1 is accepted only if the quote occurs verbatim in a grounded document and an independent second extraction yields the same condition set. E2 compares a connector value with the claim (mismatch withdraws). E3 counts as independent only for a configured verifier/generator family pair; none is configured in this task. E4 outcomes are accept/reject/reopen/escalate/correct with subject and weight. E5 is an optional admin override, never required.
-- `answer`: question text or key, plus context and subject. Returns exactly one of `trusted` (rendered template, claim id, evidence summary), `provisional` (answer the caller must pass through an E0 gate before serving), `clarify` (missing fields), `miss` (call the model, then `capture`), or `unknown`.
-- `stats`: claims by state, promotions by evidence basis, answers by decision.
-
-Policy (pure function of a claim's evidence, policy version and the clock, so replay gives identical states): low risk becomes trusted on one independent item (E1, E2, or bounded E3) plus enough weighted E4 accepts without negatives; medium needs E1 from the system of record or E2, plus E4; grants and high need E2 (E4 never promotes them); E0 and E4 alone never make a claim trusted; probation demotes on negatives; ttl expiry needs re-confirmation; an E2 mismatch withdraws. Subject-scoped claims never answer another subject.
+- **Committed line.** A line of `events.jsonl` is committed only when it ends with a newline (`\n`). Bytes after the last newline are a torn tail: never applied, whether or not they parse. An append only returns after its whole line, newline included, is written (and fsync'd when `durable=True`), so every acknowledged write is a committed line.
+- **Repair on open.** After taking the lock and before replay and any write, `open_brain` copies a non-empty torn tail byte for byte to a new file `events.jsonl.torn.<n>` in the brain directory (fsync'd, never overwriting an existing one), then truncates `events.jsonl` to the end of its last newline and fsyncs it. On POSIX it also fsyncs the directory.
+- **Mid-file corruption.** A committed line that is not valid JSON raises `neurons.CorruptLogError`, a subclass of `json.JSONDecodeError`, whose message names the log path and the 1-based line number (`line N`). Nothing in the directory is rewritten and no forensic file is created.
+- **Single writer.** `open_brain` takes an exclusive, non-blocking OS lock on a sidecar lock file in the brain directory: `msvcrt.locking` on Windows, `fcntl.flock` on POSIX, plus a process-local registry of held directories so a second open in the same process is refused even where the OS lock is per process (NFS). The lock is taken before anything is read or repaired and is held until `graph.log.close()`. A second opener, in another process or in the same one, gets `neurons.BrainLockedError` (a `RuntimeError`) whose message names the directory, and touches no file. The lock is released on close (close is idempotent), when the open is refused (format, corruption or any other error), and by the OS when the holding process dies, so a killed holder never leaves a stale lock. Every file in a held brain directory, the lock file included, stays readable as UTF-8 text by other readers: `tests/test_privacy.py` reads every file in the directory, and on Windows a `msvcrt.locking` lock on byte 0 makes that read fail with `PermissionError` (seen with a disposable prototype), so the locked byte range must lie beyond the lock file's content.
+- **Forensic files and erasure.** `events.jsonl.torn.<n>` files hold bytes of an event that was never applied, so `compact` does not remove them. The README says so, and the later erasure phase must cover them.
+- **CLI.** `python -m neurons.server --brain D` and `python -m neurons.mcp --brain D` on a held directory exit non-zero with one line on stderr naming the directory and no traceback.
 
 ## Acceptance Criteria
 
-1. `neurons.TrustBrain` is public, standard-library-only, and `tests/brain/test_trust.py` proves every policy rule above, including: no promotion from E0/E4 alone, no E4 promotion for grants/high, E2 mismatch withdrawal, probation demotion, ttl re-confirmation, subject isolation, and deterministic replay after reopening the brain from disk.
-2. A no-human lifecycle test: declare catalogue, ground a document, capture, add machine evidence only, and reach `trusted` with zero E5 calls; a claim with no independent evidence is served only as `provisional`.
-3. `tests/server/test_trust.py` covers every HTTP route and MCP tool, brain-versus-admin token separation, validation errors, and idempotent event ids; existing brain and server suites still pass.
-4. The TypeScript SDK exposes the trust operations with tests; `npm --prefix clients/typescript test` passes.
-5. `examples/baas_trial/trial.py` contains no private trust policy and drives the core API; `tests/brain/test_baas_trial.py` passes offline and still asserts zero wrong trusted answers.
-6. Docs record what is implemented, what is not (E3 verifier, signed report-back, hard-rule wiring, storage redesign, DEMO), and that product readiness is not established.
+1. **Torn tail.** `tests/brain/test_store_integrity.py` reproduces defect 1 exactly as above, was seen failing on Base, and now passes: every acknowledged write survives any number of reopen-and-write cycles, the torn bytes are in `events.jsonl.torn.<n>`, every remaining line of `events.jsonl` is committed and parses, and a CRLF line torn between `\r` and `\n` is treated as torn.
+2. **Mid-file corruption.** A non-JSON committed line in the middle of the log raises `CorruptLogError` naming the path and `line N`; the directory's files are byte-identical afterwards and no forensic file appears; the existing mid-file tests still pass unchanged.
+3. **Single writer.** `tests/brain/test_store_lock.py` reproduces defect 2 across two processes (seen failing on Base) and now proves: a second opener in another process and in the same process gets `BrainLockedError` naming the directory; every file in a held directory can be read as UTF-8 text by another process; after `log.close()` the directory opens again; a refused open (bad snapshot format, mid-file corruption) leaves the directory unlocked; after the holder process is killed the directory opens and holds every write the holder acknowledged; the server and MCP CLIs exit non-zero on a held brain with a one-line message and no traceback.
+4. **Format compatibility.** A format-1 directory written by Base (snapshot without a `format` key; event lines with CRLF and with LF endings) opens to the expected state, and its `snapshot.json` and `events.jsonl` are byte-identical after open and close; a node event written by the new code has exactly Base's keys; `SNAPSHOT_FORMAT` is still 1.
+5. **Fault test.** `tests/brain/test_store_faults.py` runs 50 disposable child processes on one brain directory with `durable=True`. Each child takes the lock, writes nodes (some with payloads of at least 256 KiB, with a `compact` now and then) and prints each id only after its write returns; the parent kills it (TerminateProcess / SIGKILL) at a random point drawn from a fixed, printed seed. In at least 10 runs the parent then appends a random-length prefix of a valid event line to simulate a torn write. After every run the brain opens, contains every acknowledged id, and one more write survives two reopens. At least 45 of the 50 children die by the kill, not by finishing. The test asserts its own wall time is under 120 s.
+6. **HTTP durable variant and docs.** `tests/server/test_durable.py` serves a brain with `durable=True` (through `Running(durable=True)`), writes through the HTTP API, restarts, and reads the writes back; while the server holds the brain, a child process gets `BrainLockedError`. `neurons/README.md` and `neurons/CHANGELOG.md` describe the torn-tail repair, the lock and both errors; `docs/DEPLOY_AWS.md` marks advisory locks on EFS as UNVERIFIED and names the deployed check. `bash .harness/dod.sh` passes with no skipped test.
+
+## UNVERIFIED (needs a deployed check, outside dod)
+
+Advisory locks on AWS EFS. EFS is NFSv4.1; on Linux, `flock` on NFS is emulated with whole-file POSIX byte-range locks, so it excludes other processes and hosts but not a second open in the same process (hence the process-local registry). Not established: whether a second ECS task on the same EFS access point is refused, and how long a lock held by a task that died without closing (host or network loss rather than process death) survives before the NFS lease expires. With `deployment_minimum_healthy_percent = 0` a replacement task could start while that lease is still held, fail to open, and count against the deployment circuit breaker. Deployed check: open the brain from a running task, try a second open from `ecs exec` in the same task and from a second task, then stop the first task with SIGKILL and time how long until a new task opens the brain.
 
 ## Non-Goals
 
-Storage redesign (SQLite/PostgreSQL), DEMO/console changes, cross-family verifier, signed report-back (HMAC), hard-rule (constraint) wiring into `answer`, the 1,000-item registry limit of `KnowledgeBrain`, releases or deployment. A live Anthropic re-run is done after the offline gate, capped at USD 1, and reported, but it is not part of dod.
+Storage redesign (SQLite/PostgreSQL), multiple writers or replication, waiting or retrying for a held lock and lease handling (decided after the EFS check), infrastructure or deployment-config changes, power-loss guarantees beyond what fsync gives (Windows cannot fsync a directory), running the EFS check itself, the later readiness phases, and the known Windows failures of the SIGTERM CLI tests and `test_a_taken_port_exits_non_zero`.

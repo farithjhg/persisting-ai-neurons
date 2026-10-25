@@ -1,20 +1,18 @@
-State: COMPLETE
-Step: 7/7 - Base: feat/live-brain-observability@228baf2
-Task: Automatic trust core (Brain-as-a-Service, no human in the loop).
-Owner decisions: (1a) evidence-less knowledge stays provisional behind an E0 gate; (2) Anthropic only, no E3 verifier pair.
-Approval: human ran approve.sh; gate armed for this GOAL/dod (sha256 -c .harness/.approved OK on 2026-10-25). Human said "go" on 2026-10-25.
-Process note: steps 1 and 2 were implemented together before the gate was armed, so they are reviewed and committed together as "steps 1-2".
-Current work: step 7 - live re-run done by the owner (see Live evaluation). Recorded in examples/baas_trial/results (report-claude-haiku-5-5.* replaced; results/README.md relabelled) and in the design doc's Measured section. Final reviewer asked to check this delta before COMPLETE.
-Last verify (step 7):
-    bash .harness/dod.sh -> Ran 302 tests in 81.448s OK # tests 44 # pass 44 # fail 0 DOD PASS
-    live report: policy trust/1, 600 questions answered, $0.02566, 359 model calls, 0 captures refused, wrong_ever_trusted 0, no secrets in the JSON
-Reviewer (final, live delta): APPROVE - "VERDICT: APPROVE ... Every figure matches the staged report JSON, the report shows no budget stop and no secrets, the wording does not overstate, and dod still passes. ... Required changes: none."
-Reviewer (final): APPROVE - rejections 1/3 - "VERDICT: APPROVE ... The one blocking item is fixed ... Required changes: none."
-Reviewer (step 6): APPROVE - rejections 2/3 - "Both earlier blocking items are fixed. I re-measured every new number and each one matches". Minor carried to step 7: 'never becomes trusted' holds on the automatic path only (E5 or a configured E3 pair can still promote); rewrap long lines.
-Reviewer (step 5): APPROVE - rejections 0/3 - "I approve. AC5 is met and no assertion was weakened." Recommended for step 6: docs say E4 can promote only grounded claims under trust/1; count trial-side seed drops separately; rename 'learned' to 'model-proposed'.
-Reviewer (step 4): APPROVE - rejections 0/3 - "VERDICT: APPROVE"; recommended (non-blocking): retry tests for answer/claim/stats/ground, weight in capture body, README E3 wording; carried into step 5's diff.
-Reviewer (step 2): APPROVE - rejections 2/3 (committed 0f3fa0b)
-Reviewer (step 3): APPROVE - rejections 2/3 - "VERDICT: APPROVE ... both blocking items from my second REJECT are fixed"; optional PLAN route list updated.
-Next action: none for this task. Production readiness is NOT ESTABLISHED; the next phases (storage integrity, evidence boundaries and hard constraints, subject erasure, operations, readiness command) each need their own harness contract armed by the owner. A draft storage-integrity contract is being prepared in a separate session.
-Live evaluation: run by the owner on 2026-10-25 (owner ran the command after setting ANTHROPIC_WORKSPACE_ID): Claude Haiku 5.5, 600 questions, policy trust/1, cost $0.02566 of the USD 1 cap; trusted 243 answers, 0 wrong; 359 model calls vs 600 baseline; promotions 12, all E2; 0 human review; model wrong 2/145 (both unrecognised phrasings); learning-from-use check FAIL. Report: examples/baas_trial/results/report-claude-haiku-5-5.md.
+State: IN_PROGRESS
+Step: 2/7 - Base: feat/live-brain-observability@9f16f6c
+Task: Storage integrity: torn log tail and single-writer ownership in neurons/store.py (first production-readiness phase).
+Current work: step 1 - regression tests written first: tests/brain/test_store_integrity.py (torn tail: defect 1 reproduction, repeated torn cycles, parsable tail without newline, CRLF torn between CR and LF; CorruptLogError with path and line 4, byte-identical files; public errors; Base format-1 directories with CRLF and LF lines; node-event keys; SNAPSHOT_FORMAT 1) and tests/brain/test_store_lock.py (defect 2 across two processes, same-process second open, files readable while held, release on close and idempotent close, refused open releases, killed holder, server and MCP CLIs on a held brain). Gate armed by the human (sha256 -c .harness/.approved OK; .harness/active present).
+Last verify (step 1, after review-1 fixes): both modules on the unchanged code -> Ran 15 tests in 23.867s / FAILED (failures=10, errors=1):
+    torn tail: "'n:2' not found ... the acknowledged write n:2 was lost on reopen"; repeated cycles: ERROR json.decoder.JSONDecodeError (brain no longer opens); parsable tail without newline and CRLF torn tail: "'ghost' unexpectedly found"
+    corruption and public errors: "neurons.store.CorruptLogError is missing" / "neurons.store.BrainLockedError is missing"
+    lock: "a second process opened a held brain; acknowledged writes lost on reopen: ['a:2']"; same-process: "Exception not raised"; CLIs: "neurons.server started serving a brain another process holds", "neurons.mcp must exit non-zero"
+    passing on Base, as guards: format-1 directories, SNAPSHOT_FORMAT, files readable while held, release on close, refused open releases, killed holder
+Defects re-verified on Base with disposable temp-dir probes (2026-10-25, first at e2d2908; neurons/store.py unchanged at 9f16f6c):
+    torn tail: n:2 written after appending '{"seq":' and reopening -> lost on reopen; after n:3, n:4 -> JSONDecodeError: Expecting ',' delimiter: line 2 column 1 (char 117)
+    two writers: seqs on disk [1, 2, 2]; reopen nodes ['a:1', 'b:1'] (a:2 lost); same-process double open also allowed
+dod reachability: a disposable prototype of the fix in a scratch copy (not kept, not part of this proposal) made every probe pass ("probes: OK"); dod then stopped at the first missing test file, as expected. With that prototype the dod compatibility modules passed, except tests/test_privacy.py while the Windows lock covered byte 0 of the lock file (PermissionError reading it). With the lock beyond the file's content it passed. GOAL and dod now require this.
+Baseline: full discovery on Base: 670 tests, 4 failures + 1 error, 5m23s on Windows (the four SIGTERM CLI tests and test_a_taken_port_exits_non_zero). No existing test opens a brain directory twice in one process, so refusing a same-process second open breaks nothing. dod compatibility subset on Base: about 40 s; fault-test target about 60 s (bound 120 s).
+Reviewer (step 1): APPROVE - rejections 1/3 - "Both blocking items from my first review are fixed. The red baseline reproduces on the unchanged code"
+UNVERIFIED: advisory locks on AWS EFS (cross-task exclusion, lease expiry after a task dies without closing, interaction with the deployment circuit breaker); needs the deployed check in GOAL.
 Product readiness: NOT ESTABLISHED.
+Next action: step 2 (torn-tail repair and CorruptLogError in neurons/store.py, exported from neurons/__init__.py).
