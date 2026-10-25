@@ -420,6 +420,20 @@ class EvidenceRulesTest(TrustTest):
         self.clock.now += 8 * DAY
         self.assertEqual(self.state(claim), "provisional")  # two distinct subjects weigh 2.0, below the 3.0 needed
 
+    def test_text_that_cannot_be_stored_is_refused_before_storage(self):
+        self.key()
+        lone = "x\ud800"  # a lone surrogate: not encodable as UTF-8, so the log could not store it
+        self.error("bad_request", lambda: self.capture(answer=lone))
+        self.error("bad_request", lambda: self.capture(country=lone))
+        self.error("bad_request", lambda: self.capture(answer={"a": [lone]}))
+        self.error("bad_request", lambda: self.capture(subject=lone))
+        self.error("bad_request", lambda: self.brain.ground_document("d", revision="1", text=lone))
+        self.error("bad_request", lambda: self.brain.declare_key("k", fields=["a"], risk="low", template=lone))
+
+    def test_document_limit_counts_utf8_bytes(self):
+        self.brain.ground_document("ok", revision="1", text="é" * (24 * 1024))
+        self.error("too_large", lambda: self.brain.ground_document("big", revision="1", text="é" * (24 * 1024) + "x"))
+
     def test_grants_risk_level_is_the_grants_flag(self):
         self.error("bad_request", lambda: self.key("contradiction", risk="grants", grants=False))
         self.error("bad_request", lambda: self.key("contradiction", risk="grants", grants="yes"))

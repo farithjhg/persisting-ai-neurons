@@ -25,7 +25,8 @@ NEGATIVE_WINDOW = 30 * DAY
 ACCEPTS_NEEDED = 3.0      # weighted subjects of matured accepts
 SUBJECTS_FOR_E0 = 2.0     # weighted capturing subjects that, with an E0 pass, make a low-risk claim provisional
 MAX_ROWS, MAX_ACCEPT_ROWS = 512, 400
-MAX_DOCUMENT = 200_000
+MAX_DOCUMENT = 48 * 1024   # UTF-8 bytes of a grounded document: fits one 64 KiB HTTP body with its envelope
+MAX_DEPTH = 8             # JSON nesting of an answer, so every transport refuses the same values
 RISKS = ("low", "medium", "high")
 ORIGINS = ("model", "seed", "connector")
 NEGATIVE = ("reject", "reopen", "escalate", "correct")
@@ -66,6 +67,15 @@ def _canonical(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
 
+def _utf8(value):
+    """Refuse text that cannot be stored as UTF-8 (a lone surrogate), with the content-free error, before storage."""
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        _fail()
+    return value
+
+
 def _name(value, pattern=NAME):
     if not isinstance(value, str) or not pattern.fullmatch(value):
         _fail()
@@ -75,31 +85,46 @@ def _name(value, pattern=NAME):
 def _text(value, limit=200):
     if not isinstance(value, str) or not value.strip() or len(value) > limit:
         _fail()
-    return value
+    return _utf8(value)
 
 
 def _scalar(value):
-    if isinstance(value, bool) or isinstance(value, str) and len(value) <= 200:
+    if isinstance(value, bool):
         return value
+    if isinstance(value, str) and len(value) <= 200:
+        return _utf8(value)
     if isinstance(value, (int, float)) and math.isfinite(value) and abs(value) < 1e15:
         return value
     _fail()
 
 
+def _depth(value):
+    deepest, stack = 0, [(value, 1)]
+    while stack:
+        item, depth = stack.pop()
+        if isinstance(item, (dict, list)):
+            deepest = max(deepest, depth)
+            stack.extend((child, depth + 1) for child in (item.values() if isinstance(item, dict) else item))
+    return deepest
+
+
 def _value(value):
-    """An answer: a scalar or bounded JSON."""
+    """An answer: a scalar or bounded JSON (at most 4 KiB encoded and 8 levels deep)."""
     if isinstance(value, (dict, list)):
+        if _depth(value) > MAX_DEPTH:
+            _fail("too_large")
         try:
             encoded = _canonical(value)
         except (TypeError, ValueError):
             _fail()
         if len(encoded) > 4096:
             _fail("too_large")
+        _utf8(json.dumps(value, ensure_ascii=False))
         return copy.deepcopy(value)
     if value is None:
         _fail()
     if isinstance(value, str) and len(value) <= 2000:
-        return value
+        return _utf8(value)
     return _scalar(value)
 
 
@@ -409,7 +434,7 @@ class TrustBrain:
         _name(revision)
         if not isinstance(text, str) or not text.strip():
             _fail()
-        if len(text) > MAX_DOCUMENT:
+        if len(_utf8(text).encode("utf-8")) > MAX_DOCUMENT:
             _fail("too_large")
         if not isinstance(source_of_record, bool):
             _fail()
@@ -649,5 +674,7 @@ def dispatch(brain, operation, body, *, admin=False):
     if operation == "evidence":
         arguments["admin"] = admin
     if operation == "keys":
+        if "grants" in arguments and arguments["grants"] is None:
+            _fail()  # null is not a grants flag; leave the field out to take the default
         arguments.setdefault("patterns", [])
     return getattr(brain, method)(**arguments)

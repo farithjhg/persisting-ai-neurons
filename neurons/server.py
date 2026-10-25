@@ -9,6 +9,11 @@ to the ``neurons.server`` logger (brain, episode, op, status, ms, replayed), nev
 
 The wrapper adds no behaviour the library lacks: it authenticates, validates, maps errors to status codes and logs.
 
+Trust (``neurons.trust``): ``POST /v1/brains/<name>/trust/(capture|evidence|answer|claim)`` and
+``GET /v1/brains/<name>/trust/stats`` take the brain token; ``POST /v1/brains/<name>/admin/trust/(keys|documents|evidence)``
+takes the admin token and is the only way to submit E5. Event ids in the body make retries safe (no Idempotency-Key).
+Refused personal data is 422 ``personal_data``.
+
 Run:  NEURONS_BRAIN_TOKEN=... NEURONS_ADMIN_TOKEN=... python -m neurons.server --brain ./brain [--name cafe]
       [--host 127.0.0.1] [--port 8000]
 
@@ -37,6 +42,8 @@ from .episodes import (CONSTRAINT, COUNTER, EPISODE, OUTCOMES, OWNER, SIGNAL, SI
 from .graph import EPISODIC, FACT, ProtectedError, ReferencedError, edge_key
 from .knowledge import KnowledgeBrain, KnowledgeError, _dispatch
 from .store import open_brain
+from .trust import TrustBrain, TrustError
+from .trust import dispatch as trust_dispatch
 
 TOKEN_ENV = "NEURONS_BRAIN_TOKEN"
 ADMIN_ENV = "NEURONS_ADMIN_TOKEN"
@@ -205,6 +212,7 @@ class Api:
         self.graph = graph
         self.episodes = EpisodeBrain(graph)
         self.knowledge = KnowledgeBrain(graph)
+        self.trust = TrustBrain(graph)
         self.name = name
         self.lock_timeout = lock_timeout
         E = r"/v1/brains/([^/]+)/episodes/([^/]+)"
@@ -214,6 +222,9 @@ class Api:
         self.routes = [
             ("POST", A + r"/knowledge/(publish|revoke)", "admin.knowledge"),
             ("POST", r"/v1/brains/([^/]+)/knowledge/(observe|resolve|feedback)", "knowledge"),
+            ("POST", A + r"/trust/(keys|documents|evidence)", "admin.trust"),
+            ("POST", r"/v1/brains/([^/]+)/trust/(capture|evidence|answer|claim)", "trust"),
+            ("GET", r"/v1/brains/([^/]+)/trust/stats", "trust.stats"),
             ("GET", A + r"/facts", "admin.facts.list"),
             ("GET", A + r"/facts/([^/]+)", "admin.facts.read"),
             ("PUT", A + r"/facts/([^/]+)", "admin.facts.declare"),
@@ -286,7 +297,8 @@ class Api:
         try:
             return fn(*args, **kwargs)
         except KnowledgeError as exc:
-            status = {"bad_request": 400, "forbidden": 403, "not_found": 404, "conflict": 409, "too_large": 413}[exc.code]
+            status = {"bad_request": 400, "forbidden": 403, "not_found": 404, "conflict": 409, "too_large": 413,
+                      "personal_data": 422}[exc.code]
             raise ApiError(status, exc.code, str(exc)) from None
         except Vetoed as exc:
             raise ApiError(409, "vetoed", f"{exc.item} is vetoed", item=exc.item, reason=exc.reason) from None
@@ -351,6 +363,31 @@ class Api:
 
     def op_admin_knowledge(self, request, operation):
         return self.op_knowledge(request, operation)
+
+    def op_trust(self, request, operation, admin=False):
+        """Trust operations (``neurons.trust``): the body is the operation's arguments; event ids make retries safe, so
+        no Idempotency-Key. Errors are the library's content-free messages, identical over MCP."""
+        request.key("trust")
+        if request.query:
+            raise _bad(str(TrustError()))
+        try:
+            body = json.loads(request.raw.decode("utf-8"), parse_constant=_reject_constant) if request.raw else {}
+        except RecursionError:
+            raise ApiError(413, "too_large", str(TrustError("too_large"))) from None
+        except (UnicodeDecodeError, ValueError):
+            raise _bad(str(TrustError())) from None
+        with self._locked():
+            return 200, self._library(trust_dispatch, self.trust, operation, body, admin=admin)
+
+    def op_admin_trust(self, request, operation):
+        """Catalogue keys, grounded documents, and evidence with the admin token (the only way to submit E5)."""
+        return self.op_trust(request, operation, admin=True)
+
+    def op_trust_stats(self, request):
+        if request.query or request.raw:
+            raise _bad(str(TrustError()))
+        with self._locked():
+            return 200, self.trust.stats()
 
     def _query(self, request, allowed):
         """The query parameters, each given once with a value; one outside ``allowed`` is a 400."""

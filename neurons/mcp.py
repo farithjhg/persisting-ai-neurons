@@ -6,6 +6,10 @@ learning as MCP tools and resources over JSON-RPC 2.0 (stdio). Standard library 
 Can run either directly against a brain directory (`--brain ./brain`) or as an HTTP client to a running
 `neurons.server` (`--url http://127.0.0.1:8000 --name cafe` with `NEURONS_BRAIN_TOKEN`). Admin mutation tools are
 disabled by default and enabled only when `--enable-admin` is passed.
+
+Trust tools (`brain_trust_capture`, `brain_trust_evidence`, `brain_trust_answer`, `brain_trust_claim`,
+`brain_trust_stats`) are always listed; `brain_trust_declare_key`, `brain_trust_ground_document` and
+`brain_trust_admin_evidence` are admin tools. Errors match the HTTP API's content-free codes.
 """
 
 import argparse
@@ -24,6 +28,8 @@ from .knowledge import KnowledgeBrain, KnowledgeError, _dispatch
 from .query import query_graph
 from .server import ADMIN_ENV, TOKEN_ENV
 from .store import open_brain
+from .trust import TrustBrain
+from .trust import dispatch as trust_dispatch
 
 PROTOCOL_VERSION = "2024-11-05"
 RULES = (CONSTRAINT, SIGNAL)
@@ -31,6 +37,13 @@ KNOWLEDGE_OPERATIONS = {
     "brain_observe_knowledge": "observe", "brain_resolve_knowledge": "resolve",
     "brain_knowledge_feedback": "feedback", "brain_publish_knowledge": "publish",
     "brain_revoke_knowledge": "revoke",
+}
+# tool -> (trust operation, admin): admin tools are listed only with --enable-admin and use the admin token over HTTP.
+TRUST_OPERATIONS = {
+    "brain_trust_capture": ("capture", False), "brain_trust_evidence": ("evidence", False),
+    "brain_trust_answer": ("answer", False), "brain_trust_claim": ("claim", False),
+    "brain_trust_stats": ("stats", False), "brain_trust_declare_key": ("keys", True),
+    "brain_trust_ground_document": ("documents", True), "brain_trust_admin_evidence": ("evidence", True),
 }
 
 
@@ -51,12 +64,16 @@ class LocalBackend:
         self.graph = graph
         self.episodes = EpisodeBrain(graph)
         self.knowledge = KnowledgeBrain(graph)
+        self.trust = TrustBrain(graph)
         self.name = name
 
     def call(self, tool, args):
         try:
             if tool in KNOWLEDGE_OPERATIONS:
                 return _dispatch(self.knowledge, KNOWLEDGE_OPERATIONS[tool], args)
+            if tool in TRUST_OPERATIONS:
+                operation, admin = TRUST_OPERATIONS[tool]
+                return trust_dispatch(self.trust, operation, {} if args is None else args, admin=admin)
             return getattr(self, f"_tool_{tool}")(args or {})
         except KnowledgeError as exc:
             raise McpToolError(exc.code, str(exc)) from None
@@ -258,7 +275,7 @@ class HttpBackend:
         self.admin_token = admin_token
         self.timeout = timeout
 
-    def _request(self, method, path, body=None, admin=False, key=None):
+    def _request(self, method, path, body=None, admin=False, key=None, utf8=False):
         token = self.admin_token if admin else self.token
         if not token:
             raise McpToolError("forbidden", "missing token for requested operation")
@@ -269,7 +286,14 @@ class HttpBackend:
             headers["Idempotency-Key"] = key
         raw = None
         if body is not None:
-            raw = json.dumps(body).encode("utf-8")
+            raw = None
+            if utf8:  # trust tools: UTF-8 rather than 6-byte escapes, so a document the core accepts fits one body
+                try:
+                    raw = json.dumps(body, ensure_ascii=False).encode("utf-8")
+                except UnicodeEncodeError:  # a lone surrogate: send it escaped, as every other tool does
+                    raw = None
+            if raw is None:
+                raw = json.dumps(body).encode("utf-8")
             headers["Content-Type"] = "application/json"
         try:
             conn.request(method, path, body=raw, headers=headers)
@@ -293,6 +317,14 @@ class HttpBackend:
             admin = operation in ("publish", "revoke")
             prefix = "/admin" if admin else ""
             return self._request("POST", f"{self.prefix}{prefix}/knowledge/{operation}", args, admin=admin)
+        if tool in TRUST_OPERATIONS:
+            operation, admin = TRUST_OPERATIONS[tool]
+            if operation == "stats":
+                if args:
+                    raise McpToolError("bad_request", "Invalid trust input")
+                return self._request("GET", f"{self.prefix}/trust/stats")
+            prefix = "/admin" if admin else ""
+            return self._request("POST", f"{self.prefix}{prefix}/trust/{operation}", args, admin=admin, utf8=True)
         if tool == "brain_status":
             return self._request("GET", self.prefix)
         if tool == "brain_query":
@@ -419,6 +451,84 @@ KNOWLEDGE_REQUEST_SCHEMA = {
     },
 }
 
+
+_TRUST_SCALAR = {"type": ["string", "number", "boolean"]}
+_TRUST_VALUE = {"type": ["string", "number", "boolean", "object", "array"]}
+_TRUST_EVIDENCE = {
+    "id": {"type": "string"}, "kind": {"type": "string", "enum": ["E0", "E1", "E2", "E3", "E4", "E5"]},
+    "event_id": {"type": "string"}, "subject": {"type": "string"},
+    "verdict": {"type": "string", "enum": ["pass", "fail", "unsure"]}, "document": {"type": "string"},
+    "quote": {"type": "string"}, "conditions": {"type": "object", "additionalProperties": _TRUST_SCALAR},
+    "answer": _TRUST_VALUE, "connector": {"type": "string"}, "value": _TRUST_VALUE, "generator": {"type": "string"},
+    "verifier": {"type": "string"},
+    "outcome": {"type": "string", "enum": ["accept", "reject", "reopen", "escalate", "correct"]},
+    "weight": {"type": "number", "exclusiveMinimum": 0, "maximum": 1},
+    "decision": {"type": "string", "enum": ["approve", "reject"]},
+}
+TRUST_AGENT_TOOLS = [
+    {
+        "name": "brain_trust_capture",
+        "description": "Capture a model, seed or connector answer for a declared key and conditions as a claim. Never makes it trusted. Subject must be a pseudonymous id from a trusted backend; personal data is refused.",
+        "inputSchema": {"type": "object", "properties": {
+            "key": {"type": "string"}, "conditions": {"type": "object", "additionalProperties": _TRUST_SCALAR},
+            "answer": _TRUST_VALUE, "origin": {"type": "string", "enum": ["model", "seed", "connector"]},
+            "subject": {"type": "string"}, "event_id": {"type": "string"},
+            "weight": {"type": "number", "exclusiveMinimum": 0, "maximum": 1}},
+            "required": ["key", "conditions", "answer", "origin", "subject", "event_id"], "additionalProperties": False},
+    },
+    {
+        "name": "brain_trust_evidence",
+        "description": "Add machine evidence (E0-E4) to a claim with an idempotent event id. E5 human review needs the admin tool.",
+        "inputSchema": {"type": "object", "properties": _TRUST_EVIDENCE,
+                        "required": ["id", "kind", "event_id", "subject"], "additionalProperties": False},
+    },
+    {
+        "name": "brain_trust_answer",
+        "description": "Resolve a question or key with context before calling a model: trusted, provisional (pass an E0 gate before serving), clarify, miss or unknown.",
+        "inputSchema": {"type": "object", "properties": {
+            "subject": {"type": "string"}, "question": {"type": "string"}, "key": {"type": "string"},
+            "context": {"type": "object", "additionalProperties": _TRUST_SCALAR}},
+            "required": ["subject"], "additionalProperties": False},
+    },
+    {
+        "name": "brain_trust_claim",
+        "description": "Read a claim's state, basis, history and evidence counts.",
+        "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}, "subject": {"type": "string"}},
+                        "required": ["id", "subject"], "additionalProperties": False},
+    },
+    {
+        "name": "brain_trust_stats",
+        "description": "Claims by state, promotions by evidence basis and answers by decision.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+]
+TRUST_ADMIN_TOOLS = [
+    {
+        "name": "brain_trust_declare_key",
+        "description": "Declare or revise a catalogue key: fields, risk, grants flag, connector, scope, phrasings, answer template and ttl.",
+        "inputSchema": {"type": "object", "properties": {
+            "key": {"type": "string"}, "fields": {"type": "array", "items": {"type": "string"}},
+            "risk": {"type": "string", "enum": ["low", "medium", "grants", "high"]}, "grants": {"type": "boolean"},
+            "connector": {"type": ["string", "null"]}, "scope": {"type": "string", "enum": ["tenant", "subject"]},
+            "patterns": {"type": "array", "items": {"type": "string"}}, "template": {"type": "string"},
+            "ttl_days": {"type": "number", "exclusiveMinimum": 0, "maximum": 365}},
+            "required": ["key", "fields", "risk"], "additionalProperties": False},
+    },
+    {
+        "name": "brain_trust_ground_document",
+        "description": "Store a source document by id and revision for E1 grounding checks.",
+        "inputSchema": {"type": "object", "properties": {
+            "id": {"type": "string"}, "revision": {"type": "string"}, "text": {"type": "string"},
+            "source_of_record": {"type": "boolean"}},
+            "required": ["id", "revision", "text"], "additionalProperties": False},
+    },
+    {
+        "name": "brain_trust_admin_evidence",
+        "description": "Add evidence with the admin credential, including the optional E5 review override that no path requires.",
+        "inputSchema": {"type": "object", "properties": _TRUST_EVIDENCE,
+                        "required": ["id", "kind", "event_id", "subject"], "additionalProperties": False},
+    },
+]
 
 AGENT_TOOLS = [
     {
@@ -722,7 +832,8 @@ class McpServer:
     def __init__(self, backend, enable_admin=False):
         self.backend = backend
         self.enable_admin = bool(enable_admin)
-        self._tools = list(AGENT_TOOLS) + (list(ADMIN_TOOLS) if self.enable_admin else [])
+        self._tools = list(AGENT_TOOLS) + TRUST_AGENT_TOOLS + (
+            list(ADMIN_TOOLS) + TRUST_ADMIN_TOOLS if self.enable_admin else [])
         self._tool_names = {t["name"] for t in self._tools}
 
     def handle_message(self, message):
