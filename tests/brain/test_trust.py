@@ -83,7 +83,11 @@ class NoHumanLifecycleTest(TrustTest):
         self.evidence(claim, "E3", verdict="pass", generator="claude", verifier="claude-other")
         self.assertEqual(self.state(claim), "provisional")
         self.accepts(claim, subjects=[f"s{i}" for i in range(20)])
-        self.clock.now += 30 * DAY
+        self.clock.now += 7 * DAY  # the accepts have matured and the ttl (30 days) has not run out
+        self.assertEqual(self.state(claim), "provisional")
+        self.assertEqual(self.brain.answer(subject="x", key="shipping.days", context={"country": "ES"})["decision"],
+                         "provisional")
+        self.clock.now += 23 * DAY
         self.assertEqual(self.state(claim), "provisional")
         result = self.brain.answer(subject="x", key="shipping.days", context={"country": "ES"})
         self.assertEqual((result["decision"], result["claim"]["id"], result["text"]), ("provisional", claim, None))

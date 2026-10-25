@@ -20,24 +20,25 @@ below is verified offline only, on simulated customers, unless it says otherwise
 
 - **`neurons.TrustBrain`** (standard library only, policy version `trust/1`). Admin operations `declare_key` and
   `ground_document`. Caller operations `capture`, `evidence` (E0 to E4 with the brain credential, E5 only with the
-  admin credential, each with an idempotent event id), `answer`, `claim` and `stats`. Catalogue keys, grounded documents and claims are EPISODIC nodes stored through the existing
-  write-ahead log. They stay out of fact reads and queries, and the storage format is unchanged.
-- **Policy.** Trust is recomputed from a claim's evidence, its key, the grounded documents and the clock, so a
-  restart replays the same states. E0 and E4 alone never make a claim trusted. Low-risk keys need one independent
-  item plus customer accepts that reach a weighted total of 3.0 after maturing for seven days with no negative (each
-  customer counts once, at most weight 1.0, by default 0.25). Medium keys need source-of-record grounding
-  or a source read plus those accepts. `grants` keys, high-risk keys and subject-scoped keys need a source read
-  (E2) or the optional admin approval (E5), and customer outcomes never promote them. Every independent item, grounding included, expires with the key's
-  ttl. `next` asks for a fresh source read (E2) on connector keys and a fresh grounding (E1) on grounded keys without a
-  connector. Expired E3 and E5 items are not asked for again. A source mismatch, a review rejection, a negative during
-  probation, any negative on a strict key, or two negatives within 30 days withdraw a claim for good. Subject-scoped
-  claims never answer another subject. E5 is an optional admin override that no path requires.
+  admin credential, each with an idempotent event id), `answer`, `claim` and `stats`. Catalogue keys, grounded
+  documents and claims are EPISODIC nodes stored through the existing write-ahead log. They stay out of fact reads and
+  queries, and the storage format is unchanged.
+- **Policy.** Trust is recomputed from a claim's evidence, its key, the grounded documents and the clock, so a restart
+  replays the same states. E0 and E4 alone never make a claim trusted. Low-risk keys need one independent item plus
+  customer accepts that reach a weighted total of 3.0 after maturing for seven days with no negative (each customer
+  counts once, at most weight 1.0, by default 0.25). Medium keys need source-of-record grounding or a source read plus
+  those accepts. `grants` keys, high-risk keys and subject-scoped keys need a source read (E2) or the optional admin
+  approval (E5), and customer outcomes never promote them. Every independent item, grounding included, expires with
+  the key's ttl. `next` asks for a fresh source read (E2) on connector keys and a fresh grounding (E1) on grounded
+  keys without a connector. Expired E3 and E5 items are not asked for again. A source mismatch, a review rejection, a
+  negative during probation, any negative on a strict key, or two negatives within 30 days withdraw a claim for good.
+  Subject-scoped claims never answer another subject. E5 is an optional admin override that no path requires.
 - **Grounding (E1).** The quote must occur verbatim, at least 8 characters, in the current revision of a grounded
-  document. Every condition value and the answer must appear in it as whole values, so "20 days" does not ground
-  "2". An independent second extraction must give the same conditions and answer.
-- **Personal data.** Answers, quotes and source values that hold an email address, a phone number or a card number
-  are refused with `personal_data`. Subjects, event ids and condition values are identifiers, so only email
-  addresses are refused there.
+  document. Every condition value and the answer must appear in it as whole values, so "20 days" does not ground "2".
+  An independent second extraction must give the same conditions and answer.
+- **Personal data.** Answers, quotes and source values that hold an email address, a phone number or a card number are
+  refused with `personal_data`. Subjects, event ids and condition values are identifiers, so only email addresses are
+  refused there.
 - **Transports.** HTTP routes `POST /v1/brains/{name}/trust/(capture|evidence|answer|claim)` and
   `GET /v1/brains/{name}/trust/stats` take the brain token. `POST /v1/brains/{name}/admin/trust/(keys|documents|evidence)`
   takes the admin token, and only that route accepts E5. MCP has the same operations as tools, with the admin tools
@@ -50,21 +51,20 @@ below is verified offline only, on simulated customers, unless it says otherwise
 - **Caller-asserted evidence.** Anyone holding the brain token can submit the E1 second extraction, the E2 connector
   value and E4 outcomes under subject names it chooses. One caller can therefore reach `trusted` alone. Signed
   report-back and separate connector and verifier credentials are not built.
-- **E3** has no configured verifier pair (owner decision: Anthropic only), so cross-family verification counts as
-  E0.
+- **E3** has no configured verifier pair (owner decision: Anthropic only), so cross-family verification counts as E0.
 - **Hard constraints** are not applied in `answer`.
 - **Storage.** A torn final log line is skipped on reopen but not repaired, so later writes can be lost and the brain
   can stop opening. Nothing stops two processes from writing one brain directory, which loses writes. SQLite or
   PostgreSQL storage and migration from the legacy `KnowledgeBrain` with its 1,000-item cap are not built.
 - **Subject erasure** across claims, episodes, evidence and the log is not built.
-- **Operations.** There are no readiness checks, metrics, alerts or kill switches per key or brain. The 15-minute
-  RPO in section 18 is not met by the daily backup, and no restore has been drilled.
+- **Operations.** There are no readiness checks, metrics, alerts or kill switches per key or brain. The 15-minute RPO
+  in section 18 is not met by the daily backup, and no restore has been drilled.
 - **History is recomputed.** A document revision or a key re-declaration rewrites a claim's past history and its
   promotion counts. Replay after a restart stays deterministic.
 - **Fidelity is lexical.** "Not true; no." still mentions `true`. The second extraction is the semantic backstop.
 - **Condition values.** A phone or card number used as a condition value is not detected.
-- **Answers err towards privacy.** An answer that holds a business support phone number or a long reference number
-  (7 to 15 digits) is refused as personal data, because content masking cannot tell it from a customer's number.
+- **Answers err towards privacy.** An answer that holds a business support phone number or a long reference number (7
+  to 15 digits) is refused as personal data, because content masking cannot tell it from a customer's number.
 - **Answer counters** in `stats` live in memory and reset when the process restarts.
 - **Document size.** A grounded document holds at most 48 KiB of UTF-8, so it fits one 64 KiB HTTP body. A document
   made mostly of characters that JSON escapes, such as quotes, backslashes and control characters, can still exceed
@@ -79,7 +79,7 @@ All results are offline unless marked live.
 
 | Check | Result |
 |---|---|
-| Trust core tests (`tests/brain/test_trust.py`) | 31 pass; 28 of 28 policy mutations were caught by a review-time mutation script that is not part of the repository |
+| Trust core tests (`tests/brain/test_trust.py`) | 31 pass; review-time mutation scripts outside the repository found 29 policy mutations, all now caught |
 | Brain suite (`tests/brain`) | 277 pass |
 | Trust over HTTP and MCP (`tests/server/test_trust.py`) | 12 pass |
 | Server suite (`tests/server`) | 165 run; the same 5 Windows signal and port tests fail as before this work |
@@ -90,18 +90,20 @@ All results are offline unless marked live.
 The offline trial still **fails** the design's learning-from-use check: no claim became trusted because of customer
 outcomes. Every promotion came from a source read. Customer outcomes only add to an independent item. In this run 12
 non-strict claims had one: the 3 grounded low-risk seed claims and the 9 `returns.window_days` claims, a medium-risk
-key with a connector, 7 of them proposed by the model. None reached the weighted total of 3.0. At the end of the
-56 days the highest matured total was 1.0. The trial draws an accept for about 10% of correct answers tied to a
-claim, so in 56 days it submitted only 56 accepts: 30 at weight 1.0 and 26 at 0.25, from 300 simulated customers of
-whom 151 weigh 1.0. The core stored 55 of them on 20 of the 44 claims, and dropped one that repeated a customer's
-earlier accept at the same weight. The failure therefore comes from too few weighted accepts in this run, not from the
-policy. A
-model-proposed claim with neither grounding nor a connector never becomes trusted, however many customers accept it
-(owner decision 1a). The trial's zero human reviews is close to guaranteed by construction, because its
-reviewer only spot-checks trusted claims on keys without a connector and none became trusted. In the trial, the E1
-second extraction is looked up by the first extraction's key and conditions, so the core really checks only the quote
-and the answer. The live run reported in `examples/baas_trial/results` used the
-trial's earlier private policy, not this core. A live run on the core has not been done.
+key with a connector, 7 of them proposed by the model. None reached the weighted total of 3.0. At the end of the 56
+days the highest matured total was 1.0. The trial draws an accept for about 10% of correct answers tied to a claim, so
+in 56 days it submitted only 56 accepts: 30 at weight 1.0 and 26 at 0.25, from 300 simulated customers of whom 151
+weigh 1.0. The core stored 55 of them on 20 of the 44 claims, and dropped one that repeated a customer's earlier
+accept at the same weight. These accept figures are not in the trial report: they were measured by instrumenting
+one run, counting the E4 evidence the trial submitted and reading the stored claims with the core's own functions.
+The failure therefore comes from too few weighted accepts in this run, not from the policy.
+A model-proposed claim with neither grounding nor a connector never becomes trusted on the automatic path, however
+many customers accept it (owner decision 1a); only the optional E5 approval or a configured E3 pair could give it an
+independent item. The trial's zero human reviews is close to guaranteed by construction, because its reviewer only
+spot-checks trusted claims on keys without a connector and none became trusted. In the trial, the E1 second extraction
+is looked up by the first extraction's key and conditions, so the core really checks only the quote and the answer.
+The live run reported in `examples/baas_trial/results` used the trial's earlier private policy, not this core. A live
+run on the core has not been done.
 
 Unverified: deployment, sustained load, restore drills, and evaluation on real customer data.
 
