@@ -269,6 +269,109 @@ export interface KnowledgeFeedback extends Open {
   replayed: boolean;
 }
 
+// ------------------------------------------------------------------------------------------------- trust (0.3.x)
+
+/** A condition value: a selector such as a country or an order number. Personal data (an email) is refused. */
+export type TrustScalar = string | number | boolean;
+/** An answer: a scalar or bounded JSON (4 KiB encoded, 8 levels deep). Email, phone and card numbers are refused. */
+export type TrustValue = TrustScalar | KnowledgeJson[] | { [key: string]: KnowledgeJson };
+export type TrustRisk = "low" | "medium" | "grants" | "high";
+export type TrustOrigin = "model" | "seed" | "connector";
+export type TrustState = "observed" | "provisional" | "trusted" | "stale" | "withdrawn" | "review";
+export type TrustDecision = "trusted" | "provisional" | "clarify" | "miss" | "unknown";
+export type TrustOutcome = "accept" | "reject" | "reopen" | "escalate" | "correct";
+export type TrustEvidenceKind = "E0" | "E1" | "E2" | "E3" | "E4" | "E5";
+
+export interface TrustKeyDeclaration {
+  fields: string[];
+  /** "grants" is the grants flag on a medium-risk key. */
+  risk: TrustRisk;
+  grants?: boolean;
+  /** The name of the source-of-record connector whose reads count as E2, or null. */
+  connector?: string | null;
+  scope?: "tenant" | "subject";
+  /** Exact question phrasings that resolve to this key. */
+  patterns?: string[];
+  /** Plain placeholders: {answer} and the key's fields. */
+  template?: string;
+  ttlDays?: number;
+}
+
+export interface TrustDeclared extends Open {
+  key: string;
+  revision: number;
+  replayed: boolean;
+}
+
+export interface TrustGrounded extends Open {
+  id: string;
+  revision: string;
+  replayed: boolean;
+}
+
+/** A claim as the core sees it now. `next` lists the evidence kinds that would advance or re-confirm it. */
+export interface TrustClaim extends Open {
+  id: string;
+  key: string;
+  conditions: Record<string, TrustScalar>;
+  answer: TrustValue;
+  origin: TrustOrigin;
+  state: TrustState;
+  basis: string | null;
+  next: TrustEvidenceKind[];
+}
+
+/** The answer to capture or evidence: `accepted` is false with a `reason` when evidence was not counted. */
+export interface TrustMutation extends TrustClaim {
+  accepted: boolean;
+  replayed: boolean;
+  reason?: "not_grounded" | "fidelity" | "duplicate" | "saturated";
+}
+
+export interface TrustTransition extends Open {
+  at: number;
+  from: TrustState;
+  to: TrustState;
+  basis: string | null;
+  reason: string | null;
+}
+
+export interface TrustClaimView extends TrustClaim {
+  history: TrustTransition[];
+  evidence: Partial<Record<TrustEvidenceKind | "capture", number>>;
+  trusted_since: number | null;
+  policy: string;
+}
+
+export interface TrustAnswer extends Open {
+  decision: TrustDecision;
+  key: string | null;
+  claim: TrustClaim | null;
+  /** The rendered template, only when trusted. */
+  text: string | null;
+  missing: string[];
+  reason: string | null;
+  policy?: string;
+}
+
+export interface TrustStats extends Open {
+  policy: string;
+  keys: number;
+  documents: number;
+  claims: Partial<Record<TrustState, number>>;
+  promotions: Record<string, number>;
+  answers: Partial<Record<TrustDecision, number>>;
+}
+
+/** Evidence by kind. E3 counts as independent only for a verifier pair the server configures (none by default). */
+export type TrustEvidence =
+  | { kind: "E0"; verdict: "pass" | "fail" | "unsure" }
+  | { kind: "E1"; document: string; quote: string; conditions: Record<string, TrustScalar>; answer: TrustValue }
+  | { kind: "E2"; connector: string; value: TrustValue }
+  | { kind: "E3"; verdict: "pass" | "fail" | "unsure"; generator: string; verifier: string }
+  | { kind: "E4"; outcome: TrustOutcome; weight?: number }
+  | { kind: "E5"; decision: "approve" | "reject" };
+
 // ---------------------------------------------------------------------------------------------- admin resources
 
 /** A FACT neuron. */
@@ -508,6 +611,59 @@ export class BrainClient {
 
   revokeKnowledge(id: string): Promise<KnowledgeMutation<"revoked">> {
     return this.admin({ method: "POST", path: `${this.adminPath()}/knowledge/revoke`, body: { id } });
+  }
+
+  // ------------------------------------------------------------------------------------------------------ trust
+  // Every trust write carries a caller event id, so a retry with the same body is replayed, never applied twice.
+
+  /** Record an answer for a declared key and conditions as a claim. It never becomes trusted by being captured. */
+  captureTrust(key: string, claim: { conditions: Record<string, TrustScalar>; answer: TrustValue; origin: TrustOrigin;
+    subject: string; eventId: string; weight?: number }): Promise<TrustMutation> {
+    const body = structuredClone(defined({ key, conditions: claim.conditions, answer: claim.answer, origin: claim.origin,
+      subject: claim.subject, event_id: claim.eventId, weight: claim.weight }));
+    return this.call({ method: "POST", path: `${this.brainPath()}/trust/capture`, body, retry: "safe" });
+  }
+
+  /** Add machine evidence (E0-E4) to a claim. E5 needs `adminTrustEvidence`. */
+  trustEvidence(id: string, evidence: TrustEvidence, options: { eventId: string; subject: string }): Promise<TrustMutation> {
+    const body = structuredClone({ ...evidence, id, event_id: options.eventId, subject: options.subject });
+    return this.call({ method: "POST", path: `${this.brainPath()}/trust/evidence`, body, retry: "safe" });
+  }
+
+  /** Resolve before calling a model: trusted (serve `text`), provisional (pass an E0 gate first), clarify, miss or
+   * unknown. Exactly one of `question` and `key`. */
+  answerTrust(request: { subject: string; question?: string; key?: string; context?: Record<string, TrustScalar | null> }):
+    Promise<TrustAnswer> {
+    const body = structuredClone(defined({ subject: request.subject, question: request.question, key: request.key,
+      context: request.context }));
+    return this.call({ method: "POST", path: `${this.brainPath()}/trust/answer`, body, retry: "safe" });
+  }
+
+  trustClaim(id: string, options: { subject: string }): Promise<TrustClaimView> {
+    return this.call({ method: "POST", path: `${this.brainPath()}/trust/claim`, body: { id, subject: options.subject }, retry: "safe" });
+  }
+
+  trustStats(): Promise<TrustStats> {
+    return this.call({ method: "GET", path: `${this.brainPath()}/trust/stats`, retry: "safe" });
+  }
+
+  /** Declare or revise a catalogue key (admin). */
+  declareTrustKey(key: string, declaration: TrustKeyDeclaration): Promise<TrustDeclared> {
+    const { ttlDays, ...rest } = declaration;
+    const body = structuredClone(defined({ key, ...rest, ttl_days: ttlDays }));
+    return this.admin({ method: "POST", path: `${this.adminPath()}/trust/keys`, body });
+  }
+
+  /** Store a source document by id and revision for E1 grounding checks (admin). */
+  groundTrustDocument(id: string, document: { revision: string; text: string; sourceOfRecord?: boolean }): Promise<TrustGrounded> {
+    const body = defined({ id, revision: document.revision, text: document.text, source_of_record: document.sourceOfRecord });
+    return this.admin({ method: "POST", path: `${this.adminPath()}/trust/documents`, body });
+  }
+
+  /** Evidence with the admin token, the only way to submit the optional E5 review override. */
+  adminTrustEvidence(id: string, evidence: TrustEvidence, options: { eventId: string; subject: string }): Promise<TrustMutation> {
+    const body = structuredClone({ ...evidence, id, event_id: options.eventId, subject: options.subject });
+    return this.admin({ method: "POST", path: `${this.adminPath()}/trust/evidence`, body });
   }
 
   openEpisode(kind: string, options: { context?: Record<string, unknown>; subject?: string } = {}): Promise<Episode> {

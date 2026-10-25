@@ -87,6 +87,42 @@ async function withTemporaryBrain(action: () => Promise<void>) {
   }
 }
 
+test("trust: a source read makes a high-risk claim trusted with no human, and the state survives a restart", async () => withTemporaryBrain(async () => {
+  const client = brain();
+  await client.declareTrustKey("refund.amount", { fields: ["order"], risk: "high", connector: "orders",
+    patterns: ["how much is my refund"], template: "Your refund is {answer} EUR." });
+  assert.equal((await client.declareTrustKey("refund.amount", { fields: ["order"], risk: "high", connector: "orders",
+    patterns: ["how much is my refund"], template: "Your refund is {answer} EUR." })).replayed, true);
+  const captured = await client.captureTrust("refund.amount", { conditions: { order: "20261025000123" }, answer: 42,
+    origin: "model", subject: "customer-1", eventId: "capture-1" });
+  assert.equal(captured.state, "review");
+  assert.deepEqual(captured.next, ["E2"]);
+  const ask = { subject: "customer-2", question: "How much is my refund?", context: { order: "20261025000123" } };
+  assert.equal((await client.answerTrust(ask)).decision, "miss");
+  await assert.rejects(client.trustEvidence(captured.id, { kind: "E5", decision: "approve" }, { eventId: "review-1", subject: "ops" }),
+    (error: unknown) => error instanceof BrainError && error.status === 403 && error.code === "forbidden");
+  await assert.rejects(client.captureTrust("refund.amount", { conditions: { order: "1" }, answer: "mail alice@example.test",
+    origin: "model", subject: "customer-1", eventId: "capture-2" }),
+  (error: unknown) => error instanceof BrainError && error.status === 422 && error.code === "personal_data");
+  const read = await client.trustEvidence(captured.id, { kind: "E2", connector: "orders", value: 42 }, { eventId: "read-1", subject: "connector" });
+  assert.equal(read.state, "trusted");
+  assert.equal((await client.trustEvidence(captured.id, { kind: "E2", connector: "orders", value: 42 }, { eventId: "read-1", subject: "connector" })).replayed, true);
+  const answered = await client.answerTrust(ask);
+  assert.equal(answered.decision, "trusted");
+  assert.equal(answered.text, "Your refund is 42 EUR.");
+  const before = await client.trustClaim(captured.id, { subject: "customer-2" });
+  assert.equal(before.basis, "E2");
+  assert.equal(before.evidence["E5"], undefined);
+  await stopServer();
+  await startServer();
+  const after = brain();
+  assert.deepEqual(await after.trustClaim(captured.id, { subject: "customer-2" }), before);
+  assert.equal((await after.answerTrust(ask)).decision, "trusted");
+  const stats = await after.trustStats();
+  assert.deepEqual(stats.claims, { trusted: 1 });
+  assert.deepEqual(stats.promotions, { E2: 1 });
+}));
+
 test("knowledge acquisition, follow-up, refresh and restart preserve scoped evidence and replay", async () => withTemporaryBrain(async () => {
   let client = brain();
   const observedAt = Date.now() / 1000;

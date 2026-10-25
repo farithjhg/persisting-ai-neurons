@@ -111,6 +111,32 @@ if (result.decision === "answer") {
 
 All five methods retry lost replies, timeouts, 408 and 503 using stable bodies, without an `Idempotency-Key` header. Observation/feedback identity and frozen publication/revocation semantics make these retries safe. Conflicting payloads return `BrainError` code `conflict` and are not retried. Mutable input objects are snapshotted for a call; keep the original event IDs and timestamps when retrying after your own process restarts. Follow-up context is explicit: record `knowledge_context` with `data.fields`, then resolve with that episode's ID and the same authenticated subject.
 
+## Trust
+
+The automatic trust core (`neurons.TrustBrain`, policy `trust/1`) over HTTP. A claim earns trust only from evidence
+independent of the model that proposed it, and no path needs a human. Like the knowledge methods, these are for
+trusted product backends: `subject` is a pseudonymous id from your authentication, never user text.
+
+| Method | Route |
+|---|---|
+| `captureTrust(key, { conditions, answer, origin, subject, eventId, weight? })` | `POST .../trust/capture` |
+| `trustEvidence(id, evidence, { eventId, subject })` | `POST .../trust/evidence` (E0-E4) |
+| `answerTrust({ subject, question? \| key?, context? })` | `POST .../trust/answer` |
+| `trustClaim(id, { subject })` | `POST .../trust/claim` |
+| `trustStats()` | `GET .../trust/stats` |
+| `declareTrustKey(key, { fields, risk, grants?, connector?, scope?, patterns?, template?, ttlDays? })` | `POST .../admin/trust/keys` |
+| `groundTrustDocument(id, { revision, text, sourceOfRecord? })` | `POST .../admin/trust/documents` |
+| `adminTrustEvidence(id, evidence, { eventId, subject })` | `POST .../admin/trust/evidence` (the only way to send E5) |
+
+Call `answerTrust` before your model. `trusted` carries the rendered `text`. `provisional` means you must run your
+own verify step (E0) before serving `claim.answer`. On `miss`, call the model and `captureTrust` its answer. `clarify`
+lists missing fields, and `unknown` means no single key matched. `TrustEvidence` is a union by `kind`. E3 counts as
+independent only for a verifier pair the server configures, and none is configured by default.
+
+Every write carries your `eventId`, so a retry with the same body is replayed, never applied twice. All methods retry
+like reads and send no `Idempotency-Key`. Personal data in an answer, quote or source value is refused with status 422
+and code `personal_data`. In subjects, event ids and condition values only email addresses are refused.
+
 ## Admin Operations
 
 The admin routes take the server's admin token (`NEURONS_ADMIN_TOKEN`), never the brain token, and a client without
