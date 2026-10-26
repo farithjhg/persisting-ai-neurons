@@ -159,9 +159,22 @@ characters. Never change a brain's priority or name once it is in use: a new nam
 
 **Deploying a new version.** Push the image under a new tag, set `image_tag`, apply. Each brain is stopped before its
 new task starts (`deployment_minimum_healthy_percent = 0`, `deployment_maximum_percent = 100`), so a deploy costs
-about 1-3 minutes during which that brain answers 503. That is deliberate: the store has no file lock, and two tasks
-writing one brain directory would corrupt it. The consumers' clients should retry 503 (the TypeScript client does).
-For the same reason the service never autoscales and ECS zone rebalancing is off. A failed deploy rolls back.
+about 1-3 minutes during which that brain answers 503. That is deliberate: two tasks writing one brain directory
+would corrupt it. The consumers' clients should retry 503 (the TypeScript client does). For the same reason the
+service never autoscales and ECS zone rebalancing is off. A failed deploy rolls back.
+
+**The brain's file lock on EFS.** `open_brain` takes an exclusive advisory lock on `brain.lock` in the brain directory
+(`fcntl.flock`; on NFS, Linux emulates it with a whole-file POSIX lock) and a second opener exits with status 2 and
+one line naming the directory. This phase tested it only on a local Windows disk (the `msvcrt` lock, holders killed
+with TerminateProcess); the Linux `fcntl.flock` path that a task uses has not been run yet, locally or on EFS.
+UNVERIFIED on EFS: that the advisory lock refuses a second ECS task on the same access point, and how long the lock of
+a task that died without closing (host or network loss, not process death) survives before the NFS lease expires. With
+`deployment_minimum_healthy_percent = 0` a replacement task could start while that lease is still held, exit, and
+count against the deployment circuit breaker. Keep the one-task deployment settings above until this is checked. The
+deployed check: open the brain from a running task; try a second open with `python -m neurons.server --brain <dir>
+--port 0` (or `python -m neurons.mcp --brain <dir>`) from `aws ecs execute-command` in the same task and from a second
+task (both must exit 2 naming the directory); then stop the first task with SIGKILL and time how long it takes until a
+new task opens the brain.
 
 **Rotating a token.** Bump that brain's `token_generation` (or `admin_token_generation`) and apply. Terraform writes a
 new random token as a new secret version and redeploys the brain (a token change is a trigger of the service), so

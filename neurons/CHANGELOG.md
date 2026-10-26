@@ -5,10 +5,17 @@ the package follows [Semantic Versioning](https://semver.org/) (see the stabilit
 
 ## 0.3.0 — unreleased (tagged `v0.3.0` after the pull request merges)
 
-The admin API over HTTP, fact reads, and constraints in the `constraint/v1` form. Additive: nothing in 0.2.0's
-public API, HTTP API or on-disk format changes.
+The admin API over HTTP, fact reads, and constraints in the `constraint/v1` form. Additive, apart from the one
+behaviour change under Changed (a second open of a held brain is refused): nothing in 0.2.0's public API, HTTP API or
+on-disk format changes.
 
 ### Added
+- Storage integrity: the errors `CorruptLogError` (a `json.JSONDecodeError` naming the log and `line N`) and
+  `BrainLockedError` (a `RuntimeError` naming the directory). `open_brain` takes an exclusive, non-blocking lock on the
+  sidecar `brain.lock`, held until `graph.log.close()`; the server and MCP CLIs exit 2 with one line on a held brain.
+  The on-disk format is unchanged: only the lock file and the forensic `events.jsonl.torn.<n>` files are new, and
+  older versions ignore both. Advisory locks on AWS EFS, and the Linux lock path in general, are not yet verified
+  (see [DEPLOY_AWS.md](../docs/DEPLOY_AWS.md)).
 - Unreleased automatic trust core: public `TrustBrain` and `TrustError` (policy `trust/1`, standard library only).
   Catalogue keys, grounded documents and claims are EPISODIC nodes in the existing write-ahead log; the storage format
   is unchanged. Operations `declare_key`, `ground_document`, `capture`, `evidence` (E0-E5, idempotent event ids),
@@ -42,8 +49,19 @@ public API, HTTP API or on-disk format changes.
   café over HTTP.
 
 ### Changed
+- A second `open_brain` of a directory that is already open, in another process or in the same one, now raises
+  `BrainLockedError` instead of being let in. One writer per directory was already the documented rule; it is now
+  enforced, so code that opened a directory twice without closing it first must close it.
 - A field of a constraint declared with the library is stored in its JSON form (a tuple becomes a list), as a
   replay gives it back.
+
+### Fixed
+- A torn final line of `events.jsonl` (a crash mid-write) is copied to `events.jsonl.torn.<n>` and cut off when the
+  brain opens, so it is never applied and the next write no longer lands on its bytes. Before, that write was lost on
+  reopen and two more writes made the brain unopenable (`JSONDecodeError`). A corrupt committed line now raises
+  `CorruptLogError` and rewrites nothing.
+- Two writers on one brain directory could reuse a sequence number, and the second write was lost on reopen; the lock
+  above refuses the second writer.
 
 ### Not in this release
 - Evaluating the kinds beyond `path`/`absent`, the `on_fail` outcomes, `as_of`, structured verdicts, the learning

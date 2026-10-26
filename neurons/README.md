@@ -258,8 +258,25 @@ for `committed` ones.
   fresh snapshot and empties the log.
 - The snapshot carries `"format": 1`. A snapshot without one is read as format 1, and any other value is refused with
   `ValueError` rather than misread.
-- One process writes to a brain directory at a time. Close a brain with `graph.log.close()` before another process
-  opens the directory; `graph.log` is part of the public API for that.
+- A line of `events.jsonl` is committed only when it ends with a newline, and a write returns only after its whole line
+  is written (and fsync'd with `durable=True`, the default). Bytes after the last newline are a torn tail, left by a
+  crash in the middle of a write: never applied. Opening the brain copies them byte for byte to a new
+  `events.jsonl.torn.<n>` next to the log, for forensics, and cuts the log back to its last committed line, so every
+  acknowledged write survives a process crash and the next one starts on a fresh line (surviving power or OS loss
+  needs `durable=True`, and Windows cannot fsync the directory entry of a new file). `compact` does not remove the
+  `.torn.<n>` files: they may hold the bytes of a write that was never applied, so delete them yourself once read
+  (erasing a person's data must cover them too).
+- A committed line that is not valid JSON is corruption, not a crash. `open_brain` raises `CorruptLogError` (a
+  `json.JSONDecodeError` whose message names the log and `line N`) and changes nothing in the directory.
+- One process owns a brain directory at a time. `open_brain` takes an exclusive, non-blocking lock on the sidecar file
+  `brain.lock` before it reads anything and holds it until `graph.log.close()` (idempotent; `graph.log` is part of the
+  public API for that). A second open, in another process or in the same one, raises `BrainLockedError` (a
+  `RuntimeError` naming the directory) and touches nothing; it does not wait. A refused open releases the lock, and the
+  operating system drops it when the holding process dies, so a killed holder never leaves a stale lock.
+  `python -m neurons.server` and `python -m neurons.mcp` on a held brain print one line naming the directory (after
+  any warning about an unset token) and exit with status 2. On Linux and macOS the server checks a fixed `--port`
+  first, so a port that is already taken is reported as before (an `OSError` traceback), even when the brain is held
+  too. On Windows, Python's `SO_REUSEADDR` hides a taken port from that check, so a held brain shows the lock line.
 
 **Known limits.**
 - A close is at most once: it writes the outcome and its plan, then applies the reinforcements. A crash between the
