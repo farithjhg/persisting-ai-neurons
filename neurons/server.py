@@ -41,7 +41,7 @@ from .episodes import (CONSTRAINT, COUNTER, EPISODE, OUTCOMES, OWNER, SIGNAL, SI
                        EpisodeBrain, EpisodeClosed, Vetoed, constraints, declare_constraint, declare_signal, signals)
 from .graph import EPISODIC, FACT, ProtectedError, ReferencedError, edge_key
 from .knowledge import KnowledgeBrain, KnowledgeError, _dispatch
-from .store import open_brain
+from .store import BrainLockedError, open_brain
 from .trust import TrustBrain, TrustError
 from .trust import dispatch as trust_dispatch
 
@@ -1034,7 +1034,13 @@ def main(argv=None):
     if token and admin_token and secrets.compare_digest(token.encode(), admin_token.encode()):
         parser.error(f"{ADMIN_ENV} must differ from {TOKEN_ENV}: neither token opens the other's routes")
 
-    graph = open_brain(args.brain)
+    if args.port:  # a taken port is reported as before, ahead of the brain's lock (a held brain is often the reason)
+        BrainServer((args.host, args.port), BaseHTTPRequestHandler).server_close()
+    try:
+        graph = open_brain(args.brain)
+    except BrainLockedError as error:
+        print(error, file=sys.stderr, flush=True)
+        return 2
     try:
         server = make_server(graph, token, name, host=args.host, port=args.port, lock_timeout=args.lock_timeout,
                              request_timeout=args.request_timeout, admin_token=admin_token)

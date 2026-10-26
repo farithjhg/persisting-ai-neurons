@@ -27,7 +27,7 @@ from .graph import FACT, ProtectedError, ReferencedError
 from .knowledge import KnowledgeBrain, KnowledgeError, _dispatch
 from .query import query_graph
 from .server import ADMIN_ENV, TOKEN_ENV
-from .store import open_brain
+from .store import BrainLockedError, open_brain
 from .trust import TrustBrain
 from .trust import dispatch as trust_dispatch
 
@@ -938,7 +938,11 @@ def main(argv=None):
 
     if args.brain:
         name = args.name or os.path.basename(os.path.normpath(args.brain))
-        graph = open_brain(args.brain)
+        try:
+            graph = open_brain(args.brain)
+        except BrainLockedError as error:
+            print(error, file=sys.stderr, flush=True)
+            raise SystemExit(2) from None
         try:
             server = McpServer(LocalBackend(graph, name=name), enable_admin=args.enable_admin)
             server.serve_stdio()

@@ -16,10 +16,16 @@ written (and fsync'd when durable). Bytes after the last newline are a torn tail
 never applied. Opening the brain copies them to ``events.jsonl.torn.<n>`` for forensics and truncates the log to its
 last committed line, so the next append starts on a fresh line. A committed line that is not JSON is corruption, not a
 crash: opening refuses with ``CorruptLogError`` and rewrites nothing.
+
+One process at a time owns a brain directory. ``open_brain`` takes an exclusive, non-blocking lock on the sidecar file
+``brain.lock`` before it reads or repairs anything and holds it until ``graph.log.close()``; a second opener, in another
+process or in the same one, gets ``BrainLockedError`` and touches nothing. The operating system drops the lock when the
+holding process dies, so a killed holder never leaves a stale lock.
 """
 
 import json
 import os
+import threading
 import time
 
 from .graph import Graph
@@ -28,7 +34,20 @@ EVENTS = "events.jsonl"
 SNAPSHOT = "snapshot.json"
 ARCHIVE = "archive"
 TORN = EVENTS + ".torn."
+LOCK = "brain.lock"
 SNAPSHOT_FORMAT = 1
+# Windows locks a byte range, and a locked range cannot be read by anyone else. The lock file stays empty and the range
+# lies far beyond its content, so every file of a held brain stays readable.
+_LOCK_OFFSET = 1 << 30
+
+
+class BrainLockedError(RuntimeError):
+    """The brain directory is held by another open brain, in this process or another one."""
+
+    def __init__(self, directory):
+        self.directory = directory
+        super().__init__(f"{directory}: the brain is already open in another process or connection; close it there "
+                         f"first (lock file {LOCK})")
 
 
 class CorruptLogError(json.JSONDecodeError):
@@ -37,11 +56,66 @@ class CorruptLogError(json.JSONDecodeError):
     def __init__(self, path, line, error):
         super().__init__(error.msg, error.doc, error.pos)
         self.path, self.line = path, line
+        self.lineno = line  # the line of the log; colno and pos stay those within that line
         ValueError.__init__(self, f"{path}: line {line} of the event log is not valid JSON ({error.msg}); the brain "
                                   f"was not opened and nothing was changed")
 
     def __reduce__(self):
         return CorruptLogError, (self.path, self.line, json.JSONDecodeError(self.msg, self.doc, self.pos))
+
+
+_held = set()  # real paths of the directories this process holds: a second open here is refused even where the
+_held_guard = threading.Lock()  # OS lock is per process (POSIX locks on NFS) or per handle
+
+
+class _DirectoryLock:
+    """An exclusive, non-blocking lock on ``<directory>/brain.lock``; ``release`` is idempotent."""
+
+    def __init__(self, directory):
+        self.directory = directory
+        self.key = os.path.normcase(os.path.realpath(directory))
+        with _held_guard:
+            if self.key in _held:
+                raise BrainLockedError(directory)
+            _held.add(self.key)
+        self.fd = None
+        try:
+            fd = os.open(os.path.join(directory, LOCK), os.O_RDWR | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o644)
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    os.lseek(fd, _LOCK_OFFSET, os.SEEK_SET)
+                    msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                os.close(fd)
+                raise BrainLockedError(directory) from None
+            self.fd = fd
+        except BaseException:
+            with _held_guard:
+                _held.discard(self.key)
+            raise
+
+    def release(self):
+        fd, self.fd = self.fd, None
+        if fd is None:
+            return
+        try:
+            if os.name == "nt":
+                import msvcrt
+                os.lseek(fd, _LOCK_OFFSET, os.SEEK_SET)
+                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(fd, fcntl.LOCK_UN)
+        except OSError:
+            pass  # closing the descriptor below drops the lock anyway
+        finally:
+            os.close(fd)
+            with _held_guard:
+                _held.discard(self.key)
 
 
 def _write_atomic(path, data):
@@ -93,7 +167,7 @@ def _repair(path, end, tail):
         return
     number = 1
     while True:
-        forensic = f"{path}.torn.{number}"
+        forensic = os.path.join(os.path.dirname(path), f"{TORN}{number}")
         try:
             fd = os.open(forensic, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0))
             break
@@ -111,9 +185,10 @@ def _repair(path, end, tail):
 
 
 class EventLog:
-    def __init__(self, path, durable=True):
+    def __init__(self, path, durable=True, lock=None):
         self.path = path
         self.durable = durable
+        self._lock = lock  # the directory lock this log releases when it is closed
         os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
         self.count = 0  # events in the file
         self._file = open(path, "a", encoding="utf-8")
@@ -140,9 +215,14 @@ class EventLog:
         self.count = 0
 
     def close(self):
-        """Close the file. Idempotent."""
-        if not self._file.closed:
-            self._file.close()
+        """Close the file and release the brain directory's lock. Idempotent."""
+        try:
+            if not self._file.closed:
+                self._file.close()
+        finally:
+            lock, self._lock = self._lock, None
+            if lock is not None:
+                lock.release()
 
 
 class ColdStorage:
@@ -202,13 +282,19 @@ def compact(graph, directory):
 def open_brain(directory, clock=time.time, durable=True, half_life_days=30.0):
     """Wake the brain up: load the last snapshot, then replay what happened after it.
 
-    A torn tail of the log is kept in ``events.jsonl.torn.<n>`` and cut off before anything is written; a corrupt
-    committed line raises ``CorruptLogError`` and leaves every file as it was."""
+    The directory is locked first (``BrainLockedError`` if another open brain holds it). A torn tail of the log is
+    kept in ``events.jsonl.torn.<n>`` and cut off before anything is written; a corrupt committed line raises
+    ``CorruptLogError`` and leaves every file as it was. A refused open releases the lock."""
     os.makedirs(directory, exist_ok=True)
+    lock = _DirectoryLock(directory)
     path = os.path.join(directory, EVENTS)
-    events, end, tail = _scan(path)  # refuses corruption before any file is touched
-    _repair(path, end, tail)
-    log = EventLog(path, durable=durable)
+    try:
+        events, end, tail = _scan(path)  # refuses corruption before any file is touched
+        _repair(path, end, tail)
+        log = EventLog(path, durable=durable, lock=lock)
+    except BaseException:
+        lock.release()
+        raise
     graph = Graph(log=None, clock=clock, half_life_days=half_life_days)
     try:
         snap_path = os.path.join(directory, SNAPSHOT)
@@ -223,7 +309,7 @@ def open_brain(directory, clock=time.time, durable=True, half_life_days=30.0):
             log.count += 1
             if event.get("seq", graph.seq + 1) > graph.seq:
                 graph._apply(event)
-    except Exception:
+    except BaseException:
         log.close()
         raise
     graph.log = log

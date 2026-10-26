@@ -169,6 +169,25 @@ class CorruptionTest(_Dir):
         after = {k: v for k, v in _files(self.dir).items() if k.startswith((store.EVENTS, store.SNAPSHOT))}
         self.assertEqual(after, before, "a refused log must not be rewritten, and no forensic file is created")
 
+    def test_corruption_with_a_torn_tail_still_rewrites_nothing(self):
+        """The whole log is checked before a torn tail is repaired, so a refused log is left exactly as it was."""
+        g = self.open()
+        for i in range(4):
+            g.add_node(f"m:{i}", "note", FACT)
+        self.close()
+        with open(self.log, "rb") as f:
+            lines = f.read().splitlines(keepends=True)
+        lines.insert(2, b"not json\n")
+        with open(self.log, "wb") as f:
+            f.writelines(lines + [TORN.encode()])
+        before = _files(self.dir)
+        with self.assertRaises(json.JSONDecodeError) as caught:
+            self.open()
+        self.assertIn("line 3", str(caught.exception))
+        self.assertEqual(getattr(caught.exception, "lineno", None), 3, "lineno is the line of the log")
+        self.assertEqual(_files(self.dir), before, "nothing may be repaired or created when the log is refused")
+        self.assertEqual(self.torn_files(), [])
+
     def test_errors_are_public(self):
         for name, base in (("CorruptLogError", json.JSONDecodeError), ("BrainLockedError", RuntimeError)):
             with self.subTest(name=name):
