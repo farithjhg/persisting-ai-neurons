@@ -295,8 +295,8 @@ def open_brain(directory, clock=time.time, durable=True, half_life_days=30.0):
     except BaseException:
         lock.release()
         raise
-    graph = Graph(log=None, clock=clock, half_life_days=half_life_days)
     try:
+        graph = Graph(log=None, clock=clock, half_life_days=half_life_days)
         snap_path = os.path.join(directory, SNAPSHOT)
         if os.path.exists(snap_path):
             with open(snap_path, encoding="utf-8") as f:

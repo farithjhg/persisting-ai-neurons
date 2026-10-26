@@ -1,8 +1,9 @@
 """Fault test: 50 writer processes are killed at random points on one brain directory, some with a torn write added
 after the kill, and after every run the brain opens with every acknowledged write.
 
-The random points come from a fixed seed, printed at the start, so a failing run can be replayed exactly (set
-NEURONS_FAULT_SEED to try another one). The child is tests/brain/fault_child.py.
+The kill plan (acknowledged writes before each kill, the delay, which runs get a torn write and its bytes) comes from a
+fixed seed, printed at the start, so a failing plan can be replayed; where exactly a kill lands in the child's work
+still depends on timing (set NEURONS_FAULT_SEED to try another plan). The child is tests/brain/fault_child.py.
 """
 
 import json
@@ -120,8 +121,12 @@ class FaultTest(unittest.TestCase):
         for run in range(RUNS):
             acks, delay = rng.randint(1, MAX_ACKS), rng.uniform(0, 0.02)
             child = Child(self.dir, run)
-            if child.wait_for(acks):
-                time.sleep(delay)  # so the kill can land in the middle of a write or a compact
+            try:
+                if child.wait_for(acks):
+                    time.sleep(delay)  # so the kill can land in the middle of a write or a compact
+            except BaseException:
+                child.proc.kill()  # never leave a writer running in a directory tearDown removes
+                raise
             died, stderr = child.kill()
             self.assertEqual(child.acked[:1], [f"r{run}:0"], f"run {run}: the child wrote nothing: {stderr[-800:]}")
             killed += died

@@ -60,7 +60,7 @@ class DurableServerTest(unittest.TestCase):
                                 timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(result.stdout.startswith("locked:"), result.stdout + result.stderr)
-        self.assertIn(os.path.basename(self.srv.dir), result.stdout)
+        self.assertIn(os.path.normcase(self.srv.dir), os.path.normcase(result.stdout), "the error names the directory")
 
 
 if __name__ == "__main__":
