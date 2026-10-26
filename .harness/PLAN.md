@@ -1,12 +1,37 @@
-# Plan: Storage Integrity
+# Plan: Evidence Boundaries and Hard Constraints
 
-Base: feat/live-brain-observability@9f16f6c. Every step is verified by the command shown, then reviewed by the reviewer subagent before its commit.
+Base: feat/live-brain-observability@bd9c8e1. Every step is verified by the command shown, then reviewed by the
+reviewer subagent before its commit (explicit paths only: unrelated `apps/console/*` and `.harness/next/*` work stays
+out of every commit).
 
-1. **Regression tests first (red).** Write `tests/brain/test_store_integrity.py` (defect 1 exactly as in GOAL, two more writes and a second reopen, forensic file, CRLF torn between `\r` and `\n`, mid-file `CorruptLogError` with `line N` and byte-identical files, Base format-1 directories with CRLF and LF lines and no `format` key, node-event keys equal to Base's) and `tests/brain/test_store_lock.py` (defect 2 across two processes with a `subprocess` child, same-process second open, release on close, release after a refused open, killed holder, server and MCP CLI on a held brain). Files: those two tests only. Verify: run both modules on the unchanged code; record in STATUS which tests fail and with what (expected: `n:2` lost, `JSONDecodeError` on reopen, second process writes seq 2 again, missing `BrainLockedError`/`CorruptLogError`). Reviewer checks every AC 1-4 assertion exists and fails for the stated reason, not for an import typo.
-2. **Torn-tail repair and `CorruptLogError`.** In `neurons/store.py`: read the log as bytes, split at the last `b"\n"`, copy a non-empty tail to `events.jsonl.torn.<n>` (fsync), truncate and fsync the log (and the directory on POSIX), replay committed lines only, raise `CorruptLogError(json.JSONDecodeError)` with path and line for a bad committed line; keep text-mode appends so line endings stay as Base writes them. Export from `neurons/__init__.py`. Files: `neurons/store.py`, `neurons/__init__.py`. Verify: `brain.test_store_integrity`, `brain.test_store`, `test_graph` green.
-3. **Exclusive lock.** Sidecar lock file in the brain directory; `msvcrt.locking(LK_NBLCK)` on a byte range beyond the lock file's content on Windows (a lock on byte 0 breaks `tests/test_privacy.py`, which reads every file in the directory), `fcntl.flock(LOCK_EX | LOCK_NB)` on POSIX; process-local registry of held real paths under a `threading.Lock`; taken first in `open_brain`, released by an idempotent `EventLog.close` and on every failed open. `BrainLockedError(RuntimeError)` names the directory. `neurons/server.py` and `neurons/mcp.py` `main()` print one line and exit 2 on it. Files: `neurons/store.py`, `neurons/__init__.py`, `neurons/server.py`, `neurons/mcp.py`. Verify: `brain.test_store_lock` green; the dod compatibility modules green (they reopen directories after closing them, so a lock leak shows up there).
-   *Plan update 2026-10-25 (step-2 review):* step 3 also adds one test to `tests/brain/test_store_integrity.py`: mid-file corruption together with a torn tail leaves every file byte-identical and creates no forensic file (the scan-before-repair order had no test; a mutation moving the repair first survived). Step 3 also uses the `TORN` constant in `_repair` and sets `CorruptLogError.lineno` to the log line.
-4. **Fault test.** `tests/brain/test_store_faults.py` plus a helper child script (not named `test_*`). 50 runs on one directory, fixed printed seed, `durable=True`, large payloads and periodic `compact`, kill at a random point, at least 10 injected torn tails, the AC 5 checks after every run, wall-time assertion under 120 s. Files: those two. Verify: run the module three times; paste wall times and seed into STATUS. Reviewer checks the test fails on the step-1 code state (e.g. by running it with the step-2/3 store changes reverted in a scratch copy) so it is not vacuous.
-5. **HTTP durable variant.** Additive `durable=False` keyword on `tests/server/support.Running`; `tests/server/test_durable.py` with `Running(durable=True)`: writes over HTTP, restart through `open_brain`, reads back; a child process gets `BrainLockedError` while the server holds the brain. Files: `tests/server/support.py`, `tests/server/test_durable.py`. Verify: `server.test_durable` plus the server compatibility modules in dod green.
-6. **Docs.** Persistence section of `neurons/README.md` (committed line, torn-tail repair and forensic files, which `compact` does not remove, lock, both errors, killed holders), `neurons/CHANGELOG.md` unreleased entry, `docs/DEPLOY_AWS.md` EFS lock note marked UNVERIFIED with the deployed check from GOAL. Verify: `bash .harness/dod.sh` green.
-7. **Full suite and final review.** Run the full test discovery once; the only failures allowed are the five Base-known Windows ones (four SIGTERM CLI tests and `test_a_taken_port_exits_non_zero`; on Base: 670 tests, 4 failures, 1 error, 5m23s). Then the reviewer subagent on the full diff against Base. Verify: dod green and reviewer APPROVE quoted in STATUS. The EFS check stays UNVERIFIED in STATUS until the owner runs it on a deployed stack.
+1. **Tests first (red).** Write `tests/brain/test_trust_boundaries.py` (AC 3: roles and weights through `dispatch`,
+   constraints in `answer` with `item` = answer and = field, `clarify ["episode"]`, foreign and missing episode give
+   the same `forbidden`, undeclared constraint ids `conflict`, library calls without role unchanged) and
+   `tests/server/test_trust_boundaries.py` (AC 1 and 2: finding-1 reproduction over HTTP, token-per-route matrix,
+   connector and verifier routes, weight cap, MCP agent tools on both backends, every signature case, nothing written
+   on refusal). Files: those two. Verify: run both on Base; record in STATUS which fail and why (expected: brain token
+   E1/E2 accepted, routes 404, no `refused` decision, `constraints` rejected as unknown key fields). Reviewer checks
+   every AC 1-3 element has an assertion that fails for the stated reason.
+2. **Core roles, weights and constraints.** `neurons/trust.py`: `ROLES` table, `dispatch(..., role=)`, kind and
+   weight checks before any write, `declare_key(constraints=, item=)` validated against declared constraints, `answer(
+   episode=)` with subject check, `violations` evaluation for trusted and provisional candidates, `refused` decision
+   and stats. Files: `neurons/trust.py`. Verify: `brain.test_trust_boundaries`, `brain.test_trust` (unchanged) green.
+3. **Transports and signing.** `neurons/server.py`: `make_server(connector_token=, verifier_token=, report_key=,
+   clock=)`, routes, per-route token check, HMAC verification with constant-time compare, 300 s window, in-memory
+   replay set pruned by time, distinct-credential validation, environment variables in `main()`; `neurons/mcp.py`:
+   agent tools pass `caller`, admin tools `admin`. Authorised update of `tests/server/test_trust.py` (E1/E2/E3 via the
+   new routes, weights above 0.25 signed). Files: `neurons/server.py`, `neurons/mcp.py`, `tests/server/test_trust.py`.
+   Verify: `server.test_trust_boundaries`, `server.test_trust`, and the server suite (only the five Base-known Windows
+   CLI failures allowed).
+4. **TypeScript client.** `connectorEvidence`, `verifierEvidence`, `connectorToken`/`verifierToken`/`reportKey`
+   options (HMAC with `node:crypto`), `refused` in `TrustAnswer`, `constraints`/`item` in `TrustKeyDeclaration`;
+   authorised update of the trust tests; new unit and end-to-end tests. Files: `clients/typescript/**`. Verify: `npm
+   --prefix clients/typescript test`.
+5. **Trial on the boundaries.** `examples/baas_trial/trial.py`: connector reads with the connector token, the
+   rule-based second extraction with the verifier token, weighted capture and outcomes as signed reports; report
+   records which credential produced each promotion basis. Files: `examples/baas_trial/trial.py`, regenerated
+   `results/report-fake.*`. Verify: `brain.test_baas_trial` green with zero wrong trusted answers.
+6. **Docs.** `neurons/README.md`, `neurons/CHANGELOG.md`, `docs/BRAIN_AS_A_SERVICE.md` implementation status. Verify:
+   `bash .harness/dod.sh` green.
+7. **Full suite and final review.** Full discovery (only the five Base-known Windows CLI failures allowed), then the
+   reviewer subagent on the full diff against Base. Verify: dod green and reviewer APPROVE quoted in STATUS.
