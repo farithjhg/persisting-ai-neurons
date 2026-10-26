@@ -38,11 +38,12 @@ def seed(g):
 
 class Running:
     """A seeded brain in a temporary directory, served on 127.0.0.1 until ``close``. ``seeded=False`` gives an empty
-    brain, for the admin tests that declare the café over HTTP."""
+    brain, for the admin tests that declare the café over HTTP. ``durable=True`` fsyncs every write, as a deployed brain
+    does."""
 
-    def __init__(self, token=TOKEN, name=NAME, lock_timeout=2.0, admin_token=ADMIN, seeded=True):
+    def __init__(self, token=TOKEN, name=NAME, lock_timeout=2.0, admin_token=ADMIN, seeded=True, durable=False):
         self.dir = tempfile.mkdtemp(prefix="neurons-server-")
-        self.graph = open_brain(self.dir, durable=False)
+        self.graph = open_brain(self.dir, durable=durable)
         if seeded:
             seed(self.graph)
         self.server = make_server(self.graph, token, name, host="127.0.0.1", port=0, lock_timeout=lock_timeout,
