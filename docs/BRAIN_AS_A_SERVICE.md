@@ -13,7 +13,8 @@ with the same or better outcomes. It extends, and in one place amends, the agree
 
 ## Implementation status
 
-Updated 2026-10-25 by the Automatic Trust Core harness task, and on 2026-10-27 by the Evidence Boundaries task.
+Updated 2026-10-25 by the Automatic Trust Core harness task, and on 2026-10-27 by the Evidence Boundaries and Pilot
+Replay tasks.
 Product readiness is **not established**: everything below is verified offline only, on simulated customers, unless it
 says otherwise.
 
@@ -61,6 +62,14 @@ says otherwise.
 - **The trial** in `examples/baas_trial` drives the core through these routes and owns no trust policy. Its simulated
   connector holds the connector token, its rule-based second extractor the verifier token, and its weighted outcomes
   are signed reports.
+- **Pilot replay** in `examples/pilot` is the cheapest test of the idea on a design partner's data (sections 16 and
+  17). It replays the partner's anonymised, already-answered transcripts through the trust core in report-back
+  shadow mode: offline, with no model calls, and through `dispatch` with the same roles as the transports. It
+  reports what the Brain would have served, whether that was right against expert labels (with a one-sided 95%
+  Clopper-Pearson bound), what made claims trusted, the model work avoided and the K2 inputs. It ends with a verdict
+  of PASS, FAIL or INCONCLUSIVE. On the synthetic fixtures the tool gives PASS on clean data, FAIL on a stale source
+  of record that customers cannot notice, and INCONCLUSIVE with too few labels or no cost inputs. This proves the
+  tool, not the idea: no design partner's export has been replayed yet. It does not replace K3 or K4.
 
 ### Not implemented, and known limits
 
@@ -724,3 +733,4 @@ Maintained by the council. See [BRAIN_AS_A_SERVICE_COUNCIL.md](BRAIN_AS_A_SERVIC
 | 3 | 2026-10-23 | Council round 2 (ITERATE): narrowed to governed learning of the long tail, complementary to authored control; authored arm in K4; Parlant, Rasa CALM, Bedrock AR in competition (CH-2.1, CH-2.12, A-2.10); K2 derived from economics with time-to-trusted, partner data mandatory, no partner = inconclusive (CH-2.7, CH-2.8, A-2.4, A-2.5); E1 fidelity, E3 agreement bound, E4 inadmissible for `grants`, independence graded, probation, high-risk `ttl`, seeding aligned with section 7 (CH-2.2, CH-2.3, CH-2.4, CH-2.11, A-2.6); option R+ with resolve-before-call, SDK verifier, offline seeding CLI, signed report-back, usage reconciliation (CH-2.5, CH-2.10, A-2.1); paired power calculation, rewritten K3, calibration floor 598/198 (CH-2.9, A-2.2, A-2.3); economics net of hosting, review and labels, router line, authoring and latency value, vendor price model (CH-2.6, A-2.8); migration fixes, storage facts, pooled isolation in P1, MCP wording (A-2.7, A-2.9); erasure-safe replay, ops recovery and incidents, glossary, assumptions register, staffing, UX metrics (CH-2.13, CH-2.14, A-2.11-A-2.14) |
 | 3a | 2026-10-25 | Implementation status section added by the Automatic Trust Core harness task; the design text above it is unchanged |
 | 3b | 2026-10-27 | Implementation status updated by the Evidence Boundaries task: credentials, signed reports, hard constraints in `answer` |
+| 3c | 2026-10-27 | Implementation status updated by the Pilot Replay task: offline shadow replay of a partner's transcripts with a verdict |

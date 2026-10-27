@@ -16,6 +16,9 @@ on-disk format changes.
   The on-disk format is unchanged: only the lock file and the forensic `events.jsonl.torn.<n>` files are new, and
   older versions ignore both. Advisory locks on AWS EFS, and the Linux lock path in general, are not yet verified
   (see [DEPLOY_AWS.md](../docs/DEPLOY_AWS.md)).
+- Unreleased pilot replay (`examples/pilot`, outside the package): replays a design partner's answered transcripts
+  through the trust core in report-back shadow mode and reports a PASS, FAIL or INCONCLUSIVE verdict. The package
+  itself is unchanged.
 - Unreleased evidence boundaries for the trust core: the brain token submits E0 and E4 only, with a weight of at
   most 0.25; E1 and E3 need the verifier token (`NEURONS_VERIFIER_TOKEN`, `/trust/verifier/evidence`), E2 the connector
   token (`NEURONS_CONNECTOR_TOKEN`, `/trust/connector/evidence`), and a weight above 0.25 a signed report (HMAC-SHA256
