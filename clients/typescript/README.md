@@ -120,18 +120,29 @@ trusted product backends: `subject` is a pseudonymous id from your authenticatio
 | Method | Route |
 |---|---|
 | `captureTrust(key, { conditions, answer, origin, subject, eventId, weight? })` | `POST .../trust/capture` |
-| `trustEvidence(id, evidence, { eventId, subject })` | `POST .../trust/evidence` (E0-E4) |
-| `answerTrust({ subject, question? \| key?, context? })` | `POST .../trust/answer` |
+| `trustEvidence(id, evidence, { eventId, subject })` | `POST .../trust/evidence` (E0 and E4; a weight above 0.25 needs `reportKey`) |
+| `answerTrust({ subject, question? \| key?, context?, episode? })` | `POST .../trust/answer` |
 | `trustClaim(id, { subject })` | `POST .../trust/claim` |
 | `trustStats()` | `GET .../trust/stats` |
-| `declareTrustKey(key, { fields, risk, grants?, connector?, scope?, patterns?, template?, ttlDays? })` | `POST .../admin/trust/keys` |
+| `declareTrustKey(key, { fields, risk, grants?, connector?, scope?, patterns?, template?, ttlDays?, constraints?, item? })` | `POST .../admin/trust/keys` |
 | `groundTrustDocument(id, { revision, text, sourceOfRecord? })` | `POST .../admin/trust/documents` |
 | `adminTrustEvidence(id, evidence, { eventId, subject })` | `POST .../admin/trust/evidence` (the only way to send E5) |
+| `connectorEvidence(id, { kind: "E2", ... }, { eventId, subject })` | `POST .../trust/connector/evidence` (needs `connectorToken`) |
+| `verifierEvidence(id, { kind: "E1" \| "E3", ... }, { eventId, subject })` | `POST .../trust/verifier/evidence` (needs `verifierToken`) |
 
 Call `answerTrust` before your model. `trusted` carries the rendered `text`. `provisional` means you must run your
 own verify step (E0) before serving `claim.answer`. On `miss`, call the model and `captureTrust` its answer. `clarify`
 lists missing fields, and `unknown` means no single key matched. `TrustEvidence` is a union by `kind`. The HTTP server
 configures no verifier pair and has no option for one, so E3 never counts as independent evidence over HTTP.
+
+The brain token submits only E0 and E4 through `trustEvidence`, with a weight of at most 0.25. Grounding and
+verification go through `verifierEvidence` and source reads through `connectorEvidence`, each with its own token. With
+the `reportKey` option (the server's `NEURONS_REPORT_KEY`, at least 32 bytes, kept on your backend) `captureTrust` and
+`trustEvidence` are signed reports and may carry a verified customer's weight up to 1.0; every attempt is signed with
+a fresh request id, so a retried report is accepted and replays the same event. The client signs the path it sends,
+base URL prefix included, so a proxy that strips a path prefix before the server makes every signature fail.
+`answerTrust` takes an `episode`, and returns `refused` with `violations` when a constraint the key declares
+(`constraints` and `item` in `declareTrustKey`) forbids the answer.
 
 Every write carries your `eventId`, so a retry with the same body is replayed, never applied twice. All methods retry
 like reads and send no `Idempotency-Key`. Personal data in an answer, quote or source value is refused with status 422

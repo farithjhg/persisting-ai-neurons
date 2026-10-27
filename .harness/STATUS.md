@@ -1,10 +1,12 @@
 State: IN_PROGRESS
-Step: 6/7 - Base: feat/live-brain-observability@bd9c8e1
+Step: 7/7 - Base: feat/live-brain-observability@bd9c8e1
 Task: Evidence boundaries and hard constraints for the trust core (second production-readiness phase).
-Current work: step 4 - clients/typescript: connectorToken/verifierToken/reportKey options (secrets kept private, reportKey at least 32 bytes), connectorEvidence and verifierEvidence on their routes with their tokens, captureTrust and trustEvidence signed when a report key is set (HMAC-SHA256 over method, URL path, timestamp, request id and body; every attempt re-signed with a fresh request id), answerTrust takes an episode, 'refused' decision and violations, key constraints and item. Authorised update of the trust e2e test (E2 through connectorEvidence, plus a 403 assertion for the brain token); new unit tests (routes and tokens, missing-token TypeErrors, signature recomputed and re-signed retries, unsigned without a key, short key refused, secrets out of public state, refused typing) and an e2e test (verifier E1, signed weight accepted and unsigned refused, a constraint refusing an answer over a real server, clarify ['episode']).
+Current work: step 6 - docs: docs/BRAIN_AS_A_SERVICE.md implementation status (evidence boundaries and hard constraints moved to implemented; new limits: credential holders can still assert their kind of evidence, one report key without rotation, replays inside the window after a restart, request ids used up once the signature verifies, stats ignore signature headers, constraints fail open when removed or made stored-only; storage bullet corrected after the Storage Integrity task; measured rows refreshed; revision row 3b), neurons/README.md (refused, hard constraints, evidence boundaries and signed reports, stale 'not built' sentence fixed), neurons/CHANGELOG.md (unreleased entry, breaking for brain-token E1/E2/E3 and unsigned weights), clients/typescript/README.md (new methods, signing, proxy-prefix note).
 Findings reproduced on Base with a disposable probe (scratchpad boundary_probe.py, 2026-10-26):
     finding 1: brain-token E1 -> 200 accepted True; three weight-1.0 E4 accepts under invented subjects -> [200, 200, 200]; after 7 days answer -> trusted
     finding 2: violations(drink:flat_white, episode records declaring a dairy allergy) -> ['constraint:allergens']; TrustBrain.answer -> trusted "drink:flat_white"
+Last verify (step 6): before the docs: bash .harness/dod.sh -> probes: OK; Ran 319 tests ... OK; # pass 52; then "DOD FAIL: neurons/README.md does not mention NEURONS_CONNECTOR_TOKEN"
+    after: bash .harness/dod.sh -> probes: OK / Ran 319 tests in 119.987s / OK / # tests 52 / # pass 52 / # fail 0 / DOD PASS; no TODO/TBD/<<FILL in the four docs
 Last verify (step 4, after review-1 fixes): before the client patch: npm test -> "error TS2339: Property 'connectorEvidence' does not exist on type 'BrainClient'" (and reportKey/connectorToken unknown options)
     after: npm --prefix clients/typescript test -> # tests 52 / # pass 52 / # fail 0
     client mutants rebuilt in disposable copies: signed path = call.path -> # fail 1; key minimum 31 -> # fail 1; byte key kept by reference -> # fail 1
@@ -29,10 +31,11 @@ Decisions for the owner to confirm before arming (the contract assumes these def
     2. One report key per brain (NEURONS_REPORT_KEY), HMAC-SHA256, 300 s window, in-memory replay set (a replay after a restart inside the window is accepted; harmless because trust writes are idempotent by event id). No key rotation in this task.
     3. Hard constraints are declared per key (constraints + item = answer or a field) and evaluated in answer with an optional episode; a record-reading constraint without an episode asks for it (clarify ["episode"]); a violation returns the new decision "refused".
 Baseline: full discovery at bd9c8e1 on Windows: 689 tests, 5 failures (the four SIGTERM CLI tests and test_a_taken_port_exits_non_zero), per the storage task's final verify.
+Reviewer (step 6): APPROVE - rejections 1/3 - "All three required changes from my first review (REJECT 1/3) are in the staged files and are accurate against the code."; README bullets rewrapped.
 Reviewer (step 4): APPROVE - rejections 1/3 - "the blocking item is fixed, all the recommended items are done, and the tests pass (52 of 52)"; 12 of 12 client mutants killed.
 Reviewer (step 3): APPROVE - rejections 1/3 - "The blocking item from my first review is fixed and all six recommended items are done."
 Reviewer (step 2): APPROVE - rejections 1/3 - "The blocking issue is fixed, all three recommended items are done, and every command I ran passed." Minor carried: a stored-only listed constraint should not ask for an episode (test in step 3); fail-open on deleted or stored-only listed constraints documented in step 6.
 Reviewer (step 1): APPROVE - rejections 1/3 - "All three blocking items are fixed and verified, and the minor items were handled." Recommended minors applied before commit: no-constraints key asked with the allergy episode, credentials test cleans its directory and covers report key equal to a token, setup statuses asserted in the HTTP constraint test and dod probe, stale plan block replaced.
 UNVERIFIED (outside this task): deployed behaviour, EFS locks, sustained load, restore drills, real customer data.
 Product readiness: NOT ESTABLISHED.
-Next action: step 6 (docs); step 5 was done in step 3.
+Next action: step 7 (full discovery and final review on the full diff against Base).

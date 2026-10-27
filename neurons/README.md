@@ -151,7 +151,11 @@ trust.answer(subject="customer-9", question="How long does delivery take?", cont
 ```
 
 - `answer` returns exactly one of `trusted`, `provisional` (run your own verify step, E0, before serving), `clarify`,
-  `miss` (call the model, then `capture`) or `unknown`.
+  `miss` (call the model, then `capture`), `unknown` or `refused` (a constraint the key declares forbids the answer
+  for the episode; the result carries the violations and no answer).
+- Hard constraints: `declare_key(..., constraints=[...], item="answer")` (or `item` = one of the key's fields) and
+  `answer(..., episode=...)`. A declared constraint that reads episode records needs the episode (`clarify` with
+  `missing == ["episode"]` otherwise). Only the key's own enforced constraints are evaluated.
 - Evidence kinds: E0 same-model verification, E1 grounding in a document, E2 a source-of-record read, E3
   cross-family verification (independent only for a configured verifier pair), E4 customer outcomes, E5 an optional
   admin review. E0 and E4 alone never make a claim trusted.
@@ -162,10 +166,22 @@ trust.answer(subject="customer-9", question="How long does delivery take?", cont
 - Over HTTP: `POST /v1/brains/{brain}/trust/(capture|evidence|answer|claim)`, `GET /v1/brains/{brain}/trust/stats`,
   and the admin routes `POST /v1/brains/{brain}/admin/trust/(keys|documents|evidence)`. MCP has the same tools and the
   TypeScript client the same methods.
+- Evidence boundaries over HTTP and MCP. The brain token submits E0 and E4 only, with a weight of at most 0.25.
+  Grounding and verification (E1, E3) need the verifier token from `NEURONS_VERIFIER_TOKEN` on `POST
+  /v1/brains/{brain}/trust/verifier/evidence`; source reads (E2) need the connector token from
+  `NEURONS_CONNECTOR_TOKEN` on `POST /v1/brains/{brain}/trust/connector/evidence`. A weight above 0.25 needs a signed
+  report: headers `X-Neurons-Timestamp` (Unix seconds), `X-Neurons-Request-Id` (1 to 128 printable ASCII characters,
+  used once) and `X-Neurons-Signature: v1=<hex>`, where hex is HMAC-SHA256 with `NEURONS_REPORT_KEY` (at least 32
+  bytes) over `METHOD\nPATH\nTIMESTAMP\nREQUEST_ID\n` and the body. Errors: 401 `bad_signature`, 401 `stale_signature`
+  (more than 300 seconds from the server's clock), 409 `replayed_request`, 400 for partial or malformed headers (a
+  request with none of them is simply unsigned), 403 when no report key is set. A route whose token is not set answers
+  403 to everyone. A replay inside the window right after a restart is accepted, and changes nothing because trust
+  writes are idempotent by event id. A request id is used up once its signature verifies, even if the request then
+  fails, so a retry needs a new id. MCP agent tools have the brain token's role; E1, E2, E3 and weights above 0.25 go
+  through the admin tool there (listed only with `--enable-admin`). In-process `TrustBrain` calls are not restricted.
 
-What is not built yet, including authenticated evidence, hard constraints in `answer`, storage recovery and
-single-writer locking, erasure and operations, is listed in the design's implementation status. Product readiness is
-not established.
+What is not built yet, including subject erasure, operations and key rotation, is listed in the design's
+implementation status. Product readiness is not established.
 
 ## Concepts
 

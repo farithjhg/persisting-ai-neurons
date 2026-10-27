@@ -13,8 +13,9 @@ with the same or better outcomes. It extends, and in one place amends, the agree
 
 ## Implementation status
 
-Updated 2026-10-25 by the Automatic Trust Core harness task. Product readiness is **not established**: everything
-below is verified offline only, on simulated customers, unless it says otherwise.
+Updated 2026-10-25 by the Automatic Trust Core harness task, and on 2026-10-27 by the Evidence Boundaries task.
+Product readiness is **not established**: everything below is verified offline only, on simulated customers, unless it
+says otherwise.
 
 ### Implemented
 
@@ -44,17 +45,40 @@ below is verified offline only, on simulated customers, unless it says otherwise
   takes the admin token, and only that route accepts E5. MCP has the same operations as tools, with the admin tools
   listed only under `--enable-admin`. The TypeScript client has typed methods. Errors are content-free and identical
   across transports.
-- **The trial** in `examples/baas_trial` drives the core through these routes and owns no trust policy.
+- **Evidence boundaries.** Holding the brain token alone no longer makes a claim trusted. The brain token submits
+  same-model checks (E0) and customer outcomes (E4) with a weight of at most 0.25. Grounding and verification (E1, E3)
+  need the verifier token (`NEURONS_VERIFIER_TOKEN`) on `POST /v1/brains/{name}/trust/verifier/evidence`, and source
+  reads (E2) need the connector token (`NEURONS_CONNECTOR_TOKEN`) on `POST /v1/brains/{name}/trust/connector/evidence`.
+  A verified customer's weight above 0.25 needs a signed report: HMAC-SHA256 with the report key (`NEURONS_REPORT_KEY`,
+  at least 32 bytes) over method, path, timestamp, request id and body, within 300 seconds of the server's wall clock,
+  with a request id used once. A route whose token is not configured answers 403 to everyone, and every credential must
+  differ from the others.
+- **Hard constraints in `answer`.** A key can declare the constraints that apply to it and what they check (`item`:
+  the answer or one of its fields). `answer` takes an episode and returns `refused`, with the violations and no
+  answer, when a declared constraint forbids the candidate, trusted or provisional. When a declared constraint reads
+  episode records and no episode is given, it asks for one (`clarify ["episode"]`). Only the key's own enforced
+  constraints are evaluated.
+- **The trial** in `examples/baas_trial` drives the core through these routes and owns no trust policy. Its simulated
+  connector holds the connector token, its rule-based second extractor the verifier token, and its weighted outcomes
+  are signed reports.
 
 ### Not implemented, and known limits
 
-- **Caller-asserted evidence.** Anyone holding the brain token can submit the E1 second extraction, the E2 connector
-  value and E4 outcomes under subject names it chooses. One caller can therefore reach `trusted` alone. Signed
-  report-back and separate connector and verifier credentials are not built.
+- **Evidence is authenticated by credential, not by party.** Whoever holds the connector, verifier or report key can
+  still assert that kind of evidence: the boundaries stop the serving app from vouching for itself, not a holder of a
+  stolen credential. Subjects in reports are names the tenant's backend chooses; unsigned outcomes weigh 0.25 at
+  most. There is one report key per brain and no key rotation.
+- **Replays after a restart.** Accepted request ids are kept in memory for the 300-second window. A replay inside the
+  window right after a restart is accepted again; it changes nothing, because every trust write is idempotent by its
+  event id.
+- **Request ids are used up early.** A request id is used up as soon as its signature verifies and its timestamp is
+  inside the window, even if the request then fails validation or times out on the brain's lock, so every retry needs
+  a new id (the TypeScript client signs each attempt afresh). `GET /trust/stats` does not check signature headers.
+- **Constraints fail open when removed.** If a constraint a key lists is later deleted or redeclared as stored-only, it
+  takes no part and the key answers without it.
 - **E3** has no configured verifier pair (owner decision: Anthropic only), so cross-family verification counts as E0.
-- **Hard constraints** are not applied in `answer`.
-- **Storage.** A torn final log line is skipped on reopen but not repaired, so later writes can be lost and the brain
-  can stop opening. Nothing stops two processes from writing one brain directory, which loses writes. SQLite or
+- **Storage.** A torn final log line is now repaired and kept for forensics, and one process at a time owns a brain
+  directory (the Storage Integrity task). Whether the lock works across AWS EFS clients is UNVERIFIED. SQLite or
   PostgreSQL storage and migration from the legacy `KnowledgeBrain` with its 1,000-item cap are not built.
 - **Subject erasure** across claims, episodes, evidence and the log is not built.
 - **Operations.** There are no readiness checks, metrics, alerts or kill switches per key or brain. The 15-minute RPO
@@ -80,13 +104,14 @@ All results are offline unless marked live.
 | Check | Result |
 |---|---|
 | Trust core tests (`tests/brain/test_trust.py`) | 31 pass; review-time mutation scripts outside the repository found 29 policy mutations, all now caught |
-| Brain suite (`tests/brain`) | 277 pass |
+| Brain suite (`tests/brain`) | 314 pass |
 | Trust over HTTP and MCP (`tests/server/test_trust.py`) | 12 pass |
-| Server suite (`tests/server`) | 165 run; the same 5 Windows signal and port tests fail as before this work |
-| TypeScript client | 44 pass, including an end-to-end run against a real server |
+| Evidence boundaries (`tests/brain/test_trust_boundaries.py`, `tests/server/test_trust_boundaries.py`) | 20 and 18 pass; both findings reproduced first, and review-time mutations of the roles, signature window, credential checks and constraint scope are caught |
+| Server suite (`tests/server`) | 185 run; the same 5 Windows signal and port tests fail as before this work |
+| TypeScript client | 52 pass, including end-to-end runs against a real server with the connector, verifier and report credentials |
 | Offline trial, fake model, 600 questions | 243 trusted answers, 0 wrong; 358 model calls against a 600-call baseline |
 | Offline trial promotions | 12, all from source reads (E2); 0 needed human review; 0 needed customer outcomes |
-| **Live** trial, Claude Haiku 5.5, 600 questions, 2026-10-25 | 243 trusted answers, 0 wrong; 359 model calls against a 600-call baseline; cost $0.02566 |
+| **Live** trial, Claude Haiku 5.5, 600 questions, 2026-10-25 (before the evidence boundaries) | 243 trusted answers, 0 wrong; 359 model calls against a 600-call baseline; cost $0.02566 |
 | **Live** trial promotions | 12, all from source reads (E2); 0 needed human review; 0 needed customer outcomes |
 
 The offline trial still **fails** the design's learning-from-use check: no claim became trusted because of customer
@@ -696,3 +721,4 @@ Maintained by the council. See [BRAIN_AS_A_SERVICE_COUNCIL.md](BRAIN_AS_A_SERVIC
 | 2 | 2026-10-23 | Council round 1 (ITERATE): headline moved to governed correctness, numeric per-path economics for two domains (CH-1.1, CH-1.2, A-1.1); verification contract, evidence types with independence, outcome taxonomy, attribution, demotion, anti-Sybil (CH-1.3, CH-1.4, CH-1.7, A-1.3); scope rule (contradictions); learnable-share protocol (CH-1.6, A-1.2); key catalogue, calibrated matching, field extraction, replay log, templated phrasing, latency budget (CH-1.2, CH-1.5, A-1.5, A-1.10); safety targets, TTL, source-of-record audits (CH-1.12); compliance section (CH-1.8, A-1.7); report-back usage protocol (CH-1.13); corrected key-custody claim, Gateway isolation (A-1.6); full amendment, displacement and reduced option R (CH-1.10); storage, migration, compatibility (CH-1.11, A-1.4); evaluation, phases with exit criteria, kill-criteria tests (A-1.8, A-1.9); hard-rule wiring (A-1.11); competition (CH-1.9, A-1.12) |
 | 3 | 2026-10-23 | Council round 2 (ITERATE): narrowed to governed learning of the long tail, complementary to authored control; authored arm in K4; Parlant, Rasa CALM, Bedrock AR in competition (CH-2.1, CH-2.12, A-2.10); K2 derived from economics with time-to-trusted, partner data mandatory, no partner = inconclusive (CH-2.7, CH-2.8, A-2.4, A-2.5); E1 fidelity, E3 agreement bound, E4 inadmissible for `grants`, independence graded, probation, high-risk `ttl`, seeding aligned with section 7 (CH-2.2, CH-2.3, CH-2.4, CH-2.11, A-2.6); option R+ with resolve-before-call, SDK verifier, offline seeding CLI, signed report-back, usage reconciliation (CH-2.5, CH-2.10, A-2.1); paired power calculation, rewritten K3, calibration floor 598/198 (CH-2.9, A-2.2, A-2.3); economics net of hosting, review and labels, router line, authoring and latency value, vendor price model (CH-2.6, A-2.8); migration fixes, storage facts, pooled isolation in P1, MCP wording (A-2.7, A-2.9); erasure-safe replay, ops recovery and incidents, glossary, assumptions register, staffing, UX metrics (CH-2.13, CH-2.14, A-2.11-A-2.14) |
 | 3a | 2026-10-25 | Implementation status section added by the Automatic Trust Core harness task; the design text above it is unchanged |
+| 3b | 2026-10-27 | Implementation status updated by the Evidence Boundaries task: credentials, signed reports, hard constraints in `answer` |

@@ -16,6 +16,15 @@ on-disk format changes.
   The on-disk format is unchanged: only the lock file and the forensic `events.jsonl.torn.<n>` files are new, and
   older versions ignore both. Advisory locks on AWS EFS, and the Linux lock path in general, are not yet verified
   (see [DEPLOY_AWS.md](../docs/DEPLOY_AWS.md)).
+- Unreleased evidence boundaries for the trust core: the brain token submits E0 and E4 only, with a weight of at
+  most 0.25; E1 and E3 need the verifier token (`NEURONS_VERIFIER_TOKEN`, `/trust/verifier/evidence`), E2 the connector
+  token (`NEURONS_CONNECTOR_TOKEN`, `/trust/connector/evidence`), and a weight above 0.25 a signed report (HMAC-SHA256
+  with `NEURONS_REPORT_KEY`, 300-second window, single-use request ids held in memory, so a replay inside the window
+  after a restart is accepted and is idempotent by event id). Keys can declare hard constraints and an
+  `item`; `answer` takes an episode and returns `refused` with the violations when a declared constraint forbids the
+  answer. Breaking for HTTP and MCP callers that sent E1, E2 or E3 or unsigned weights above 0.25 with the brain
+  token. The TypeScript client adds `connectorEvidence`, `verifierEvidence` and `reportKey` signing.
+  No release or version bump; product readiness is not established.
 - Unreleased automatic trust core: public `TrustBrain` and `TrustError` (policy `trust/1`, standard library only).
   Catalogue keys, grounded documents and claims are EPISODIC nodes in the existing write-ahead log; the storage format
   is unchanged. Operations `declare_key`, `ground_document`, `capture`, `evidence` (E0-E5, idempotent event ids),
