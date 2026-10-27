@@ -168,6 +168,20 @@ class CheckTest(unittest.TestCase):
             inputs.read_transcripts(Files(self, rows=[huge]).transcripts)
         self.assertTrue(any("line 1" in p and "at" in p for p in caught.exception.problems))
 
+    def test_numbers_too_large_for_a_float_are_refused_before_the_replay(self):
+        rows = [rec(1, T0, REFUND, {"category": "sale"}, 10 ** 400),
+                rec(2, T0, REFUND, {"category": 10 ** 400}, "store_credit"),
+                rec(3, T0, REFUND, {"category": "sale"}, "store_credit", truth=[10 ** 400])]
+        with self.assertRaises(inputs.InputError) as caught:
+            inputs.read_transcripts(Files(self, rows=rows).transcripts)
+        problems = caught.exception.problems
+        for line, field in ((1, "model_answer"), (2, "context"), (3, "truth")):
+            self.assertTrue(any(f"line {line}" in p and field in p for p in problems), problems)
+        huge = json.loads(json.dumps(CATALOGUE))
+        huge["sources"]["refund.method"][0]["value"] = 10 ** 400
+        with self.assertRaises(inputs.InputError):
+            inputs.read_catalogue(Files(self, catalogue=huge).catalogue)
+
     def test_line_numbers_count_line_feeds_only_and_a_byte_order_mark_is_fine(self):
         good = rec(1, T0, "a question with a line separator \u2028 inside", {"category": "sale"}, "store_credit")
         bad = rec(2, "bad-time", REFUND, {"category": "sale"}, "store_credit")
@@ -288,6 +302,14 @@ class ShadowReplayTest(unittest.TestCase):
                 self.assertNotIn(needle, text)
         for needle in ("SECRET-CONTEXT-3301", "SECRET-ANSWER-5510", "SECRET-TRUTH-7720", "store_credit"):
             self.assertNotIn(needle, text)
+
+    def test_a_null_truth_label_is_unlabelled_not_wrong(self):
+        rows = [rec(1, T0 + 10, REFUND, {"category": "sale"}, "store_credit"),
+                rec(2, T0 + 20, REFUND, {"category": "sale"}, "store_credit", truth=None)]
+        _r, result = self.run_rows(rows)
+        self.assertEqual(result["would_serve"]["answers"], 1)
+        self.assertEqual((result["would_serve"]["labelled"], result["would_serve"]["wrong"]), (0, 0))
+        self.assertEqual(result["inputs"]["labelled"], 0)
 
     def test_seed_claims_are_counted_apart_from_learned_ones(self):
         # Seeds are loaded at the first record's time, so a seed whose source read is already in the export is

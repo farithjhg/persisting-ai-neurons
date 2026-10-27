@@ -33,7 +33,8 @@ Base: feat/live-brain-observability@d2fb49d. Five steps.
    - What: the replay loop (graph clock per record, `dispatch` with roles, shadow attribution, E2 from the source
      export when the claim's `next` asks), the metrics, the Clopper-Pearson bound, K2 inputs, the verdict, and the
      JSON and Markdown writers.
-   - Files: `examples/pilot/replay.py`, `examples/pilot/report.py`.
+   - Files: `examples/pilot/replay.py`, `examples/pilot/report.py`, `examples/pilot/fixtures.py` (moved here from
+     step 4: the AC4 synthetic-fixture tests need the generator; plan update logged in STATUS).
    - Verify: all AC2 to AC4 tests pass. Mutants in scratch copies must be killed:
      - E4 attributed when the answers differ
      - verified weight sent through `caller`
@@ -41,11 +42,9 @@ Base: feat/live-brain-observability@d2fb49d. Five steps.
      - high-risk basis check removed
 
 4. Synthetic fixtures and docs.
-   - What: `examples/pilot/fixtures.py` deterministically writes clean, wrong-source, tiny and no-economics fixtures
-     from `examples/baas_trial/world.py` into a given directory. The fixtures are generated, not committed. Also
-     write `examples/pilot/README.md`, the implementation-status entry and revision row in the design doc, and the
+   - What: (the fixture generator moved to step 3.) Write `examples/pilot/README.md`, the implementation-status entry and revision row in the design doc, and the
      CHANGELOG line. A synthetic run's report goes in `examples/pilot/results/`, labelled synthetic.
-   - Files: `examples/pilot/fixtures.py`, `README.md`, `results/`, `docs/BRAIN_AS_A_SERVICE.md`,
+   - Files: `examples/pilot/README.md`, `results/`, `docs/BRAIN_AS_A_SERVICE.md`,
      `neurons/CHANGELOG.md`.
    - Verify: `bash .harness/dod.sh` reports DOD PASS.
 

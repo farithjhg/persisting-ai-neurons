@@ -39,6 +39,17 @@ def _number(value):
         return False
 
 
+def _floatable(value):
+    """True when every number inside ``value`` converts to a finite float, as the trust core needs."""
+    if isinstance(value, dict):
+        return all(_floatable(item) for item in value.values())
+    if isinstance(value, list):
+        return all(_floatable(item) for item in value)
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return _number(value)
+    return True
+
+
 def parse_time(value):
     """Unix seconds, or ISO 8601 with a UTC offset (``Z`` or ``+00:00``), as float seconds; None if invalid."""
     if _number(value) and value >= 0:
@@ -137,7 +148,7 @@ def read_catalogue(path):
         for index, entry in enumerate(entries):
             at = parse_time(entry.get("at", 0)) if isinstance(entry, dict) else None
             if (not isinstance(entry, dict) or set(entry) - {"conditions", "value", "at"}
-                    or not isinstance(entry.get("conditions"), dict)
+                    or not isinstance(entry.get("conditions"), dict) or not _floatable(entry)
                     or set(entry["conditions"]) != set(spec["fields"]) or "value" not in entry or at is None):
                 problems.append(f"catalogue: sources.{name}[{index}]: needs conditions (the key's fields), value "
                                 "and an optional at")
@@ -184,8 +195,9 @@ def _record_problems(line, row):
         "subject": lambda v: _text(v, 200),
         "question": lambda v: _text(v, 2000),
         "at": lambda v: parse_time(v) is not None,
-        "model_answer": lambda v: v is not None,
-        "context": lambda v: isinstance(v, dict) and all(isinstance(k, str) for k in v),
+        "model_answer": lambda v: v is not None and _floatable(v),
+        "truth": _floatable,
+        "context": lambda v: isinstance(v, dict) and all(isinstance(k, str) for k in v) and _floatable(v),
         "key": lambda v: _text(v, 200),
         "outcome": lambda v: v is None or v in OUTCOMES,
         "verified": lambda v: isinstance(v, bool),
@@ -239,7 +251,7 @@ def read_transcripts(path):
 def summary(catalogue, records):
     """Counts for the check command: no content."""
     return {"records": len(records), "keys": len(catalogue["keys"]),
-            "labelled": sum("truth" in record for record in records),
+            "labelled": sum(record.get("truth") is not None for record in records),
             "outcomes": sum(record.get("outcome") is not None for record in records),
             "verified": sum(record.get("verified") is True for record in records),
             "sources": sum(len(entries) for entries in catalogue["sources"].values()),
