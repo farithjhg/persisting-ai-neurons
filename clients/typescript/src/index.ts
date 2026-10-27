@@ -10,7 +10,7 @@
 // Every admin call is safe to repeat (reads, PUT declarations that replace, idempotent deletes), so each retries like
 // a read and none sends an Idempotency-Key.
 
-import { randomUUID } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 
 export type Fetch = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 
@@ -23,6 +23,15 @@ export interface BrainClientOptions {
   token: string;
   /** The admin token (the server's NEURONS_ADMIN_TOKEN). Without it the admin methods throw a TypeError. */
   adminToken?: string;
+  /** The connector token (NEURONS_CONNECTOR_TOKEN): source-of-record reads (E2). Needed by `connectorEvidence`. */
+  connectorToken?: string;
+  /** The verifier token (NEURONS_VERIFIER_TOKEN): grounding and verification (E1, E3). Needed by `verifierEvidence`. */
+  verifierToken?: string;
+  /** The report key (NEURONS_REPORT_KEY, at least 32 bytes). With it `captureTrust` and `trustEvidence` are signed
+   * reports, which may carry a verified-customer weight above 0.25. Keep it on the tenant's backend. */
+  reportKey?: string | Uint8Array;
+  /** For tests. Default: Date.now (milliseconds), used for the signed report timestamp. */
+  now?: () => number;
   /** Per attempt, connection and answer together. Default 10 000. */
   timeoutMs?: number;
   /** Retries after the first attempt. Default 3. */
@@ -278,12 +287,16 @@ export type TrustValue = TrustScalar | KnowledgeJson[] | { [key: string]: Knowle
 export type TrustRisk = "low" | "medium" | "grants" | "high";
 export type TrustOrigin = "model" | "seed" | "connector";
 export type TrustState = "observed" | "provisional" | "trusted" | "stale" | "withdrawn" | "review";
-export type TrustDecision = "trusted" | "provisional" | "clarify" | "miss" | "unknown";
+export type TrustDecision = "trusted" | "provisional" | "clarify" | "miss" | "unknown" | "refused";
 export type TrustOutcome = "accept" | "reject" | "reopen" | "escalate" | "correct";
 export type TrustEvidenceKind = "E0" | "E1" | "E2" | "E3" | "E4" | "E5";
 
 export interface TrustKeyDeclaration {
   fields: string[];
+  /** Declared constraint ids `answer` must respect; together with `item`. */
+  constraints?: string[];
+  /** What the constraints check: "answer" (the claim's answer) or one of `fields` (its context value). */
+  item?: string;
   /** "grants" is the grants flag on a medium-risk key. */
   risk: TrustRisk;
   grants?: boolean;
@@ -347,6 +360,8 @@ export interface TrustAnswer extends Open {
   decision: TrustDecision;
   key: string | null;
   claim: TrustClaim | null;
+  /** Only when refused: the declared constraints the candidate breaks. */
+  violations?: Array<{ constraint: string; reason: string }>;
   /** The rendered template, only when trusted. */
   text: string | null;
   missing: string[];
@@ -505,7 +520,9 @@ interface Call {
   key?: string;
   retry: RetryPolicy;
   /** Which token the request carries. Default: the brain token. */
-  token?: "brain" | "admin";
+  token?: "brain" | "admin" | "connector" | "verifier";
+  /** Sign the request as a report when a report key is set (every attempt gets a fresh timestamp and request id). */
+  sign?: boolean;
 }
 
 const seg = encodeURIComponent;
@@ -517,9 +534,13 @@ function defined(body: Record<string, unknown>): Record<string, unknown> {
 
 export class BrainClient {
   /** The settings in use, without the token (kept private, so logging a client never prints it). */
-  readonly options: Readonly<Omit<Required<BrainClientOptions>, "token" | "adminToken">>;
+  readonly options: Readonly<Omit<Required<BrainClientOptions>,
+    "token" | "adminToken" | "connectorToken" | "verifierToken" | "reportKey">>;
   readonly #token: string;
   readonly #adminToken: string | undefined;
+  readonly #connectorToken: string | undefined;
+  readonly #verifierToken: string | undefined;
+  readonly #reportKey: Uint8Array | undefined;
 
   constructor(options: BrainClientOptions) {
     for (const key of ["baseUrl", "brain", "token"] as const) {
@@ -550,12 +571,25 @@ export class BrainClient {
     for (const key of ["backoffMs", "maxBackoffMs", "maxRetryAfterMs"] as const) {
       if (!nonNegative(options[key])) throw new TypeError(`BrainClient: ${key} must be a number, 0 or more`);
     }
-    if (options.adminToken !== undefined && (typeof options.adminToken !== "string" || options.adminToken === "")) {
-      throw new TypeError("BrainClient: adminToken must be a non-empty string when given");
+    for (const key of ["adminToken", "connectorToken", "verifierToken"] as const) {
+      if (options[key] !== undefined && (typeof options[key] !== "string" || options[key] === "")) {
+        throw new TypeError(`BrainClient: ${key} must be a non-empty string when given`);
+      }
     }
-    const { token, adminToken, ...rest } = options;
+    let reportKey: Uint8Array | undefined;
+    if (options.reportKey !== undefined) {
+      reportKey = typeof options.reportKey === "string" ? new TextEncoder().encode(options.reportKey)
+        : options.reportKey instanceof Uint8Array ? Uint8Array.from(options.reportKey) : options.reportKey;
+      if (!(reportKey instanceof Uint8Array) || reportKey.length < 32) {
+        throw new TypeError("BrainClient: reportKey must be at least 32 bytes");
+      }
+    }
+    const { token, adminToken, connectorToken, verifierToken, reportKey: _key, ...rest } = options;
     this.#token = token;
     this.#adminToken = adminToken;
+    this.#connectorToken = connectorToken;
+    this.#verifierToken = verifierToken;
+    this.#reportKey = reportKey;
     this.options = {
       timeoutMs: 10_000,
       retries: 3,
@@ -564,6 +598,7 @@ export class BrainClient {
       maxBackoffMs: 2_000,
       sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
       random: Math.random,
+      now: Date.now,
       ...rest,
       baseUrl: options.baseUrl.replace(/\/+$/, ""),
       fetch,
@@ -621,21 +656,34 @@ export class BrainClient {
     subject: string; eventId: string; weight?: number }): Promise<TrustMutation> {
     const body = structuredClone(defined({ key, conditions: claim.conditions, answer: claim.answer, origin: claim.origin,
       subject: claim.subject, event_id: claim.eventId, weight: claim.weight }));
-    return this.call({ method: "POST", path: `${this.brainPath()}/trust/capture`, body, retry: "safe" });
+    return this.call({ method: "POST", path: `${this.brainPath()}/trust/capture`, body, retry: "safe", sign: true });
   }
 
-  /** Add machine evidence (E0-E4) to a claim. E5 needs `adminTrustEvidence`. */
+  /** Same-model verification (E0) or a customer outcome (E4) with the brain token. A weight above 0.25 needs the
+   * `reportKey` option (a signed report). E1/E3 go through `verifierEvidence`, E2 through `connectorEvidence`. */
   trustEvidence(id: string, evidence: TrustEvidence, options: { eventId: string; subject: string }): Promise<TrustMutation> {
     const body = structuredClone({ ...evidence, id, event_id: options.eventId, subject: options.subject });
-    return this.call({ method: "POST", path: `${this.brainPath()}/trust/evidence`, body, retry: "safe" });
+    return this.call({ method: "POST", path: `${this.brainPath()}/trust/evidence`, body, retry: "safe", sign: true });
+  }
+
+  /** A source-of-record read (E2) with the connector token. */
+  connectorEvidence(id: string, evidence: Extract<TrustEvidence, { kind: "E2" }>,
+    options: { eventId: string; subject: string }): Promise<TrustMutation> {
+    return this.credential("connector", id, evidence, options);
+  }
+
+  /** Grounding (E1) or cross-family verification (E3) with the verifier token. */
+  verifierEvidence(id: string, evidence: Extract<TrustEvidence, { kind: "E1" | "E3" }>,
+    options: { eventId: string; subject: string }): Promise<TrustMutation> {
+    return this.credential("verifier", id, evidence, options);
   }
 
   /** Resolve before calling a model: trusted (serve `text`), provisional (pass an E0 gate first), clarify, miss or
    * unknown. Exactly one of `question` and `key`. */
-  answerTrust(request: { subject: string; question?: string; key?: string; context?: Record<string, TrustScalar | null> }):
-    Promise<TrustAnswer> {
+  answerTrust(request: { subject: string; question?: string; key?: string; context?: Record<string, TrustScalar | null>;
+    episode?: string }): Promise<TrustAnswer> {
     const body = structuredClone(defined({ subject: request.subject, question: request.question, key: request.key,
-      context: request.context }));
+      context: request.context, episode: request.episode }));
     return this.call({ method: "POST", path: `${this.brainPath()}/trust/answer`, body, retry: "safe" });
   }
 
@@ -822,6 +870,18 @@ export class BrainClient {
     return `${this.adminPath()}/facts/${seg(src)}/synapses/${seg(rel)}/${seg(dst)}`;
   }
 
+  /** Evidence with the connector or verifier token on its own route; safe to retry, as event ids make it replay.
+   * Without that token the promise rejects with a TypeError before anything is sent. */
+  private credential(which: "connector" | "verifier", id: string, evidence: TrustEvidence,
+    options: { eventId: string; subject: string }): Promise<TrustMutation> {
+    if ((which === "connector" ? this.#connectorToken : this.#verifierToken) === undefined) {
+      return Promise.reject(new TypeError(`BrainClient: this call needs the ${which}Token option`));
+    }
+    const body = structuredClone({ ...evidence, id, event_id: options.eventId, subject: options.subject });
+    return this.call({ method: "POST", path: `${this.brainPath()}/trust/${which}/evidence`, body, retry: "safe",
+      token: which });
+  }
+
   /** An admin call: the admin token, no key, and a retry wherever a read would retry (every admin call is safe to
    * repeat). Without an admin token the promise rejects with a TypeError before anything is sent. */
   private admin<T>(call: Omit<Call, "retry" | "token" | "key">): Promise<T> {
@@ -861,10 +921,25 @@ export class BrainClient {
 
   private async attempt(call: Call):
     Promise<{ ok: true; value: unknown } | { ok: false; error: BrainError; retryAfterMs?: number }> {
-    const token = call.token === "admin" ? this.#adminToken ?? "" : this.#token;
+    const token = call.token === "admin" ? this.#adminToken ?? ""
+      : call.token === "connector" ? this.#connectorToken ?? ""
+        : call.token === "verifier" ? this.#verifierToken ?? "" : this.#token;
     const headers: Record<string, string> = { Authorization: `Bearer ${token}`, Accept: "application/json" };
-    if (call.body !== undefined) headers["Content-Type"] = "application/json";
+    const raw = call.body !== undefined ? JSON.stringify(call.body) : undefined;
+    if (raw !== undefined) headers["Content-Type"] = "application/json";
     if (call.key !== undefined) headers["Idempotency-Key"] = call.key;
+    if (call.sign && this.#reportKey !== undefined) {
+      // HMAC-SHA256 over METHOD\nPATH\nTIMESTAMP\nREQUEST_ID\n + body. A fresh request id per attempt: a retry of a
+      // lost reply is a new report, and the event id makes it a replay of the same write on the server.
+      const stamp = String(Math.floor(this.options.now() / 1000));
+      const requestId = randomUUID();
+      const path = new URL(`${this.options.baseUrl}${call.path}`).pathname;
+      const mac = createHmac("sha256", this.#reportKey)
+        .update(`${call.method}\n${path}\n${stamp}\n${requestId}\n`).update(raw ?? "").digest("hex");
+      headers["X-Neurons-Timestamp"] = stamp;
+      headers["X-Neurons-Request-Id"] = requestId;
+      headers["X-Neurons-Signature"] = `v1=${mac}`;
+    }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(new Error("timeout")), this.options.timeoutMs);
     let response: Response;
@@ -874,7 +949,7 @@ export class BrainClient {
         method: call.method,
         headers,
         signal: controller.signal,
-        ...(call.body !== undefined ? { body: JSON.stringify(call.body) } : {}),
+        ...(raw !== undefined ? { body: raw } : {}),
       });
       text = await response.text();
     } catch (cause) {

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { SHAPES, episode, results } from "./fixtures.js";
-import type { KnowledgeResolution } from "../src/index.js";
+import type { KnowledgeResolution, TrustAnswer, TrustKeyDeclaration } from "../src/index.js";
 
 test("knowledge decisions narrow all four payloads without casts", () => {
   const resolutions: KnowledgeResolution[] = [
@@ -22,6 +22,16 @@ test("knowledge decisions narrow all four payloads without casts", () => {
       default: { const exhaustive: never = result; assert.fail(String(exhaustive)); }
     }
   }
+});
+
+test("a refused trust answer types its violations and keys type their constraints", () => {
+  const refused: TrustAnswer = { decision: "refused", key: "k", claim: null, text: null, missing: [], reason: null,
+    violations: [{ constraint: "constraint:allergens", reason: "dairy" }] };
+  const violations: Array<{ constraint: string; reason: string }> | undefined = refused.violations;
+  assert.equal(violations?.[0]?.constraint, "constraint:allergens");
+  const declaration: TrustKeyDeclaration = { fields: ["occasion"], risk: "high", constraints: ["constraint:allergens"], item: "answer" };
+  const listed: string[] | undefined = declaration.constraints;
+  assert.deepEqual([listed, declaration.item], [["constraint:allergens"], "answer"]);
 });
 
 test("the published types accept what the server sends", () => {

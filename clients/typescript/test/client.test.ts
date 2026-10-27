@@ -1,5 +1,6 @@
 // Unit tests with an injected fetch: the wire format, errors, timeouts, retries and idempotency keys.
 import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
 import { test } from "node:test";
 
 import { BrainClient, BrainError, type BrainClientOptions, type KnowledgeEvent } from "../src/index.js";
@@ -187,6 +188,94 @@ test("trust writes retry lost replies with identical bodies, never retry refusal
   await assert.rejects(withoutAdmin.groundTrustDocument("d", { revision: "1", text: "x" }), TypeError);
   await assert.rejects(withoutAdmin.adminTrustEvidence("id", { kind: "E5", decision: "approve" }, { eventId: "e", subject: "s" }), TypeError);
   assert.equal(empty.calls.length, 0);
+});
+
+test("connector and verifier evidence use their own routes and tokens and need their options", async () => {
+  const { fetch, calls } = scripted({ status: 200, body: {} }, { status: 200, body: {} });
+  const { c } = client(fetch, { connectorToken: "conn", verifierToken: "veri" });
+  await c.connectorEvidence("id/1", { kind: "E2", connector: "orders", value: 7 }, { eventId: "r", subject: "s" });
+  await c.verifierEvidence("id/1", { kind: "E1", document: "doc", quote: "q", conditions: { x: "a" }, answer: 7 },
+    { eventId: "g", subject: "s" });
+  assert.deepEqual(calls.map((call) => [call.url.replace("http://brain.test:8000/v1/brains/cafe", ""), call.headers["authorization"]]), [
+    ["/trust/connector/evidence", "Bearer conn"], ["/trust/verifier/evidence", "Bearer veri"]]);
+  assert.deepEqual(calls[0]?.body, { kind: "E2", connector: "orders", value: 7, id: "id/1", event_id: "r", subject: "s" });
+  assert.ok(calls.every((call) => call.headers["x-neurons-signature"] === undefined));
+  const empty = scripted();
+  const bare = client(empty.fetch).c;
+  await assert.rejects(bare.connectorEvidence("i", { kind: "E2", connector: "o", value: 1 }, { eventId: "e", subject: "s" }), TypeError);
+  await assert.rejects(bare.verifierEvidence("i", { kind: "E3", verdict: "pass", generator: "a", verifier: "b" }, { eventId: "e", subject: "s" }), TypeError);
+  assert.equal(empty.calls.length, 0);
+});
+
+test("with a report key, capture and evidence are signed reports; a retry is re-signed with a new request id", async () => {
+  const key = "a-report-key-0123456789abcdef-0123456789";
+  const { fetch, calls } = scripted(new Error("lost reply"), { status: 200, body: {} }, { status: 200, body: {} },
+    { status: 200, body: {} });
+  const { c } = client(fetch, { reportKey: key, now: () => 1_700_000_123_456 });
+  await c.trustEvidence("id", { kind: "E4", outcome: "accept", weight: 1.0 }, { eventId: "a", subject: "v" });
+  await c.captureTrust("k", { conditions: { x: "a" }, answer: 1, origin: "model", subject: "v", eventId: "c", weight: 1.0 });
+  await c.answerTrust({ subject: "v", key: "k", context: { x: "a" }, episode: "visit:0001" });
+  for (const call of calls.slice(0, 3)) {
+    const stamp = call.headers["x-neurons-timestamp"], requestId = call.headers["x-neurons-request-id"];
+    assert.equal(stamp, "1700000123");
+    const path = new URL(call.url).pathname;
+    const expected = createHmac("sha256", key).update(`POST\n${path}\n${stamp}\n${requestId}\n`)
+      .update(JSON.stringify(call.body)).digest("hex");
+    assert.equal(call.headers["x-neurons-signature"], `v1=${expected}`);
+  }
+  assert.notEqual(calls[0]?.headers["x-neurons-request-id"], calls[1]?.headers["x-neurons-request-id"]);
+  assert.deepEqual(calls[0]?.body, calls[1]?.body);
+  assert.equal(calls[3]?.headers["x-neurons-signature"], undefined, "answers are not reports");
+  assert.deepEqual(calls[3]?.body, { subject: "v", key: "k", context: { x: "a" }, episode: "visit:0001" });
+  const unsigned = scripted({ status: 200, body: {} });
+  await client(unsigned.fetch).c.trustEvidence("id", { kind: "E0", verdict: "pass" }, { eventId: "e", subject: "s" });
+  assert.equal(unsigned.calls[0]?.headers["x-neurons-signature"], undefined);
+  assert.throws(() => client(undefined, { reportKey: "short" }), /reportKey/);
+  assert.throws(() => client(undefined, { reportKey: "k".repeat(31) }), /reportKey/);
+  assert.throws(() => client(undefined, { reportKey: new Uint8Array(31) }), /reportKey/);
+  client(undefined, { reportKey: "k".repeat(32) });
+  client(undefined, { reportKey: new Uint8Array(32) });
+});
+
+test("the signed path is the path sent, a base URL prefix included", async () => {
+  const key = "a-report-key-0123456789abcdef-0123456789";
+  const { fetch, calls } = scripted({ status: 200, body: {} });
+  const { c } = client(fetch, { baseUrl: "http://brain.test:8000/edge/brains", reportKey: key, now: () => 1_700_000_000_000 });
+  await c.trustEvidence("id", { kind: "E0", verdict: "pass" }, { eventId: "e", subject: "s" });
+  const call = calls[0]!;
+  assert.equal(new URL(call.url).pathname, "/edge/brains/v1/brains/cafe/trust/evidence");
+  const expected = createHmac("sha256", key)
+    .update(`POST\n/edge/brains/v1/brains/cafe/trust/evidence\n1700000000\n${call.headers["x-neurons-request-id"]}\n`)
+    .update(JSON.stringify(call.body)).digest("hex");
+  assert.equal(call.headers["x-neurons-signature"], `v1=${expected}`);
+});
+
+test("a byte report key is copied, so changing the caller's array later changes nothing", async () => {
+  const bytes = new TextEncoder().encode("a-report-key-0123456789abcdef-0123456789");
+  const { fetch, calls } = scripted({ status: 200, body: {} });
+  const { c } = client(fetch, { reportKey: bytes, now: () => 1_700_000_000_000 });
+  bytes.fill(0);
+  await c.trustEvidence("id", { kind: "E0", verdict: "pass" }, { eventId: "e", subject: "s" });
+  const call = calls[0]!;
+  const expected = createHmac("sha256", "a-report-key-0123456789abcdef-0123456789")
+    .update(`POST\n${new URL(call.url).pathname}\n1700000000\n${call.headers["x-neurons-request-id"]}\n`)
+    .update(JSON.stringify(call.body)).digest("hex");
+  assert.equal(call.headers["x-neurons-signature"], `v1=${expected}`);
+});
+
+test("secrets stay out of the client's public state", () => {
+  const { c } = client(undefined, { connectorToken: "conn-secret", verifierToken: "veri-secret",
+    reportKey: "report-secret-0123456789abcdef-01234567" });
+  const shown = JSON.stringify(c) + JSON.stringify(c.options);
+  for (const secret of ["conn-secret", "veri-secret", "report-secret"]) assert.ok(!shown.includes(secret), secret);
+});
+
+test("a refused answer carries its violations", async () => {
+  const { fetch } = scripted({ status: 200, body: { decision: "refused", key: "k", claim: null, text: null, missing: [],
+    reason: null, violations: [{ constraint: "constraint:allergens", reason: "dairy" }] } });
+  const answer = await client(fetch).c.answerTrust({ subject: "s", key: "k", episode: "visit:0001" });
+  assert.equal(answer.decision, "refused");
+  assert.deepEqual(answer.violations, [{ constraint: "constraint:allergens", reason: "dairy" }]);
 });
 
 test("requests carry the token, JSON and encoded ids", async () => {
