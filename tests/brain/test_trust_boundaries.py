@@ -89,6 +89,8 @@ class RoleTest(unittest.TestCase):
 
     def test_an_unknown_role_is_a_bad_request(self):
         self.refused("evidence", self.body("E0"), "root", code="bad_request")
+        self.refused("evidence", self.body("E0"), ["caller"], code="bad_request")
+        self.refused("evidence", self.body("E0") | {"kind": ["E0"]}, "caller", code="bad_request")
 
     def test_independent_evidence_through_its_roles_reaches_trusted(self):
         self.call("evidence", self.body("E1"), "verifier")
@@ -231,6 +233,42 @@ class ConstraintTest(unittest.TestCase):
                 with self.assertRaises(TrustError) as caught:
                     self.trust.declare_key("k2", fields=["occasion"], risk="low", **options)
                 self.assertEqual(caught.exception.code, "bad_request")
+
+    def test_redeclaring_a_key_without_constraints_removes_them(self):
+        self.declare()
+        claim = self.trusted_claim()
+        plain = {"fields": ["occasion"], "risk": "high", "connector": "menu"}
+        self.assertFalse(self.trust.declare_key("drink.suggest", **plain)["replayed"])
+        props = self.graph.node("trust:key:drink.suggest").props
+        self.assertNotIn("constraints", props)
+        self.assertNotIn("item", props)
+        self.assertTrue(self.trust.declare_key("drink.suggest", **plain)["replayed"], "an identical call is a replay")
+        for extra in ({}, {"episode": self.episode()}):
+            result = self.ask(**extra)
+            self.assertEqual((result["decision"], result["claim"]["id"]), ("trusted", claim))
+        self.assertNotIn("violations", result, "an answer of a key without constraints keeps Base's shape")
+
+    def test_a_constraint_that_reads_no_records_is_evaluated_without_an_episode(self):
+        declare_constraint(self.graph, "constraint:has_ingredients", shape="path", expect="present",
+                           paths=[["contains"]], engine="constraint/v1")  # enforced, and it reads no records
+        self.declare("drink.made", constraints=["constraint:has_ingredients"])
+        self.trusted_claim("drink.made")
+        result = self.trust.answer(subject="s", key="drink.made", context={"occasion": "cake"})
+        self.assertEqual(result["decision"], "trusted")  # no episode asked for: the rule reads no records
+        espresso = self.trusted_claim("drink.made", answer="drink:espresso", occasion="morning")
+        self.assertIsNotNone(espresso)
+        result = self.trust.answer(subject="s", key="drink.made", context={"occasion": "morning"})
+        self.assertEqual((result["decision"], [v["constraint"] for v in result["violations"]]),
+                         ("refused", ["constraint:has_ingredients"]))
+
+    def test_an_id_that_is_not_an_episode_is_forbidden(self):
+        self.declare()
+        self.trusted_claim()
+        for node in ("drink:espresso", "trust:key:drink.suggest"):
+            with self.subTest(node=node):
+                with self.assertRaises(TrustError) as caught:
+                    self.ask(episode=node)
+                self.assertEqual(caught.exception.code, "forbidden")
 
     def test_constraint_evaluation_writes_nothing(self):
         self.declare()

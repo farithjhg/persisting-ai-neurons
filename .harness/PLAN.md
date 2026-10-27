@@ -16,6 +16,11 @@ out of every commit).
    weight checks before any write, `declare_key(constraints=, item=)` validated against declared constraints, `answer(
    episode=)` with subject check, `violations` evaluation for trusted and provisional candidates, `refused` decision
    and stats. Files: `neurons/trust.py`. Verify: `brain.test_trust_boundaries`, `brain.test_trust` (unchanged) green.
+   *Plan update 2026-10-27 (step-2 review 1):* step 2 also adds tests to `tests/brain/test_trust_boundaries.py`
+   (in GOAL scope): redeclaring a key without constraints removes them (the stored props were merged, so they stayed and
+   an identical call stopped being a replay), a constraint that reads no records is evaluated without an episode, a
+   node that is not an episode is `forbidden`, and a non-string role or kind is `bad_request`. Answers carry
+   `violations` only when `refused`, so a key without constraints keeps Base's answer shape.
 3. **Transports and signing.** `neurons/server.py`: `make_server(connector_token=, verifier_token=, report_key=,
    clock=)`, routes, per-route token check, HMAC verification with constant-time compare, 300 s window, in-memory
    replay set pruned by time, distinct-credential validation, environment variables in `main()`; `neurons/mcp.py`:

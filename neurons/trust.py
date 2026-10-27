@@ -12,6 +12,7 @@ import json
 import math
 import re
 
+from .episodes import CONSTRAINT, EPISODE, _rule_record_kinds, constraints as declared_constraints, violations
 from .graph import EPISODIC
 from .knowledge import KnowledgeError
 from .privacy import EMAIL, mask
@@ -36,6 +37,8 @@ PLACEHOLDER = re.compile(r"\{([a-z_][a-z0-9_]{0,63})\}")
 # A number written in a quote: optional sign, optional thousands groups, optional decimals; never part of a word,
 # a version ("v1.5") or a longer number ("20" holds no "2").
 NUMBER = re.compile(r"(?<![\w.])-?\d{1,3}(?:,\d{3})+(?:\.\d+)?(?![\w])|(?<![\w.])-?\d+(?:\.\d+)?(?![\w])")
+MAX_CONSTRAINTS = 16
+KEY_DEFAULTS = {"constraints": [], "item": None}  # key fields that older declarations do not store
 EVIDENCE_FIELDS = {
     "E0": ("verdict",), "E1": ("document", "quote", "conditions", "answer"), "E2": ("connector", "value"),
     "E3": ("verdict", "generator", "verifier"), "E4": ("outcome", "weight"), "E5": ("decision",),
@@ -391,7 +394,9 @@ class TrustBrain:
     # ------------------------------------------------------------------ admin
 
     def declare_key(self, key, *, fields, risk, grants=None, connector=None, scope="tenant", patterns=(),
-                    template="{answer}", ttl_days=30):
+                    template="{answer}", ttl_days=30, constraints=None, item=None):
+        """``constraints`` (declared constraint ids) and ``item`` (``"answer"`` or a field) come together: ``answer``
+        refuses a candidate whose item value a listed constraint forbids for the episode."""
         _name(key)
         if risk == "grants":  # the contract's risk level "grants" is the grants flag on a medium-risk key
             if grants is not None and grants is not True:
@@ -415,18 +420,35 @@ class TrustBrain:
             _fail()
         if isinstance(ttl_days, bool) or not isinstance(ttl_days, (int, float)) or not 0 < ttl_days <= 365:
             _fail()
+        if (constraints is None) != (item is None):
+            _fail()
+        if constraints is not None:
+            if not isinstance(constraints, list) or not 0 < len(constraints) <= MAX_CONSTRAINTS:
+                _fail()
+            constraints = [_name(constraint) for constraint in constraints]
+            if len(set(constraints)) != len(constraints) or (item != "answer" and item not in fields):
+                _fail()
         spec = {"key": key, "fields": list(fields), "risk": risk, "grants": grants, "connector": connector,
-                "scope": scope, "patterns": patterns, "template": template, "ttl_days": ttl_days}
+                "scope": scope, "patterns": patterns, "template": template, "ttl_days": ttl_days,
+                "constraints": sorted(constraints or []), "item": item}
         with self.graph.lock:
+            for constraint in spec["constraints"]:
+                node = self.graph.node(constraint)
+                if node is None or node.type != CONSTRAINT:
+                    _fail("conflict")  # constraints are declared first, through the constraints API
             old = self.graph.node("trust:key:" + key)
             if old is not None:
-                current = {name: old.props[name] for name in spec}
+                current = {name: old.props.get(name, KEY_DEFAULTS.get(name)) for name in spec}
                 if current == spec:
                     return {"key": key, "revision": old.props["revision"], "replayed": True}
                 if (current["fields"], current["scope"]) != (spec["fields"], spec["scope"]) and self._claims(key):
                     _fail("conflict")
             revision = old.props["revision"] + 1 if old is not None else 1
-            self.graph.add_node("trust:key:" + key, KEY_TYPE, EPISODIC, format=1, revision=revision, **spec)
+            stored = {name: value for name, value in spec.items() if KEY_DEFAULTS.get(name, spec) != value}
+            self.graph.add_node("trust:key:" + key, KEY_TYPE, EPISODIC, format=1, revision=revision, **stored)
+            stale = [name for name in KEY_DEFAULTS if name not in stored and old is not None and name in old.props]
+            if stale:  # add_node merges props: a redeclaration without constraints must drop the old ones
+                self.graph.unset_props("trust:key:" + key, *stale)
             return {"key": key, "revision": revision, "replayed": False}
 
     def ground_document(self, document_id, *, revision, text, source_of_record=False):
@@ -566,8 +588,9 @@ class TrustBrain:
 
     # ------------------------------------------------------------------ serving
 
-    def answer(self, *, subject, question=None, key=None, context=None):
-        """Resolve before the caller's model is called: trusted, provisional, clarify, miss or unknown."""
+    def answer(self, *, subject, question=None, key=None, context=None, episode=None):
+        """Resolve before the caller's model is called: trusted, provisional, clarify, miss, unknown, or refused when
+        a constraint the key declares forbids the candidate's item for ``episode`` (an episode of ``subject``)."""
         _text(subject)
         context = {} if context is None else context
         if not isinstance(context, dict) or len(context) > 64:
@@ -578,7 +601,16 @@ class TrustBrain:
                 _scalar(value)
         if (question is None) == (key is None):
             _fail()
+        if episode is not None:
+            _text(episode)
         with self.graph.lock:
+            episode_props = None
+            if episode is not None:
+                node = self.graph.node(episode)
+                if (node is None or node.type != EPISODE or node.layer != EPISODIC
+                        or node.props.get("subject") not in (None, subject)):
+                    _fail("forbidden")  # the same error whether the episode is missing or another subject's
+                episode_props = node.props
             if key is None:
                 phrase = _phrase(_text(question, 2000))
                 keys = [node.props["key"] for node in self.graph.nodes.values()
@@ -590,6 +622,9 @@ class TrustBrain:
             missing = [field for field in spec["fields"] if context.get(field) in (None, "")]
             if missing:
                 return self._result("clarify", key, missing=missing)
+            rules = self._rules(spec)
+            if episode_props is None and any(_rule_record_kinds(rule) for rule in rules):
+                return self._result("clarify", key, missing=["episode"])
             wanted = {field: _norm(context[field]) for field in spec["fields"]}
             documents, served, held = self._documents(), [], []
             for claim in self._claims(key):
@@ -606,6 +641,9 @@ class TrustBrain:
                 if len({_norm(claim["answer"]) for claim, _ in served}) > 1:
                     return self._result("miss", key, reason="conflicting trusted claims")
                 claim, result = min(served, key=lambda pair: pair[0]["id"])
+                found = self._violations(spec, rules, claim, context, episode_props)
+                if found:
+                    return self._result("refused", key, violations=found, policy=POLICY_VERSION)
                 values = dict(context, answer=claim["answer"])
                 return self._result("trusted", key, claim=self._view(claim, result),
                                     text=render(spec["template"], values), policy=POLICY_VERSION)
@@ -613,8 +651,28 @@ class TrustBrain:
                 claim, result = min(held, key=lambda pair: (pair[1]["state"] != "provisional",
                                                             -_subjects(pair[0]["rows"]), pair[0]["created_at"],
                                                             pair[0]["id"]))
+                found = self._violations(spec, rules, claim, context, episode_props)
+                if found:
+                    return self._result("refused", key, violations=found, policy=POLICY_VERSION)
                 return self._result("provisional", key, claim=self._view(claim, result), policy=POLICY_VERSION)
             return self._result("miss", key)
+
+    def _rules(self, spec):
+        """The enforced constraints the key declares (a constraint declared as stored-only takes no part)."""
+        wanted = set(spec.get("constraints") or ())
+        return [rule for rule in declared_constraints(self.graph)
+                if rule["id"] in wanted and rule.get("enforced", True)]
+
+    def _violations(self, spec, rules, claim, context, episode_props):
+        """Read-only: the declared constraints the candidate's item breaks, as {"constraint", "reason"}."""
+        if not rules:
+            return []
+        value = claim["answer"] if spec.get("item") == "answer" else context.get(spec.get("item"))
+        item = value if isinstance(value, str) else ""
+        records = episode_props["records"] if episode_props is not None else []
+        wanted = {rule["id"] for rule in rules}
+        return [found for found in violations(self.graph, item, records, episode=episode_props)
+                if found["constraint"] in wanted]
 
     def _result(self, decision, key, **extra):
         self.answers[decision] = self.answers.get(decision, 0) + 1
@@ -653,21 +711,53 @@ OPERATIONS = {
     "evidence": ("evidence", ("id", "kind", "event_id", "subject"),
                  ("verdict", "document", "quote", "conditions", "answer", "connector", "value", "generator",
                   "verifier", "outcome", "weight", "decision")),
-    "answer": ("answer", ("subject",), ("question", "key", "context")),
+    "answer": ("answer", ("subject",), ("question", "key", "context", "episode")),
     "claim": ("claim", ("id", "subject"), ()),
     "stats": ("stats", (), ()),
     "keys": ("declare_key", ("key", "fields", "risk"), ("grants", "connector", "scope", "patterns", "template",
-                                                         "ttl_days")),
+                                                         "ttl_days", "constraints", "item")),
     "documents": ("ground_document", ("id", "revision", "text"), ("source_of_record",)),
 }
 ADMIN_OPERATIONS = ("keys", "documents", "evidence")
+# role -> (operations, evidence kinds, highest weight on capture and E4). One role per transport credential: the brain
+# token is "caller" ("reporter" when the request is a valid signed report), the connector token "connector", the
+# verifier token "verifier", the admin token "admin". Independent evidence (E1, E2, E3) never comes from the caller.
+ROLES = {
+    "caller": (("capture", "evidence", "answer", "claim", "stats"), ("E0", "E4"), 0.25),
+    "reporter": (("capture", "evidence", "answer", "claim", "stats"), ("E0", "E4"), 1.0),
+    "connector": (("evidence",), ("E2",), 0.0),
+    "verifier": (("evidence",), ("E1", "E3"), 0.0),
+    "admin": (("keys", "documents", "evidence"), tuple(EVIDENCE_FIELDS), 1.0),
+}
 
 
-def dispatch(brain, operation, body, *, admin=False):
-    """Validate a transport body against the operation's fields, then call the facade."""
+def _authorize(operation, body, role):
+    """Refuse, before anything is written, an operation, evidence kind or weight the role does not hold."""
+    if not isinstance(role, str) or role not in ROLES:
+        _fail()
+    operations, kinds, limit = ROLES[role]
+    if operation not in operations:
+        _fail("forbidden")
+    kind = body.get("kind")
+    if operation == "evidence" and not isinstance(kind, str):
+        _fail()
+    if operation == "evidence" and kind in EVIDENCE_FIELDS and kind not in kinds:
+        _fail("forbidden")
+    weight = body.get("weight")
+    if (operation == "capture" or kind == "E4") and isinstance(weight, (int, float)) and not isinstance(weight, bool) \
+            and weight > limit:
+        _fail("forbidden")
+
+
+def dispatch(brain, operation, body, *, admin=False, role=None):
+    """Validate a transport body against the operation's fields and the caller's ``role``, then call the facade.
+    Without a role (in-process callers) the facade decides as it always has, with E5 only when ``admin``."""
     method, required, optional = OPERATIONS[operation]
     if not isinstance(body, dict) or set(required) - body.keys() or body.keys() - set(required) - set(optional):
         _fail()
+    if role is not None:
+        _authorize(operation, body, role)
+        admin = role == "admin"
     arguments = dict(body)
     if "id" in arguments:
         arguments["claim_id" if operation in ("evidence", "claim") else "document_id"] = arguments.pop("id")
