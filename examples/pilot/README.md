@@ -78,11 +78,17 @@ report is in [results/](results/).
 - **PASS** needs every condition:
   - at least `min_labelled` would-serve answers carry a truth label
   - the 95% one-sided Clopper-Pearson upper bound on their wrong rate is at most `max_wrong_upper`
-  - at least `min_automatic_share` of promotions needed no human approval
+  - at least `min_automatic_share` of promotions needed no human approval. The replay never submits a human review
+    (E5), so in a replay this share is 1.0 by construction whenever anything is promoted. PASS therefore rests on the
+    other three conditions; the share becomes informative only once real reviews are in the evidence.
   - the learned claims' monthly value (their share of the last 14 days' questions x `monthly_questions` x
     `cost_per_model_call`) exceeds hosting plus review cost
 
   PASS means the paid next step is worth doing: the expert-labelled, paired pilot of the design (K3, K4).
+
+  The thresholds in `catalogue.json` override the defaults and are printed at the end of every report. Only tighten
+  them: a looser bar (for example a higher `max_wrong_upper`) makes a PASS mean less, so read the thresholds line
+  before trusting a verdict.
 - **FAIL** means the data already shows harm or a loss:
   - the wrong-rate bound exceeds the limit with enough labels
   - a trusted answer on a high-risk key had no source read or review behind it
