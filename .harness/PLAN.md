@@ -28,6 +28,9 @@ out of every commit).
    new routes, weights above 0.25 signed). Files: `neurons/server.py`, `neurons/mcp.py`, `tests/server/test_trust.py`.
    Verify: `server.test_trust_boundaries`, `server.test_trust`, and the server suite (only the five Base-known Windows
    CLI failures allowed).
+   *Plan update 2026-10-27 (step-2 review 2):* step 3 also adds one test to `tests/brain/test_trust_boundaries.py`: a key whose only listed constraint was redeclared stored-only answers without asking for an episode (a mutant counting stored-only rules survived).
+   *Plan update 2026-10-27 (step 3):* the trial update of step 5 moves into step 3. The server change refuses the trial's brain-token E1/E2 and unsigned weights, so committing step 3 alone would leave `brain.test_baas_trial` red. Step 3 therefore also changes `examples/baas_trial/trial.py` (connector and verifier credentials, signed weighted captures and outcomes, evidence counted by credential), adds three assertions to `tests/brain/test_baas_trial.py` (evidence came through the connector, verifier and signed-report credentials) and regenerates `results/report-fake.*`. Step 5 is then complete with step 3.
+   *Plan update 2026-10-27 (step-3 review 1):* `tests/server/test_trust_boundaries.py` (in GOAL scope) gains the 300-second boundary test with a fixed server clock, an in-process `main()` credential test and accepted agent-tool E0/E4 calls on both backends.
 4. **TypeScript client.** `connectorEvidence`, `verifierEvidence`, `connectorToken`/`verifierToken`/`reportKey`
    options (HMAC with `node:crypto`), `refused` in `TrustAnswer`, `constraints`/`item` in `TrustKeyDeclaration`;
    authorised update of the trust tests; new unit and end-to-end tests. Files: `clients/typescript/**`. Verify: `npm

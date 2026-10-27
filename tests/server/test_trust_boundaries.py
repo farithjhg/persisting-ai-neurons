@@ -4,19 +4,24 @@ The server is built with every credential the contract defines. On a server that
 keyword is left out, so these tests fail on their assertions (the defect) rather than in setUp.
 """
 
+import contextlib
 import hashlib
 import hmac
 import http.client
 import inspect
+import io
 import json
+import os
 import shutil
 import tempfile
 import threading
 import time
 import unittest
+import unittest.mock
 
 from neurons import open_brain
 from neurons.mcp import HttpBackend, LocalBackend, McpToolError
+from neurons import server as server_module
 from neurons.server import make_server
 from neurons.graph import FACT
 
@@ -36,7 +41,7 @@ def _sign(key, method, path, stamp, request_id, raw):
 class Served:
     """A disposable brain behind a server with the brain, admin, connector and verifier tokens and a report key."""
 
-    def __init__(self, report_key=KEY, connector=CONNECTOR, verifier=VERIFIER):
+    def __init__(self, report_key=KEY, connector=CONNECTOR, verifier=VERIFIER, clock=None):
         self.dir = tempfile.mkdtemp(prefix="neurons-boundaries-")
         self.graph = open_brain(self.dir, durable=False)
         self.now = [1_000_000.0]
@@ -44,6 +49,8 @@ class Served:
         known = inspect.signature(make_server).parameters
         extra = {k: v for k, v in (("connector_token", connector), ("verifier_token", verifier),
                                    ("report_key", report_key)) if k in known}
+        if clock is not None and "clock" in known:
+            extra["clock"] = clock
         self.server = make_server(self.graph, TOKEN, NAME, host="127.0.0.1", port=0, admin_token=ADMIN, **extra)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         host, port = self.server.server_address[:2]
@@ -257,6 +264,26 @@ class EvidenceBoundaryTest(_Base):
                 self.assertEqual(errors[0], errors[1])
                 self.assertEqual(errors[0]["code"], "forbidden")
         self.assertTrue(backends[0].call("brain_trust_admin_evidence", self.body("E1"))["accepted"])
+        for backend in backends:  # what the caller role does hold, the agent tool accepts on both backends
+            self.assertTrue(backend.call("brain_trust_evidence", self.body("E0"))["accepted"])
+            self.assertTrue(backend.call("brain_trust_evidence", self.body("E4", subject=type(backend).__name__,
+                                                                          weight=0.25))["accepted"])
+
+    def test_main_refuses_a_bad_set_of_credentials_with_a_parser_error(self):
+        directory = tempfile.mkdtemp(prefix="neurons-main-")
+        self.addCleanup(shutil.rmtree, directory, True)
+        base = {"NEURONS_BRAIN_TOKEN": TOKEN, "NEURONS_ADMIN_TOKEN": ADMIN}
+        for extra in ({"NEURONS_REPORT_KEY": "x" * 31}, {"NEURONS_CONNECTOR_TOKEN": TOKEN},
+                      {"NEURONS_VERIFIER_TOKEN": "v" * 40, "NEURONS_REPORT_KEY": "v" * 40},
+                      {"NEURONS_CONNECTOR_TOKEN": " padded "}):
+            with self.subTest(extra=sorted(extra)):
+                env = {k: v for k, v in os.environ.items() if not k.startswith("NEURONS_")} | base | extra
+                stderr = io.StringIO()
+                with unittest.mock.patch.dict(os.environ, env, clear=True), contextlib.redirect_stderr(stderr):
+                    with self.assertRaises(SystemExit) as caught:
+                        server_module.main(["--brain", directory, "--port", "0"])
+                self.assertEqual(caught.exception.code, 2, stderr.getvalue())
+                self.assertNotIn(TOKEN, stderr.getvalue())
 
 
 class SignedReportTest(_Base):
@@ -302,6 +329,21 @@ class SignedReportTest(_Base):
                 self.assertNotIn(good[3:], text)
                 self.assertNotIn("verified", text)  # the body's subject
                 self.assertNotIn("t-1", text)
+
+    def test_the_window_is_300_seconds_of_the_server_clock_each_way(self):
+        fixed = 2_000_000_000.0
+        other = Served(clock=lambda: fixed)
+        self.addCleanup(other.close)
+        other.call("POST", f"{P}/admin/trust/keys", {"key": "k", "fields": ["x"], "risk": "low"}, token=ADMIN)
+        _, claim = other.call("POST", f"{P}/trust/capture", {"key": "k", "conditions": {"x": "blue"}, "answer": 7,
+                                                             "origin": "model", "subject": "me", "event_id": "c"})
+        for offset, status in ((-300, 200), (300, 200), (-301, 401), (301, 401)):
+            with self.subTest(offset=offset):
+                body = {"id": claim["id"], "kind": "E4", "event_id": f"w{offset}", "subject": f"v{offset}",
+                        "outcome": "accept", "weight": 1.0}
+                actual, result = other.call("POST", f"{P}/trust/evidence", body,
+                                            signature=(KEY, int(fixed) + offset, f"edge{offset}"))
+                self.assertEqual(actual, status, result)
 
     def test_a_stale_timestamp_is_refused(self):
         for offset in (-301, 301):

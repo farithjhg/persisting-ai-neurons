@@ -12,7 +12,11 @@ The wrapper adds no behaviour the library lacks: it authenticates, validates, ma
 Trust (``neurons.trust``): ``POST /v1/brains/<name>/trust/(capture|evidence|answer|claim)`` and
 ``GET /v1/brains/<name>/trust/stats`` take the brain token; ``POST /v1/brains/<name>/admin/trust/(keys|documents|evidence)``
 takes the admin token and is the only way to submit E5. Event ids in the body make retries safe (no Idempotency-Key).
-Refused personal data is 422 ``personal_data``.
+Refused personal data is 422 ``personal_data``. Independent evidence has its own credentials:
+``POST /v1/brains/<name>/trust/connector/evidence`` takes the connector token (``NEURONS_CONNECTOR_TOKEN``, E2 only) and
+``POST /v1/brains/<name>/trust/verifier/evidence`` the verifier token (``NEURONS_VERIFIER_TOKEN``, E1 and E3); the brain
+token submits E0 and E4 only, with a weight of at most 0.25 unless the request is a signed report (HMAC-SHA256 with
+``NEURONS_REPORT_KEY`` over method, path, timestamp, request id and body; 300 s window; request ids are single use).
 
 Run:  NEURONS_BRAIN_TOKEN=... NEURONS_ADMIN_TOKEN=... python -m neurons.server --brain ./brain [--name cafe]
       [--host 127.0.0.1] [--port 8000]
@@ -23,6 +27,8 @@ Plain HTTP, bound to 127.0.0.1 by default: anything beyond one machine puts a TL
 import argparse
 import contextlib
 import copy
+import hashlib
+import hmac
 import json
 import logging
 import math
@@ -47,7 +53,16 @@ from .trust import dispatch as trust_dispatch
 
 TOKEN_ENV = "NEURONS_BRAIN_TOKEN"
 ADMIN_ENV = "NEURONS_ADMIN_TOKEN"
+CONNECTOR_ENV = "NEURONS_CONNECTOR_TOKEN"
+VERIFIER_ENV = "NEURONS_VERIFIER_TOKEN"
+REPORT_ENV = "NEURONS_REPORT_KEY"
 ADMIN_PATH = re.compile(r"/v1/brains/[^/]+/admin(?:/.*)?")  # the routes the admin token opens, routed or not
+CREDENTIAL_PATHS = {"connector": re.compile(r"/v1/brains/[^/]+/trust/connector/evidence"),
+                    "verifier": re.compile(r"/v1/brains/[^/]+/trust/verifier/evidence")}
+CREDENTIAL_ENVS = {"brain": TOKEN_ENV, "admin": ADMIN_ENV, "connector": CONNECTOR_ENV, "verifier": VERIFIER_ENV}
+SIGNATURE_HEADERS = ("X-Neurons-Timestamp", "X-Neurons-Request-Id", "X-Neurons-Signature")
+SIGNATURE_WINDOW = 300      # seconds a signed report's timestamp may be away from the server's wall clock
+MIN_REPORT_KEY = 32         # bytes
 MAX_ID = 200                # characters in a neuron id or a relation declared over HTTP
 LIST_LIMIT = 200            # facts per page by default
 MAX_LIMIT = 1000
@@ -172,11 +187,13 @@ def _props(body, reserved):
 class Request:
     """What an operation needs from one HTTP request; ``line`` is its log line, filled as the request is understood."""
 
-    def __init__(self, raw, query, headers, line):
+    def __init__(self, raw, query, headers, line, method=None, path=None):
         self.raw = raw
         self.query = query
         self.headers = headers
         self.line = line
+        self.method = method
+        self.path = path
 
     def key(self, op):
         """The Idempotency-Key for ``op``, or None; only record, commit, settle and close take one."""
@@ -208,7 +225,11 @@ class Api:
     ``ApiError``. Each operation validates its input and calls the library under the brain's lock, so nothing the
     error table refuses ever reaches the library, and a neuron checked to exist still exists when the library runs."""
 
-    def __init__(self, graph, name, lock_timeout):
+    def __init__(self, graph, name, lock_timeout, report_key=None, clock=time.time):
+        self.report_key = report_key
+        self.clock = clock
+        self.seen = {}  # accepted signed request ids -> when they may be forgotten
+        self.seen_lock = threading.Lock()
         self.graph = graph
         self.episodes = EpisodeBrain(graph)
         self.knowledge = KnowledgeBrain(graph)
@@ -224,6 +245,7 @@ class Api:
             ("POST", r"/v1/brains/([^/]+)/knowledge/(observe|resolve|feedback)", "knowledge"),
             ("POST", A + r"/trust/(keys|documents|evidence)", "admin.trust"),
             ("POST", r"/v1/brains/([^/]+)/trust/(capture|evidence|answer|claim)", "trust"),
+            ("POST", r"/v1/brains/([^/]+)/trust/(connector|verifier)/evidence", "trust.credential"),
             ("GET", r"/v1/brains/([^/]+)/trust/stats", "trust.stats"),
             ("GET", A + r"/facts", "admin.facts.list"),
             ("GET", A + r"/facts/([^/]+)", "admin.facts.read"),
@@ -364,7 +386,43 @@ class Api:
     def op_admin_knowledge(self, request, operation):
         return self.op_knowledge(request, operation)
 
-    def op_trust(self, request, operation, admin=False):
+    def op_trust(self, request, operation):
+        """Trust operations with the brain token: role "caller", or "reporter" for a valid signed report."""
+        return self._trust(request, operation, self._signed_role(request))
+
+    def op_trust_credential(self, request, credential):
+        """Evidence with the connector token (E2) or the verifier token (E1, E3)."""
+        return self._trust(request, "evidence", credential)
+
+    def _signed_role(self, request):
+        """"caller" for an unsigned request, "reporter" for a valid signed report; content-free errors otherwise."""
+        stamp, request_id, signature = (request.headers.get(name) for name in SIGNATURE_HEADERS)
+        if stamp is None and request_id is None and signature is None:
+            return "caller"
+        if stamp is None or request_id is None or signature is None:
+            raise _bad("a signed report needs X-Neurons-Timestamp, X-Neurons-Request-Id and X-Neurons-Signature")
+        if not re.fullmatch(r"[0-9]{1,12}", stamp):
+            raise _bad("X-Neurons-Timestamp must be whole Unix seconds")
+        if not 1 <= len(request_id) <= 128 or not (request_id.isascii() and request_id.isprintable()):
+            raise _bad("X-Neurons-Request-Id must be 1 to 128 printable ASCII characters")
+        if self.report_key is None:
+            raise ApiError(403, "forbidden", f"signed reports are disabled: set {REPORT_ENV} for the server")
+        signed = f"{request.method}\n{request.path}\n{stamp}\n{request_id}\n".encode() + request.raw
+        expected = ("v1=" + hmac.new(self.report_key, signed, hashlib.sha256).hexdigest()).encode()
+        if not hmac.compare_digest(expected, signature.encode("latin-1", "replace")):
+            raise ApiError(401, "bad_signature", "the report's signature does not verify")
+        now = self.clock()
+        if abs(now - int(stamp)) > SIGNATURE_WINDOW:
+            raise ApiError(401, "stale_signature", f"the report's timestamp is more than {SIGNATURE_WINDOW} s away")
+        with self.seen_lock:
+            for old in [rid for rid, until in self.seen.items() if until < now]:
+                del self.seen[old]
+            if request_id in self.seen:
+                raise ApiError(409, "replayed_request", "this signed request id was already accepted")
+            self.seen[request_id] = max(now, int(stamp)) + SIGNATURE_WINDOW
+        return "reporter"
+
+    def _trust(self, request, operation, role):
         """Trust operations (``neurons.trust``): the body is the operation's arguments; event ids make retries safe, so
         no Idempotency-Key. Errors are the library's content-free messages, identical over MCP."""
         request.key("trust")
@@ -377,11 +435,11 @@ class Api:
         except (UnicodeDecodeError, ValueError):
             raise _bad(str(TrustError())) from None
         with self._locked():
-            return 200, self._library(trust_dispatch, self.trust, operation, body, admin=admin)
+            return 200, self._library(trust_dispatch, self.trust, operation, body, role=role)
 
     def op_admin_trust(self, request, operation):
         """Catalogue keys, grounded documents, and evidence with the admin token (the only way to submit E5)."""
-        return self.op_trust(request, operation, admin=True)
+        return self._trust(request, operation, "admin")
 
     def op_trust_stats(self, request):
         if request.query or request.raw:
@@ -826,9 +884,10 @@ class _TimedOut(Exception):
     """The client stopped sending before its request was complete."""
 
 
-def make_handler(api, token, request_timeout, admin_token=None):
-    expected = f"Bearer {token}".encode() if token else None
-    expected_admin = f"Bearer {admin_token}".encode() if admin_token else None
+def make_handler(api, token, request_timeout, admin_token=None, connector_token=None, verifier_token=None):
+    expected = {name: f"Bearer {value}".encode() if value else None
+                for name, value in (("brain", token), ("admin", admin_token), ("connector", connector_token),
+                                    ("verifier", verifier_token))}
 
     class Handler(BaseHTTPRequestHandler):
         server_version = f"neurons/{__version__}"
@@ -863,15 +922,17 @@ def make_handler(api, token, request_timeout, admin_token=None):
             except OSError:
                 pass
 
-        def _authorize(self, admin):
-            """The admin token on an admin path, the brain token anywhere else; never the other one."""
-            wanted = expected_admin if admin else expected
+        def _authorize(self, credential):
+            """The admin token on an admin path, the connector or verifier token on its evidence route, the brain token
+            anywhere else; never another one. A route whose token is not configured answers 403 to everyone."""
+            wanted = expected[credential]
             if wanted is None:
-                raise ApiError(403, "forbidden", f"the admin API is disabled: set {ADMIN_ENV} for the server" if admin
-                               else f"the episode API is disabled: set {TOKEN_ENV} for the server")
+                api_name = {"brain": "episode", "admin": "admin"}.get(credential, credential)
+                raise ApiError(403, "forbidden", f"the {api_name} API is disabled: set {CREDENTIAL_ENVS[credential]} "
+                                                 f"for the server")
             given = (self.headers.get("Authorization") or "").encode("latin-1")  # http.server decodes as latin-1
             if not secrets.compare_digest(given, wanted):
-                raise ApiError(401, "unauthorized", f"missing or wrong {'admin' if admin else 'brain'} token")
+                raise ApiError(401, "unauthorized", f"missing or wrong {credential} token")
 
 
         def _read_body(self, drain_limit):
@@ -913,7 +974,9 @@ def make_handler(api, token, request_timeout, admin_token=None):
                 except ApiError as exc:
                     unrouted = exc
                 try:
-                    self._authorize(ADMIN_PATH.fullmatch(url.path) is not None)
+                    credential = "admin" if ADMIN_PATH.fullmatch(url.path) else next(
+                        (name for name, path in CREDENTIAL_PATHS.items() if path.fullmatch(url.path)), "brain")
+                    self._authorize(credential)
                     denied = None
                 except ApiError as exc:
                     denied = exc
@@ -927,7 +990,7 @@ def make_handler(api, token, request_timeout, admin_token=None):
                     if refused is not None:
                         raise refused
                 handler = getattr(api, "op_" + op.replace(".", "_"))
-                status, payload = handler(Request(raw, url.query, self.headers, line), *args)
+                status, payload = handler(Request(raw, url.query, self.headers, line, method, url.path), *args)
                 return status, payload, ()
             except ApiError as exc:
                 return exc.status, {"error": str(exc), "code": exc.code, **exc.extra}, exc.headers
@@ -979,11 +1042,30 @@ def _valid_token(token):
     return not token or (token.isascii() and token.isprintable() and token.strip() == token)
 
 
+def _credential_problem(token, admin_token, connector_token=None, verifier_token=None, report_key=None):
+    """Why this set of credentials cannot be used together, or None: every one distinct, the report key long enough."""
+    if report_key is not None and len(report_key) < MIN_REPORT_KEY:
+        return f"the report key must be at least {MIN_REPORT_KEY} bytes"
+    given = [(name, value if isinstance(value, bytes) else value.encode())
+             for name, value in (("brain token", token), ("admin token", admin_token),
+                                 ("connector token", connector_token), ("verifier token", verifier_token),
+                                 ("report key", report_key)) if value]
+    for index, (name, value) in enumerate(given):
+        for other, other_value in given[index + 1:]:
+            if secrets.compare_digest(value, other_value):
+                return f"the {other} must differ from the {name}: no credential opens another's routes"
+    return None
+
+
 def make_server(graph, token, name, host="127.0.0.1", port=0, lock_timeout=2.0, request_timeout=5.0,
-                admin_token=None):
+                admin_token=None, connector_token=None, verifier_token=None, report_key=None, clock=time.time):
     """A server for ``graph`` under ``/v1/brains/<name>``, not yet serving: call ``serve_forever``. ``token`` None or
     empty disables every episode route (403) and ``admin_token`` None or empty every admin route; a token must be
-    printable ASCII. On stopping, call ``shutdown`` then ``server_close``, then close the brain."""
+    printable ASCII. ``connector_token`` and ``verifier_token`` open the connector (E2) and verifier (E1, E3) evidence
+    routes, which answer 403 to everyone when unset. ``report_key`` (bytes or text, at least 32 bytes) verifies signed
+    reports within 300 s of ``clock()`` (wall-clock seconds by default, not the brain's clock); without it a signed
+    request is 403. Every credential must differ from the others (``ValueError``). On stopping, call ``shutdown`` then
+    ``server_close``, then close the brain."""
     if not lock_timeout >= 0:
         raise ValueError(f"lock_timeout must be 0 or more seconds, got {lock_timeout!r}")
     if not request_timeout > 0:
@@ -994,8 +1076,21 @@ def make_server(graph, token, name, host="127.0.0.1", port=0, lock_timeout=2.0, 
         raise ValueError("the admin token must be printable ASCII without surrounding spaces")
     if token and admin_token and secrets.compare_digest(token.encode(), admin_token.encode()):
         raise ValueError("the admin token must differ from the brain token: neither opens the other's routes")
-    return BrainServer((host, port), make_handler(Api(graph, name, lock_timeout), token, request_timeout,
-                                                  admin_token=admin_token))
+    for label, value in (("connector", connector_token), ("verifier", verifier_token)):
+        if not _valid_token(value):
+            raise ValueError(f"the {label} token must be printable ASCII without surrounding spaces")
+    if isinstance(report_key, str):
+        report_key = report_key.encode()
+    if report_key is not None and not isinstance(report_key, bytes):
+        raise ValueError("the report key must be bytes or text")
+    problem = _credential_problem(token, admin_token, connector_token or None, verifier_token or None,
+                                  report_key or None)
+    if problem:
+        raise ValueError(problem)
+    api = Api(graph, name, lock_timeout, report_key=report_key or None, clock=clock)
+    return BrainServer((host, port), make_handler(api, token, request_timeout, admin_token=admin_token,
+                                                  connector_token=connector_token or None,
+                                                  verifier_token=verifier_token or None))
 
 
 def main(argv=None):
@@ -1033,6 +1128,15 @@ def main(argv=None):
         parser.error(f"{ADMIN_ENV} must be printable ASCII without surrounding spaces")
     if token and admin_token and secrets.compare_digest(token.encode(), admin_token.encode()):
         parser.error(f"{ADMIN_ENV} must differ from {TOKEN_ENV}: neither token opens the other's routes")
+    connector_token = os.environ.get(CONNECTOR_ENV) or None  # optional: unset disables that evidence route (403)
+    verifier_token = os.environ.get(VERIFIER_ENV) or None
+    report_key = (os.environ.get(REPORT_ENV) or "").encode() or None
+    for env, value in ((CONNECTOR_ENV, connector_token), (VERIFIER_ENV, verifier_token)):
+        if not _valid_token(value):
+            parser.error(f"{env} must be printable ASCII without surrounding spaces")
+    problem = _credential_problem(token, admin_token, connector_token, verifier_token, report_key)
+    if problem:
+        parser.error(f"{problem} (check {TOKEN_ENV}, {ADMIN_ENV}, {CONNECTOR_ENV}, {VERIFIER_ENV}, {REPORT_ENV})")
 
     if args.port:  # a taken port is reported as before, ahead of the brain's lock (a held brain is often the reason)
         BrainServer((args.host, args.port), BaseHTTPRequestHandler).server_close()
@@ -1043,7 +1147,8 @@ def main(argv=None):
         return 2
     try:
         server = make_server(graph, token, name, host=args.host, port=args.port, lock_timeout=args.lock_timeout,
-                             request_timeout=args.request_timeout, admin_token=admin_token)
+                             request_timeout=args.request_timeout, admin_token=admin_token,
+                             connector_token=connector_token, verifier_token=verifier_token, report_key=report_key)
     except BaseException:
         graph.log.close()  # the port is taken, or the like: leave the brain directory closed
         raise

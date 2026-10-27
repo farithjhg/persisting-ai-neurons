@@ -9,6 +9,8 @@ the system of record (connector) and the optional reviewer are simulated; the mo
 """
 
 import argparse
+import hashlib
+import hmac
 import http.client
 import json
 import math
@@ -34,6 +36,12 @@ from examples.baas_trial import world
 DAY = 86400
 TOKEN, ADMIN, NAME = "trial-brain-token-5a1f", "trial-admin-token-9c2e", "acme-returns"
 CONNECTOR = "acme-orders"  # the simulated system of record behind every key the catalogue marks with a connector
+# Independent evidence has its own credentials, and verified-customer weight comes only in signed reports: the
+# simulated connector holds the connector token, the rule-based second extractor the verifier token, and the tenant's
+# backend the report key.
+CONNECTOR_TOKEN, VERIFIER_TOKEN = "trial-connector-token-7d2b", "trial-verifier-token-4c8e"
+REPORT_KEY = b"trial-report-key-0123456789abcdef-0123"
+CREDENTIAL_TOKENS = {"brain": TOKEN, "admin": ADMIN, "connector": CONNECTOR_TOKEN, "verifier": VERIFIER_TOKEN}
 TTL_DAYS = 30
 PRICES = {"claude-haiku-5-5": (0.10, 0.50), "claude-sonnet-5-5": (2.0, 10.0), "claude-opus-5-5": (4.0, 20.0), "fake": (0.10, 0.50)}
 
@@ -146,17 +154,26 @@ class Brain:
         self.dir = tempfile.mkdtemp(prefix="baas-trial-")
         self.graph = open_brain(self.dir, durable=False)
         self.graph.clock = clock
-        self.server = make_server(self.graph, TOKEN, NAME, host="127.0.0.1", port=0, admin_token=ADMIN)
+        self.server = make_server(self.graph, TOKEN, NAME, host="127.0.0.1", port=0, admin_token=ADMIN,
+                                  connector_token=CONNECTOR_TOKEN, verifier_token=VERIFIER_TOKEN, report_key=REPORT_KEY)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.requests = 0
 
-    def call(self, method, path, body=None, admin=False):
+    def call(self, method, path, body=None, admin=False, credential=None, sign=False):
+        """``credential`` picks the token (brain by default, admin with ``admin``); ``sign`` makes it a signed report."""
         host, port = self.server.server_address[:2]
         connection = http.client.HTTPConnection(host, port, timeout=10)
-        headers = {"Authorization": f"Bearer {ADMIN if admin else TOKEN}", "Content-Type": "application/json"}
+        token = CREDENTIAL_TOKENS[credential or ("admin" if admin else "brain")]
+        full = f"/v1/brains/{NAME}{path}"
+        raw = json.dumps(body).encode() if body is not None else None
+        headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+        if sign:
+            stamp, request_id = str(int(time.time())), f"trial-{self.requests}"
+            signed = f"{method}\n{full}\n{stamp}\n{request_id}\n".encode() + (raw or b"")
+            headers.update({"X-Neurons-Timestamp": stamp, "X-Neurons-Request-Id": request_id,
+                            "X-Neurons-Signature": "v1=" + hmac.new(REPORT_KEY, signed, hashlib.sha256).hexdigest()})
         try:
-            connection.request(method, f"/v1/brains/{NAME}{path}", body=json.dumps(body) if body is not None else None,
-                               headers=headers)
+            connection.request(method, full, body=raw, headers=headers)
             response = connection.getresponse()
             payload = json.loads(response.read() or b"null")
         finally:
@@ -188,6 +205,7 @@ class Trial:
         self.claims, self.records, self.events = {}, [], []
         self.review_queue, self.reviewed, self.reviews_used, self.source_reads = [], set(), {}, 0
         self.sequence, self.last_refresh, self.capture_refused = 0, None, 0
+        self.evidence_by_credential = {}  # how many evidence rows each credential submitted
         catalogue_claims = world.claims()
         self.random.shuffle(catalogue_claims)
         weights = [1 / (rank + 1) ** zipf for rank in range(len(catalogue_claims))]
@@ -262,7 +280,7 @@ class Trial:
         try:
             result = self.brain.call("POST", "/trust/capture", {
                 "key": key, "conditions": dict(conditions), "answer": answer, "origin": origin, "subject": subject,
-                "event_id": self._event(), "weight": weight})
+                "event_id": self._event(), "weight": weight}, sign=weight > 0.25)
         except RuntimeError:  # the core refused the answer (malformed, too large or personal data): nothing stored
             self.capture_refused += 1
             return None
@@ -273,9 +291,21 @@ class Trial:
         return result["id"]
 
     def _evidence(self, claim, kind, subject="trial", admin=False, **payload):
-        path = "/admin/trust/evidence" if admin else "/trust/evidence"
-        return self.brain.call("POST", path, dict(payload, id=claim, kind=kind, event_id=self._event(),
-                                                  subject=subject), admin=admin)
+        """Through the credential the kind needs: the verifier token (E1, E3), the connector token (E2), a signed
+        report for a verified customer's outcome (E4 above 0.25), the brain token otherwise, the admin token for E5."""
+        body = dict(payload, id=claim, kind=kind, event_id=self._event(), subject=subject)
+        if admin:
+            credential, path, sign = "admin", "/admin/trust/evidence", False
+        elif kind in ("E1", "E3"):
+            credential, path, sign = "verifier", "/trust/verifier/evidence", False
+        elif kind == "E2":
+            credential, path, sign = "connector", "/trust/connector/evidence", False
+        else:
+            sign = kind == "E4" and payload.get("weight", 0.25) > 0.25
+            credential, path = ("reporter" if sign else "brain"), "/trust/evidence"
+        self.evidence_by_credential[credential] = self.evidence_by_credential.get(credential, 0) + 1
+        return self.brain.call("POST", path, body, credential="brain" if credential == "reporter" else credential,
+                               sign=sign)
 
     def _view(self, claim):
         return self.brain.call("POST", "/trust/claim", {"id": claim, "subject": "trial"})
@@ -440,6 +470,7 @@ class Trial:
                        "output_tokens": self.model.output_tokens, "dollars": round(self.model.dollars, 5),
                        "brain_http_requests": self.brain.requests, "source_reads": self.source_reads,
                        "reviews": sum(self.reviews_used.values()), "captures_refused": self.capture_refused,
+                       "evidence_by_credential": dict(sorted(self.evidence_by_credential.items())),
                        "baseline_llm_calls": len(served), "baseline_dollars_estimate": round(len(served) * mean_generation, 5)},
             "paths": by_path, "weeks": weeks,
             "claims": {"total": len(self.claims), "trusted_now": trust["claims"].get("trusted", 0),

@@ -7,7 +7,7 @@ role keep Base behaviour. Hard constraints are declared per key and evaluated in
 import inspect
 import unittest
 
-from neurons import EPISODIC, EpisodeBrain, Graph, TrustBrain, TrustError, declare_constraint
+from neurons import EPISODIC, EpisodeBrain, Graph, TrustBrain, TrustError, constraints, declare_constraint
 from neurons.graph import FACT
 from neurons.trust import dispatch
 from brain.fakes import DAY, Clock
@@ -260,6 +260,18 @@ class ConstraintTest(unittest.TestCase):
         result = self.trust.answer(subject="s", key="drink.made", context={"occasion": "morning"})
         self.assertEqual((result["decision"], [v["constraint"] for v in result["violations"]]),
                          ("refused", ["constraint:has_ingredients"]))
+
+    def test_a_listed_constraint_made_stored_only_takes_no_part(self):
+        self.declare()
+        claim = self.trusted_claim()
+        # Redeclared as a rule this engine stores but does not evaluate (enforced False) that still reads episode
+        # records: counting it would ask for an episode, so the test catches a stored-only rule taking part.
+        declare_constraint(self.graph, "constraint:allergens", shape="compare",
+                           left="episode.records[declares_allergy].allergen", op="eq", right="item")
+        rule = next(c for c in constraints(self.graph) if c["id"] == "constraint:allergens")
+        self.assertFalse(rule["enforced"])
+        result = self.ask()  # no episode is asked for: the only listed constraint takes no part any more
+        self.assertEqual((result["decision"], result["claim"]["id"]), ("trusted", claim))
 
     def test_an_id_that_is_not_an_episode_is_forbidden(self):
         self.declare()

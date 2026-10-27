@@ -45,6 +45,11 @@ class BaasTrialTest(unittest.TestCase):
         self.assertGreater(report["claims"]["promotions"], 0)
         self.assertEqual(report["claims"]["promotions_with_human_review"], 0)
         self.assertEqual(sum(report["trust_stats"]["promotions"].values()), report["claims"]["promotions"])
+        # Independent evidence arrived only through its own credentials, and verified weight only in signed reports.
+        by_credential = report["totals"]["evidence_by_credential"]
+        self.assertGreater(by_credential.get("connector", 0), 0)
+        self.assertGreater(by_credential.get("verifier", 0), 0)
+        self.assertGreater(by_credential.get("reporter", 0), 0)
 
     def test_wrong_seed_extraction_is_refused_by_the_core(self):
         class WrongExtraction(FakeModel):

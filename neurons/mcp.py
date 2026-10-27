@@ -72,8 +72,9 @@ class LocalBackend:
             if tool in KNOWLEDGE_OPERATIONS:
                 return _dispatch(self.knowledge, KNOWLEDGE_OPERATIONS[tool], args)
             if tool in TRUST_OPERATIONS:
-                operation, admin = TRUST_OPERATIONS[tool]
-                return trust_dispatch(self.trust, operation, {} if args is None else args, admin=admin)
+                operation, admin = TRUST_OPERATIONS[tool]  # agent tools are the caller role, as the brain token is
+                return trust_dispatch(self.trust, operation, {} if args is None else args,
+                                      role="admin" if admin else "caller")
             return getattr(self, f"_tool_{tool}")(args or {})
         except KnowledgeError as exc:
             raise McpToolError(exc.code, str(exc)) from None

@@ -35,6 +35,12 @@
     "source_reads": 54,
     "reviews": 0,
     "captures_refused": 0,
+    "evidence_by_credential": {
+      "brain": 239,
+      "connector": 54,
+      "reporter": 30,
+      "verifier": 12
+    },
     "baseline_llm_calls": 600,
     "baseline_dollars_estimate": 0.0456
   },

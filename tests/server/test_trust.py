@@ -1,9 +1,16 @@
 """Trust operations over HTTP and MCP: every route and tool, token separation, validation, idempotent event ids and
-transport parity of content-free errors."""
+transport parity of content-free errors.
 
+Independent evidence goes through its own credentials (E1 and E3 with the verifier token, E2 with the connector token)
+and weights above 0.25 are signed reports, as tests/server/test_trust_boundaries.py specifies."""
+
+import hashlib
+import hmac
 import http.client
 import json
+import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 
@@ -19,6 +26,30 @@ KEY = {"key": "shipping.days", "fields": ["country"], "risk": "low", "patterns":
        "template": "Delivery to {country} takes {answer} days."}
 AGENT_ROUTES = ("capture", "evidence", "answer", "claim")
 ADMIN_ROUTES = ("keys", "documents", "evidence")
+CONNECTOR, VERIFIER = "trust-connector-token-8", "trust-verifier-token-9"
+REPORT_KEY = b"trust-report-key-0123456789abcdef-0123"
+
+
+class CredentialRunning(Running):
+    """``Running`` with the connector and verifier tokens and a report key."""
+
+    def __init__(self):
+        self.dir = tempfile.mkdtemp(prefix="neurons-server-")
+        self.graph = open_brain(self.dir, durable=False)
+        self.server = make_server(self.graph, TOKEN, NAME, host="127.0.0.1", port=0, admin_token=ADMIN,
+                                  connector_token=CONNECTOR, verifier_token=VERIFIER, report_key=REPORT_KEY)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.signed = 0
+
+    def signed_call(self, path, body):
+        """POST ``body`` as a signed report with the brain token."""
+        self.signed += 1
+        raw, stamp, request_id = json.dumps(body).encode(), str(int(time.time())), f"report-{self.signed}"
+        mac = hmac.new(REPORT_KEY, f"POST\n{path}\n{stamp}\n{request_id}\n".encode() + raw, hashlib.sha256)
+        return self.call("POST", path, raw=raw, headers={"X-Neurons-Timestamp": stamp,
+                                                         "X-Neurons-Request-Id": request_id,
+                                                         "X-Neurons-Signature": "v1=" + mac.hexdigest()})
 
 
 class Clock:
@@ -31,7 +62,7 @@ class Clock:
 
 class TrustTransportTest(unittest.TestCase):
     def setUp(self):
-        self.srv = Running(seeded=False)
+        self.srv = CredentialRunning()
         self.clock = Clock()
         self.srv.graph.clock = self.clock
         self.events = 0
@@ -39,10 +70,10 @@ class TrustTransportTest(unittest.TestCase):
     def tearDown(self):
         self.srv.close()
 
-    def post(self, operation, body, *, admin=False, status=200, **kwargs):
+    def post(self, operation, body, *, admin=False, status=200, token=None, **kwargs):
         prefix = "/admin" if admin else ""
         actual, result, _ = self.srv.call("POST", f"{PREFIX}{prefix}/trust/{operation}", body,
-                                          token=ADMIN if admin else TOKEN, **kwargs)
+                                          token=token or (ADMIN if admin else TOKEN), **kwargs)
         self.assertEqual(actual, status, result)
         return result
 
@@ -64,7 +95,16 @@ class TrustTransportTest(unittest.TestCase):
                                      "origin": "model", "subject": subject, "event_id": self.event()})
 
     def evidence(self, claim, kind, subject="system", admin=False, status=200, **payload):
+        """Through the credential the kind needs: verifier (E1, E3), connector (E2), a signed report (E4 above 0.25)."""
         body = dict(payload, id=claim, kind=kind, event_id=self.event(), subject=subject)
+        if not admin and kind in ("E1", "E3"):
+            return self.post("verifier/evidence", body, status=status, token=VERIFIER)
+        if not admin and kind == "E2":
+            return self.post("connector/evidence", body, status=status, token=CONNECTOR)
+        if not admin and kind == "E4" and payload.get("weight", 0.25) > 0.25:
+            actual, result, _ = self.srv.signed_call(f"{PREFIX}/trust/evidence", body)
+            self.assertEqual(actual, status, result)
+            return result
         return self.post("evidence", body, admin=admin, status=status)
 
     def answer(self, subject="zoe"):
@@ -138,8 +178,8 @@ class TrustTransportTest(unittest.TestCase):
             ("capture", {"key": "private-value", "conditions": {}, "answer": 1, "origin": "model", "subject": "a",
                          "event_id": "nf"}, False, 404, "not_found"),
             ("capture", {"key": "shipping.days", "private-value": 1}, False, 400, "bad_request"),
-            ("evidence", {"id": claim, "kind": "E2", "event_id": "x", "subject": "s", "connector": "private-value",
-                          "value": 2}, False, 409, "conflict"),
+            ("connector/evidence", {"id": claim, "kind": "E2", "event_id": "x", "subject": "s",
+                                    "connector": "private-value", "value": 2}, False, 409, "conflict"),
             ("evidence", {"id": "trust:claim:private-value", "kind": "E0", "event_id": "y", "subject": "s",
                           "verdict": "pass"}, False, 404, "not_found"),
             ("answer", {"subject": "s"}, False, 400, "bad_request"),
@@ -151,7 +191,8 @@ class TrustTransportTest(unittest.TestCase):
         )
         for operation, body, admin, status, code in cases:
             before = self.srv.graph.seq
-            result = self.post(operation, body, admin=admin, status=status)
+            result = self.post(operation, body, admin=admin, status=status,
+                               token=CONNECTOR if operation == "connector/evidence" else None)
             self.assertEqual(result["code"], code, operation)
             self.assertNotIn("private", json.dumps(result))
             self.assertEqual(before, self.srv.graph.seq)
@@ -254,13 +295,14 @@ class TrustMcpTest(unittest.TestCase):
             claim = backend.call("brain_trust_capture", {"key": f"shipping{index}", "conditions": {"country": "ES"},
                                                          "answer": 2, "origin": "model", "subject": "alice",
                                                          "event_id": f"c{index}"})["id"]
-            backend.call("brain_trust_evidence", {"id": claim, "kind": "E1", "event_id": f"g{index}", "subject": "s",
-                                                  "document": f"faq{index}",
-                                                  "quote": f"| shipping{index} | country=ES | 2 |",
-                                                  "conditions": {"country": "ES"}, "answer": 2})
+            # E1 and weight 1.0 are not the agent tools' to give (caller role): the admin tool carries them.
+            backend.call("brain_trust_admin_evidence", {"id": claim, "kind": "E1", "event_id": f"g{index}",
+                                                        "subject": "s", "document": f"faq{index}",
+                                                        "quote": f"| shipping{index} | country=ES | 2 |",
+                                                        "conditions": {"country": "ES"}, "answer": 2})
             for subject in "abc":
-                backend.call("brain_trust_evidence", {"id": claim, "kind": "E4", "event_id": f"a{subject}{index}",
-                                                      "subject": subject, "outcome": "accept", "weight": 1.0})
+                backend.call("brain_trust_admin_evidence", {"id": claim, "kind": "E4", "event_id": f"a{subject}{index}",
+                                                            "subject": subject, "outcome": "accept", "weight": 1.0})
             results.append(claim)
         self.clock.now += 7 * DAY
         for index, backend in enumerate(self.backends()):
