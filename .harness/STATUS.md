@@ -1,10 +1,13 @@
-State: IN_PROGRESS
+State: COMPLETE
 Step: 7/7 - Base: feat/live-brain-observability@bd9c8e1
 Task: Evidence boundaries and hard constraints for the trust core (second production-readiness phase).
-Current work: step 6 - docs: docs/BRAIN_AS_A_SERVICE.md implementation status (evidence boundaries and hard constraints moved to implemented; new limits: credential holders can still assert their kind of evidence, one report key without rotation, replays inside the window after a restart, request ids used up once the signature verifies, stats ignore signature headers, constraints fail open when removed or made stored-only; storage bullet corrected after the Storage Integrity task; measured rows refreshed; revision row 3b), neurons/README.md (refused, hard constraints, evidence boundaries and signed reports, stale 'not built' sentence fixed), neurons/CHANGELOG.md (unreleased entry, breaking for brain-token E1/E2/E3 and unsigned weights), clients/typescript/README.md (new methods, signing, proxy-prefix note).
+Current work: none - task complete (final review APPROVE, dod green).
 Findings reproduced on Base with a disposable probe (scratchpad boundary_probe.py, 2026-10-26):
     finding 1: brain-token E1 -> 200 accepted True; three weight-1.0 E4 accepts under invented subjects -> [200, 200, 200]; after 7 days answer -> trusted
     finding 2: violations(drink:flat_white, episode records declaring a dairy allergy) -> ['constraint:allergens']; TrustBrain.answer -> trusted "drink:flat_white"
+Last verify (step 7): full discovery (.venv python -m unittest discover -s tests -t tests): Ran 727 tests in 262.378s / FAILED (failures=5), 274 s - exactly the five Base-known Windows CLI tests (test_admin_auth sigterm, test_cli taken port, idle sigterm, sigterm restart, sigterm write in flight). Base bd9c8e1 had 689 tests with the same five.
+    final-review minors applied (docs only): per-subject 0.25 cap documented as a known limit (verifier E1 + 12 unsigned caller E4 subjects reach trusted; GOAL forbids policy changes, so a later policy phase should cap total unverified weight) in docs/BRAIN_AS_A_SERVICE.md and neurons/README.md; lowercase hex signature noted in neurons/README.md. Then bash .harness/dod.sh -> probes: OK / Ran 319 tests in 119.513s / OK / # pass 52 / # fail 0 / DOD PASS.
+    carried minors (not fixed): no test pins replay-set pruning (correct by reading; growth bounded by the window and only for report-key holders); 400 cases do not assert content-free bodies (messages carry no header values); the Storage bullet rewrite in docs/BRAIN_AS_A_SERVICE.md goes slightly beyond the docs scope and is accurate against the Storage Integrity changelog.
 Last verify (step 6): before the docs: bash .harness/dod.sh -> probes: OK; Ran 319 tests ... OK; # pass 52; then "DOD FAIL: neurons/README.md does not mention NEURONS_CONNECTOR_TOKEN"
     after: bash .harness/dod.sh -> probes: OK / Ran 319 tests in 119.987s / OK / # tests 52 / # pass 52 / # fail 0 / DOD PASS; no TODO/TBD/<<FILL in the four docs
 Last verify (step 4, after review-1 fixes): before the client patch: npm test -> "error TS2339: Property 'connectorEvidence' does not exist on type 'BrainClient'" (and reportKey/connectorToken unknown options)
@@ -31,6 +34,7 @@ Decisions for the owner to confirm before arming (the contract assumes these def
     2. One report key per brain (NEURONS_REPORT_KEY), HMAC-SHA256, 300 s window, in-memory replay set (a replay after a restart inside the window is accepted; harmless because trust writes are idempotent by event id). No key rotation in this task.
     3. Hard constraints are declared per key (constraints + item = answer or a field) and evaluated in answer with an optional episode; a record-reading constraint without an episode asks for it (clarify ["episode"]); a violation returns the new decision "refused".
 Baseline: full discovery at bd9c8e1 on Windows: 689 tests, 5 failures (the four SIGTERM CLI tests and test_a_taken_port_exits_non_zero), per the storage task's final verify.
+Reviewer (final): APPROVE - "APPROVE: both findings are closed in code and by tests that fail without the fix, the signed-report path compares in constant time and is bounded by the 300 s window, dod.sh passes and the commits hold only task files; the one gap worth fixing is a docs sentence saying the 0.25 cap on unsigned outcomes is per subject, not a total."
 Reviewer (step 6): APPROVE - rejections 1/3 - "All three required changes from my first review (REJECT 1/3) are in the staged files and are accurate against the code."; README bullets rewrapped.
 Reviewer (step 4): APPROVE - rejections 1/3 - "the blocking item is fixed, all the recommended items are done, and the tests pass (52 of 52)"; 12 of 12 client mutants killed.
 Reviewer (step 3): APPROVE - rejections 1/3 - "The blocking item from my first review is fixed and all six recommended items are done."
@@ -38,4 +42,4 @@ Reviewer (step 2): APPROVE - rejections 1/3 - "The blocking issue is fixed, all 
 Reviewer (step 1): APPROVE - rejections 1/3 - "All three blocking items are fixed and verified, and the minor items were handled." Recommended minors applied before commit: no-constraints key asked with the allergy episode, credentials test cleans its directory and covers report key equal to a token, setup statuses asserted in the HTTP constraint test and dod probe, stale plan block replaced.
 UNVERIFIED (outside this task): deployed behaviour, EFS locks, sustained load, restore drills, real customer data.
 Product readiness: NOT ESTABLISHED.
-Next action: step 7 (full discovery and final review on the full diff against Base).
+Next action: none for this task. Remaining production-readiness phases: total unverified-weight cap (policy), subject erasure, operations (readiness, metrics, kill switches, RPO, restore drill), readiness command.

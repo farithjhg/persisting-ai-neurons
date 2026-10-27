@@ -66,8 +66,10 @@ says otherwise.
 
 - **Evidence is authenticated by credential, not by party.** Whoever holds the connector, verifier or report key can
   still assert that kind of evidence: the boundaries stop the serving app from vouching for itself, not a holder of a
-  stolen credential. Subjects in reports are names the tenant's backend chooses; unsigned outcomes weigh 0.25 at
-  most. There is one report key per brain and no key rotation.
+  stolen credential. Subjects in reports are names the tenant's backend chooses; unsigned outcomes weigh 0.25 at most.
+  That cap is per subject, not a total: once independent evidence (E1, E2 or E3) is present, twelve unsigned outcomes
+  under subjects the caller names still meet the customer-outcome threshold. A later policy phase should cap the total
+  unverified weight. There is one report key per brain and no key rotation.
 - **Replays after a restart.** Accepted request ids are kept in memory for the 300-second window. A replay inside the
   window right after a restart is accepted again; it changes nothing, because every trust write is idempotent by its
   event id.
