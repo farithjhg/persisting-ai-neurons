@@ -155,6 +155,27 @@ class CheckTest(unittest.TestCase):
         with self.assertRaises(inputs.InputError):
             inputs.read_catalogue(Files(self, catalogue=unknown).catalogue)
 
+    def test_malformed_shapes_and_huge_numbers_are_input_errors_not_crashes(self):
+        cases = [dict(CATALOGUE, seed=[{"key": ["refund.method"], "conditions": {"category": "sale"}, "answer": 1}]),
+                 dict(CATALOGUE, thresholds={"max_wrong_upper": 10 ** 400}),
+                 dict(CATALOGUE, sources={"refund.method": ["not an object"]}),
+                 dict(CATALOGUE, economics={"cost_per_model_call": 1})]
+        for catalogue in cases:
+            with self.assertRaises(inputs.InputError):
+                inputs.read_catalogue(Files(self, catalogue=catalogue).catalogue)
+        huge = rec(1, 10 ** 400, REFUND, {"category": "sale"}, "store_credit")
+        with self.assertRaises(inputs.InputError) as caught:
+            inputs.read_transcripts(Files(self, rows=[huge]).transcripts)
+        self.assertTrue(any("line 1" in p and "at" in p for p in caught.exception.problems))
+
+    def test_line_numbers_count_line_feeds_only_and_a_byte_order_mark_is_fine(self):
+        good = rec(1, T0, "a question with a line separator \u2028 inside", {"category": "sale"}, "store_credit")
+        bad = rec(2, "bad-time", REFUND, {"category": "sale"}, "store_credit")
+        raw = "\ufeff" + json.dumps(good, ensure_ascii=False) + "\r\n" + json.dumps(bad) + "\n"
+        with self.assertRaises(inputs.InputError) as caught:
+            inputs.read_transcripts(Files(self, raw=raw).transcripts)
+        self.assertEqual(caught.exception.problems, ["line 2: at: invalid"])
+
     def test_the_check_command_exits_non_zero_writes_nothing_and_echoes_nothing(self):
         rows = [rec(1, T0, REFUND, {"category": "sale"}, "store_credit", subject="maria.pilot@example.com")]
         files = Files(self, rows=rows)

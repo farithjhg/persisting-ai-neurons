@@ -1,8 +1,9 @@
 State: IN_PROGRESS
-Step: 2/5 - Base: feat/live-brain-observability@d2fb49d
+Step: 3/5 - Base: feat/live-brain-observability@d2fb49d
 Task: Pilot replay - prove or kill the idea offline on one design partner's anonymised transcripts (MVP cut, lighter process mode).
 Previous task: Evidence boundaries, COMPLETE, archived in .harness/archive/evidence-boundaries/.
-Current work: step 2 - inputs and check.
+Current work: step 3 - shadow replay, proof report, verdict and synthetic fixtures.
+Last verify (step 2): CheckTest (AC1, 11 tests after review 1): Ran 11 tests in 0.192s / OK. Mutants in scratch copies (scratchpad pr_mut2.py), all KILLED: echo non-JSON line, echo invalid value, no personal-data check, duplicates allowed, naive ISO accepted, catalogue not tried on the core. replay.py Replay.run and report.py are stubs (NotImplementedError) until step 3, so the other 22 tests error as expected.
 Last verify (step 1): (cd tests && python -m unittest brain.test_pilot_replay) -> "ModuleNotFoundError: No module named 'examples.pilot'"; bash .harness/dod.sh -> "DOD FAIL: examples/pilot/__init__.py is missing". 31 tests after review 1. Note: dod runs unittest from tests/, so the module puts the repo root on sys.path itself (examples/ is not installed).
 Last verify (plan): bash .harness/dod.sh on Base d2fb49d -> scope guard passed, then "DOD FAIL: examples/pilot/__init__.py is missing" (exit 1).
 Decisions for the owner before arming (the contract assumes these defaults):
@@ -10,6 +11,7 @@ Decisions for the owner before arming (the contract assumes these defaults):
     2. Verdict defaults: at least 150 truth-labelled would-serve answers, 95% upper bound on the wrong rate at most 2%, automatic promotions at least 50%, positive learned-share economics; PASS needs all four.
     3. Lighter process: 5 steps, reviewer blocking only on ACs, correctness, privacy and scope; style is non-blocking; no final full-suite run because the core is guarded unchanged.
     4. A real verdict needs a design partner's export; synthetic fixtures prove the tool, not the idea.
+Reviewer (step 2): APPROVE - rejections 1/3 - "Step 2's check now turns every malformed catalogue shape, oversized integer and nested payload into a content-free InputError, numbers lines by line feeds only, and never echoes a transcript value; AC1 is met." History: non-string seed key crashed check (TypeError); huge JSON integers crashed it (OverflowError); splitlines() split on U+2028 inside JSON strings, rejecting a valid record and shifting line numbers. Fixed all three, plus utf-8-sig (BOM) and RecursionError; two regression tests added (11 AC1 tests): both fail on the pre-fix loader (1 failure, 1 error) and pass now.
 Reviewer (step 1): APPROVE - rejections 2/3 - "The step-1 tests now pin AC1 to AC4 faithfully: no transcript answers, truth labels or context in the report, every evidence and capture row via dispatch with the right role, and an INCONCLUSIVE verdict that names every unmet condition; they fail on the missing package and are ready to commit." History: review 2: the all-unmet test pinned 3 reasons where AC4 implies 4 (bound unmet with 10 labels); now asserts each reason present and at least 3. Captures counted through dispatch too; seed timing (first record time) noted. Review 1: report leak check missed answer/truth/context text; dispatch-only writes not asserted. Fixed: distinctive answer/truth/context needles; spy asserts reporter/caller/connector calls and every evidence row came through dispatch; added seed split, all-unmet-reasons, check-prints-counts tests.
 Product readiness: NOT ESTABLISHED.
 Next action: step 1 re-review, then step 2 (inputs and check). Gate armed by the owner (.harness/active present).
