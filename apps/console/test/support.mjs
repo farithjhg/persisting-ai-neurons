@@ -20,7 +20,7 @@ export const fakeDemoModel = {
   async answer({ winner }) { return { text: `Brain selected ${winner.props.name}: ${winner.props.instructions}`, usage: { input_tokens: 16, output_tokens: 8 } }; },
 };
 
-export async function fixture({ demoModel = null, realDemoRuntime = false } = {}) {
+export async function fixture({ demoModel = null, realDemoRuntime = false, clientDemo = false } = {}) {
   const repo = fileURLToPath(new URL('../../../', import.meta.url));
   const local = resolve(repo, process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python');
   const python = process.env.PYTHON ?? (existsSync(local) ? local : 'python3');
@@ -48,7 +48,7 @@ export async function fixture({ demoModel = null, realDemoRuntime = false } = {}
       connectionFor(id = 'support-demo') { return id === 'waiter-demo' ? waiterDemo : supportDemo; },
       async reset(id = 'support-demo') { return this.connectionFor(id); },
     } : null;
-    server = await listen(createApp([connection, { ...connection, id: 'other', label: 'Other connection' }], { demoRuntime, demoModel }), 0);
+    server = await listen(createApp([connection, { ...connection, id: 'other', label: 'Other connection' }], { demoRuntime, demoModel, clientDemo }), 0);
     const url = `http://127.0.0.1:${server.address().port}`;
     const bootstrap = await (await fetch(`${url}/api/bootstrap`)).json();
     return {

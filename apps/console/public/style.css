@@ -43,6 +43,48 @@
 .reuse-trace li { display: grid; gap: 3px; padding: 8px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .reuse-dialog .live-demo-footer { flex-wrap: wrap; gap: 8px; }
 .reuse-dialog .live-demo-footer button { font-size: 11px; min-height: 30px; }
+.reuse-flow { flex-shrink: 0; display: grid; gap: 6px; padding: 10px 20px; border-bottom: 1px solid var(--line); background: var(--ground); }
+.reuse-flow ol { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; list-style: none; margin: 0; padding: 0; }
+.reuse-flow li { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--paper); font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.reuse-flow li svg { width: 15px; height: 15px; flex: 0 0 15px; }
+.reuse-flow li.done { color: var(--green); }
+.reuse-flow li.current { color: var(--ink); border-color: var(--green); box-shadow: inset 0 -3px 0 var(--green); font-weight: 600; }
+.reuse-flow-hint { font-size: 13px; }
+.reuse-suggestions { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 22px 0; }
+.reuse-turn .reuse-suggestions { padding: 0; }
+.reuse-chip { min-height: 28px; padding: 4px 10px; border-radius: 14px; font-size: 12px; background: var(--tint); border-color: #c4d9cb; color: var(--green); max-width: 100%; overflow-wrap: anywhere; text-align: left; }
+.nav-group { padding: 6px 12px 2px; font-size: 10px; text-transform: uppercase; color: var(--muted); }
+.walkthrough-body { flex: 1; min-height: 0; overflow: auto; display: grid; align-content: start; gap: 10px; padding: 18px 24px; }
+.walkthrough-body h3 { font-size: 22px; }
+.walkthrough-caption { max-width: 980px; font-size: 15px; line-height: 1.6; }
+.walkthrough-layout { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(260px, 1fr); gap: 18px; }
+.walkthrough-stage { display: grid; gap: 12px; min-width: 0; }
+.walkthrough-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.walkthrough-component, .walkthrough-brain { display: grid; gap: 3px; justify-items: start; min-width: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); opacity: .55; overflow-wrap: anywhere; }
+.walkthrough-component svg { width: 18px; height: 18px; color: var(--green); }
+.walkthrough-component small, .walkthrough-brain small { font-size: 11px; }
+.walkthrough-component.is-active, .walkthrough-brain.is-active { opacity: 1; border-color: var(--green); box-shadow: 0 0 0 2px var(--tint); }
+.walkthrough-brain { justify-items: stretch; background: linear-gradient(135deg, #f5f8f5, #f0f6f7); }
+.walkthrough-brain-title { display: flex; align-items: center; gap: 8px; }
+.walkthrough-brain-title svg { width: 20px; height: 20px; color: var(--green); }
+.walkthrough-states { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-top: 6px; }
+.walkthrough-states > div { display: grid; gap: 4px; align-content: start; min-width: 0; }
+.walkthrough-states h4 { font-size: 13px; }
+.walkthrough-states ul { display: grid; gap: 6px; list-style: none; margin: 4px 0 0; padding: 0; }
+.walkthrough-item { display: grid; gap: 2px; padding: 6px 8px; border-radius: 6px; border: 1px dashed #b9c4bc; background: var(--paper); font-size: 12px; overflow-wrap: anywhere; }
+.walkthrough-item.approved { border: 1px solid var(--green); background: #edf5f0; }
+.walkthrough-item.is-used { border: 2px solid var(--cyan); background: #edf7f7; }
+.walkthrough-item.withdrawn { border: 1px solid #e3c6c6; background: #faf1f1; text-decoration: line-through; color: var(--muted); }
+.walkthrough-flow { display: flex; align-items: center; gap: 6px; font: 12px 'Plex Mono', monospace; color: var(--green); overflow-wrap: anywhere; }
+.walkthrough-flow svg { width: 14px; height: 14px; flex: 0 0 14px; }
+.walkthrough-side { display: grid; gap: 10px; align-content: start; min-width: 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--ground); }
+.walkthrough-chat { display: grid; gap: 8px; overflow-wrap: anywhere; }
+.walkthrough-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.walkthrough-metrics strong { display: block; font: 22px 'Plex Mono', monospace; color: var(--green); }
+.walkthrough-controls { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 24px; border-top: 1px solid var(--line); }
+.walkthrough-dialog .demo-chapters { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+@media (max-width: 760px) { .walkthrough-layout { grid-template-columns: minmax(0, 1fr); } .walkthrough-body { padding: 12px 14px; } .walkthrough-controls { padding: 10px 14px; } .reuse-flow { padding: 8px 12px; } .reuse-flow ol { grid-template-columns: repeat(2, minmax(0, 1fr)); } .reuse-suggestions { padding: 8px 14px 0; } .walkthrough-dialog .demo-chapters { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (max-width: 620px) { .nav-group { display: none; } }
 @media (max-width: 900px) { .reuse-layout { grid-template-columns: minmax(0, 1fr) minmax(300px, 1fr); } .reuse-nodes { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 700px) { .reuse-dialog { width: 100vw; height: 100dvh; margin: 0; border-radius: 0; } .reuse-layout { display: block; overflow: auto; } .reuse-chat { min-height: 560px; } .reuse-messages { max-height: 360px; min-height: 150px; } .reuse-observer { overflow: visible; border-left: 0; border-top: 1px solid var(--line); } .reuse-session-bar, .reuse-context, .reuse-composer { padding-left: 14px; padding-right: 14px; } .reuse-toolbar { padding: 8px 12px; } .reuse-header { padding: 12px !important; } .reuse-header h2 { font-size: 16px; } .reuse-dialog .live-demo-footer { padding: 8px 12px; } .reuse-nodes { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 * { box-sizing: border-box; letter-spacing: 0; }

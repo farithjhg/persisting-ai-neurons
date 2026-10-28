@@ -20,6 +20,7 @@ test('isolated client demo ignores configured connections and paid model setting
     const bootstrap = await (await fetch(`http://127.0.0.1:${running.server.address().port}/api/bootstrap`)).json();
     assert.deepEqual(bootstrap.brains.map(brain => brain.id), ['support-demo', 'waiter-demo']);
     assert.deepEqual(bootstrap.reuse_demo, { available: true, source_mode: 'simulated', provider: 'none' });
+    assert.equal(bootstrap.client_demo, true);
     assert.equal(bootstrap.live_demo.available, false);
     assert.equal(bootstrap.live_demo.workspace_id_configured, false);
     assert.equal(JSON.stringify(bootstrap).includes('unused-test-key'), false);

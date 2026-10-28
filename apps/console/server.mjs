@@ -51,7 +51,7 @@ export function loadAnthropicWorkspaceId() {
   return resolveAnthropicWorkspaceId(process.env.ANTHROPIC_WORKSPACE_ID, local);
 }
 
-export function createApp(connections, { demoRuntime = null, anthropic = null, demoModel = null, anthropicWorkspaceIdConfigured = !!process.env.ANTHROPIC_WORKSPACE_ID } = {}) {
+export function createApp(connections, { demoRuntime = null, anthropic = null, demoModel = null, anthropicWorkspaceIdConfigured = !!process.env.ANTHROPIC_WORKSPACE_ID, clientDemo = false } = {}) {
   const app = express();
   const session = randomUUID();
   const registry = new Map(connections.map(connection => [connection.id, connection]));
@@ -157,7 +157,7 @@ export function createApp(connections, { demoRuntime = null, anthropic = null, d
     const demoId = canonicalDemoId(entry.id);
     const current = demoId ? (demoRuntime.connections ?? [demoRuntime.connection]).find(item => (item.id === 'live-demo' ? 'support-demo' : item.id) === demoId) ?? entry : entry;
     return { id: entry.id, label: entry.label, brain: current.brain, base_url: current.base_url };
-  }), profile: defaultProfile, reuse_demo: { available: !!reuseChat, source_mode: 'simulated', provider: 'none' },
+  }), profile: defaultProfile, reuse_demo: { available: !!reuseChat, source_mode: 'simulated', provider: 'none' }, client_demo: clientDemo,
     live_demo: { available: !!liveChat && liveModelAvailable, model: liveModelAvailable ? process.env.CONSOLE_ANTHROPIC_MODEL || defaultDemoModel : null, workspace_id_configured: anthropicWorkspaceIdConfigured, brains: demoBrainsList() } }));
   app.get('/api/demo/state', async (request, response) => {
     if (!liveChat) throw new InputError('The isolated interactive Brain is unavailable.', 503);
@@ -328,7 +328,7 @@ export async function startConsole({ isolatedDemo = false, port = Number(process
   try {
     const workspaceId = isolatedDemo ? null : loadAnthropicWorkspaceId();
     const anthropic = isolatedDemo ? null : createAnthropicClient(process.env.ANTHROPIC_API_KEY, workspaceId);
-    const server = await listen(createApp(configured ?? demoRuntime.connections, { demoRuntime, anthropic, anthropicWorkspaceIdConfigured: !!workspaceId }), port);
+    const server = await listen(createApp(configured ?? demoRuntime.connections, { demoRuntime, anthropic, anthropicWorkspaceIdConfigured: !!workspaceId, clientDemo: isolatedDemo }), port);
     return { server, demoRuntime };
   }
   catch (error) { await demoRuntime.close(); throw error; }

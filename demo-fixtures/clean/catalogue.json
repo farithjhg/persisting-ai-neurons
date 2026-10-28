@@ -1,0 +1,477 @@
+{
+  "economics": {
+    "cost_per_model_call": 0.01,
+    "hourly_rate": 50.0,
+    "monthly_hosting": 60.0,
+    "monthly_questions": 100000,
+    "review_hours": 4.0
+  },
+  "keys": {
+    "exchange.allowed": {
+      "connector": "orders",
+      "fields": [
+        "category"
+      ],
+      "grants": false,
+      "patterns": [
+        "can i exchange instead of returning",
+        "can i swap it for another size"
+      ],
+      "risk": "low",
+      "ttl_days": 30
+    },
+    "gift.receipt_accepted": {
+      "connector": "orders",
+      "fields": [
+        "category"
+      ],
+      "grants": false,
+      "patterns": [
+        "can i return a gift with a gift receipt",
+        "do you accept gift receipts"
+      ],
+      "risk": "low",
+      "ttl_days": 30
+    },
+    "refund.processing_days": {
+      "connector": "orders",
+      "fields": [
+        "country"
+      ],
+      "grants": false,
+      "patterns": [
+        "how long until i get my refund",
+        "when is the refund processed"
+      ],
+      "risk": "low",
+      "ttl_days": 30
+    },
+    "returns.free_label": {
+      "connector": "orders",
+      "fields": [
+        "country"
+      ],
+      "grants": false,
+      "patterns": [
+        "is the return label free",
+        "do i pay for return shipping"
+      ],
+      "risk": "low",
+      "ttl_days": 30
+    },
+    "returns.opened_accepted": {
+      "connector": "orders",
+      "fields": [
+        "category"
+      ],
+      "grants": true,
+      "patterns": [
+        "can i return an opened item",
+        "do you accept opened returns"
+      ],
+      "risk": "medium",
+      "ttl_days": 30
+    },
+    "returns.refund_method": {
+      "connector": "orders",
+      "fields": [
+        "category"
+      ],
+      "grants": true,
+      "patterns": [
+        "how will i be refunded",
+        "do i get my money back or store credit"
+      ],
+      "risk": "medium",
+      "ttl_days": 30
+    },
+    "returns.restocking_fee_pct": {
+      "connector": "orders",
+      "fields": [
+        "category",
+        "condition"
+      ],
+      "grants": true,
+      "patterns": [
+        "is there a restocking fee",
+        "what fee do you charge on returns"
+      ],
+      "risk": "medium",
+      "ttl_days": 30
+    },
+    "returns.window_days": {
+      "connector": "orders",
+      "fields": [
+        "country",
+        "category"
+      ],
+      "grants": false,
+      "patterns": [
+        "how many days do i have to return this",
+        "what is the return window"
+      ],
+      "risk": "medium",
+      "ttl_days": 30
+    },
+    "shipping.delivery_days": {
+      "connector": "orders",
+      "fields": [
+        "country"
+      ],
+      "grants": false,
+      "patterns": [
+        "how long does delivery take",
+        "when will my order arrive"
+      ],
+      "risk": "low",
+      "ttl_days": 30
+    },
+    "shipping.express_available": {
+      "connector": "orders",
+      "fields": [
+        "country"
+      ],
+      "grants": false,
+      "patterns": [
+        "do you offer express shipping",
+        "can i get next day delivery"
+      ],
+      "risk": "low",
+      "ttl_days": 30
+    },
+    "support.phone_hours": {
+      "fields": [
+        "country"
+      ],
+      "grants": false,
+      "patterns": [
+        "what are your phone support hours",
+        "when can i call support"
+      ],
+      "risk": "low",
+      "ttl_days": 30
+    },
+    "warranty.years": {
+      "fields": [
+        "category"
+      ],
+      "grants": false,
+      "patterns": [
+        "how long is the warranty",
+        "what warranty do i get"
+      ],
+      "risk": "medium",
+      "ttl_days": 30
+    }
+  },
+  "sources": {
+    "exchange.allowed": [
+      {
+        "at": 1767225600,
+        "conditions": {
+          "category": "standard"
+        },
+        "value": true
+      },
+      {
+        "at": 1767225600,
+        "conditions": {
+          "category": "electronics"
+        },
+        "value": true
+      },
+      {
+        "at": 1767225600,
+        "conditions": {
+          "category": "sale"
+        },
+        "value": false
+      }
+    ],
+    "gift.receipt_accepted": [
+      {
+        "at": 1767225600,
+        "conditions": {
+          "category": "standard"
+        },
+        "value": true
+      },
+      {
+        "at": 1767225600,
+        "conditions": {
+          "category": "electronics"
+        },
+        "value": true
+      },
+      {
+        "at": 1767225600,
+        "conditions": {
+          "category": "sale"
+        },
+        "value": false
+      }
+    ],
+    "refund.processing_days": [
+      {
+        "at": 1767225600,
+        "conditions": {
+          "country": "ES"
+        },
+        "value": 5
+      },
+      {
+        "at": 1767225600,
+        "conditions": {
+          "country": "FR"
+        },
+        "value": 7
+      },
+      {
+        "at": 1767225600,
+        "conditions": {
+          "country": "DE"
+        },
+        "value": 10
+      }
+    ],
+    "returns.free_label": [
+      {
+        "at": 1767225600,
+        "conditions": {
+          "country": "ES"
+        },
+        "value": true
+      },
+      {
+        "at": 1767225600,
+        "conditions": {
+          "country": "FR"
+        },
+        "value": true
+      },
+      {
+        "at": 1767225600,
+        "conditions": {
+          "country": "DE"
+        },
+        "value": false
+      }
+    ],
+    "returns.opened_accepted": [
+      {
+        "at": 1767225600,
+        "conditions": {
+          "category": "standard"
+        },
+        "value": true
+      },
+      {
+        "at": 1767225600,
+        "conditions": {
+          "category": "electronics"
+        },
+        "value": false
+      },
+      {
+        "at": 1767225600,
+        "conditions": {
+          "category": "sale"
+        },
+        "value": false
+      }
+    ],
+    "returns.refund_method": [
+      {
+        "at": 1767225600,
+        "conditions": {
+          "category": "standard"
+        },
+        "value": "original_payment"
+      },
+      {
+        "at": 1767225600,
+        "conditions": {
+          "category": "electronics"
+        },
+        "value": "original_payment"
+      },
+      {
+        "at": 1767225600,
+        "conditions": {
+          "category": "sale"
+        },
+        "value": "store_credit"
+      }
+    ],
+    "returns.restocking_fee_pct": [
+      {
+        "at": 1767225600,
+        "conditions": {
+          "category": "standard",
+          "condition": "unused"
+        },
+        "value": 0
+      },
+      {
+        "at": 1767225600,
+        "conditions": {
+          "category": "standard",
+          "condition": "opened"
+        },
+        "value": 0
+      },
+      {
+        "at": 1767225600,
+        "conditions": {
+          "category": "electronics",
+          "condition": "unused"
+        },
+        "value": 0
+      },
+      {
+        "at": 1767225600,
+        "conditions": {
+          "category": "electronics",
+          "condition": "opened"
+        },
+        "value": 15
+      },
+      {
+        "at": 1767225600,
+        "conditions": {
+          "category": "sale",
+          "condition": "unused"
+        },
+        "value": 0
+      },
+      {
+        "at": 1767225600,
+        "conditions": {
+          "category": "sale",
+          "condition": "opened"
+        },
+        "value": 0
+      }
+    ],
+    "returns.window_days": [
+      {
+        "at": 1767225600,
+        "conditions": {
+          "category": "standard",
+          "country": "ES"
+        },
+        "value": 30
+      },
+      {
+        "at": 1767225600,
+        "conditions": {
+          "category": "electronics",
+          "country": "ES"
+        },
+        "value": 15
+      },
+      {
+        "at": 1767225600,
+        "conditions": {
+          "category": "sale",
+          "country": "ES"
+        },
+        "value": 14
+      },
+      {
+        "at": 1767225600,
+        "conditions": {
+          "category": "standard",
+          "country": "FR"
+        },
+        "value": 30
+      },
+      {
+        "at": 1767225600,
+        "conditions": {
+          "category": "electronics",
+          "country": "FR"
+        },
+        "value": 15
+      },
+      {
+        "at": 1767225600,
+        "conditions": {
+          "category": "sale",
+          "country": "FR"
+        },
+        "value": 14
+      },
+      {
+        "at": 1767225600,
+        "conditions": {
+          "category": "standard",
+          "country": "DE"
+        },
+        "value": 14
+      },
+      {
+        "at": 1767225600,
+        "conditions": {
+          "category": "electronics",
+          "country": "DE"
+        },
+        "value": 15
+      },
+      {
+        "at": 1767225600,
+        "conditions": {
+          "category": "sale",
+          "country": "DE"
+        },
+        "value": 14
+      }
+    ],
+    "shipping.delivery_days": [
+      {
+        "at": 1767225600,
+        "conditions": {
+          "country": "ES"
+        },
+        "value": 2
+      },
+      {
+        "at": 1767225600,
+        "conditions": {
+          "country": "FR"
+        },
+        "value": 3
+      },
+      {
+        "at": 1767225600,
+        "conditions": {
+          "country": "DE"
+        },
+        "value": 4
+      }
+    ],
+    "shipping.express_available": [
+      {
+        "at": 1767225600,
+        "conditions": {
+          "country": "ES"
+        },
+        "value": true
+      },
+      {
+        "at": 1767225600,
+        "conditions": {
+          "country": "FR"
+        },
+        "value": true
+      },
+      {
+        "at": 1767225600,
+        "conditions": {
+          "country": "DE"
+        },
+        "value": false
+      }
+    ]
+  }
+}

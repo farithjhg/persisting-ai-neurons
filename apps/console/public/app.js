@@ -1,5 +1,5 @@
 import { createExplorer } from './explorer.js';
-import { createDemo } from './demo.js';
+import { createWalkthrough } from './walkthrough.js';
 import { createReuseDemo as createLiveDemo } from './reuse-demo.js';
 
 const root = document.querySelector('#app');
@@ -8,6 +8,9 @@ const currentConversation = () => state.conversations[state.brain];
 const currentTurn = () => currentConversation()?.turns.find(turn => turn.id === state.selected) ?? currentConversation()?.turns.at(-1);
 const pending = () => currentConversation()?.turns.some(turn => turn.status === 'answered' && !turn.feedback);
 const profile = () => state.profiles[state.brain] ?? state.profile;
+const clientDemo = () => state.liveDemo?.client_demo === true;
+const views = () => [['explorer', 'square-terminal', 'API Explorer'], ['connection', 'plug', 'Connections'], ['knowledge', 'database', 'Knowledge'], ['rules', 'shield-check', 'Rules'], ['episodes', 'workflow', 'Episodes'], ['activity', 'activity', 'Activity'], ['chat', 'messages-square', 'Chat'], ['contracts', 'braces', 'Contracts']].filter(([view]) => !clientDemo() || view !== 'chat');
+const knowledgeTabs = () => clientDemo() ? ['facts', 'relationships'] : ['import', 'facts', 'relationships'];
 
 function element(tag, attributes = {}, ...children) {
   const node = document.createElement(tag);
@@ -22,7 +25,7 @@ function element(tag, attributes = {}, ...children) {
   return node;
 }
 const icon = name => element('i', { 'data-lucide': name, 'aria-hidden': 'true' });
-const demo = createDemo({ element, icon });
+const demo = createWalkthrough({ element, icon });
 const liveDemo = createLiveDemo({ element, icon, api, guided: demo, configuration: () => state.liveDemo });
 const button = (name, label, action, options = {}) => element('button', { type: 'button', title: label, 'aria-label': label, disabled: state.busy || options.disabled, class: options.iconOnly ? `icon-button ${options.class ?? ''}` : options.class ?? '', onclick: action }, icon(name), !options.iconOnly && label);
 const badge = (label, style = '') => element('span', { class: `badge ${style}` }, label);
@@ -88,7 +91,7 @@ function sidebar() {
     element('div', { class: 'sidebar-top' }, element('div', { class: 'brand' }, icon('network'), 'neurons'), element('div', { class: 'edition' }, 'BRAIN CONSOLE / 01')),
     element('div', { class: 'connection' }, element('label', { for: 'brain-selector' }, 'Brain server'), element('select', { id: 'brain-selector', disabled: state.busy, onchange: event => run(() => selectBrain(event.target.value)) }, state.brains.map(brain => element('option', { value: brain.id, selected: brain.id === state.brain }, brain.label))),
       element('div', { class: 'connection-status' }, element('span', { class: `dot ${state.info ? 'online' : 'offline'}` }), state.info ? 'Connected' : 'Unavailable'), element('code', { class: 'endpoint' }, selected ? `${selected.base_url} / ${selected.brain}` : 'No connections')),
-    element('nav', { class: 'nav', 'aria-label': 'Workspace' }, [['explorer', 'square-terminal', 'API Explorer'], ['connection', 'plug', 'Connections'], ['knowledge', 'database', 'Knowledge'], ['rules', 'shield-check', 'Rules'], ['episodes', 'workflow', 'Episodes'], ['activity', 'activity', 'Activity'], ['chat', 'messages-square', 'Chat'], ['contracts', 'braces', 'Contracts']].map(([view, name, label]) => button(name, label, () => run(() => navigate(view)), { class: state.view === view ? 'active' : '' }))),
+    element('nav', { class: 'nav', 'aria-label': 'Workspace' }, element('div', { class: 'nav-group' }, 'Developer tools'), views().map(([view, name, label]) => button(name, label, () => run(() => navigate(view)), { class: state.view === view ? 'active' : '' }))),
     element('div', { class: 'sidebar-footer' }, element('div', { class: 'scope' }, icon('lock-keyhole'), 'Local workspace'), element('div', {}, `${state.info?.version ?? '0.3.0'} / neurons server`)));
 }
 function renderTurn(turn) {
@@ -173,7 +176,7 @@ function seedWorkspace() {
 }
 function knowledge() {
   const facts = state.knowledge?.facts ?? [];
-  return element('div', { class: 'workspace' }, element('div', { class: 'workspace-head' }, element('div', { class: 'tabs' }, ['import', 'facts', 'relationships'].map(tab => element('button', { class: state.knowledgeView === tab ? 'active' : '', disabled: state.busy, onclick: () => { state.knowledgeView = tab; render(); } }, tab[0].toUpperCase() + tab.slice(1)))), element('span', { class: 'mono muted' }, `${facts.length} cached FACT nodes`)),
+  return element('div', { class: 'workspace' }, element('div', { class: 'workspace-head' }, element('div', { class: 'tabs' }, knowledgeTabs().map(tab => element('button', { class: state.knowledgeView === tab ? 'active' : '', disabled: state.busy, onclick: () => { state.knowledgeView = tab; render(); } }, tab[0].toUpperCase() + tab.slice(1)))), element('span', { class: 'mono muted' }, `${facts.length} cached FACT nodes`)),
     state.knowledgeView === 'import' ? seedWorkspace() : explorer.view(state.knowledgeView, true));
 }
 function activity() {
@@ -231,12 +234,13 @@ function render() {
 }
 window.addEventListener('resize', drawGraph);
 try {
-  const bootstrap = await api('/api/bootstrap'); Object.assign(state, { session: bootstrap.session, brains: bootstrap.brains, profile: bootstrap.profile, liveDemo: { ...bootstrap.live_demo, reuse_available: bootstrap.reuse_demo?.available === true }, brain: bootstrap.brains[0]?.id ?? '' });
+  const bootstrap = await api('/api/bootstrap'); Object.assign(state, { session: bootstrap.session, brains: bootstrap.brains, profile: bootstrap.profile, liveDemo: { ...bootstrap.live_demo, reuse_available: bootstrap.reuse_demo?.available === true, client_demo: bootstrap.client_demo === true }, brain: bootstrap.brains[0]?.id ?? '' });
+  if (clientDemo()) state.knowledgeView = 'facts';
   await explorer.load();
   try {
     const saved = JSON.parse(sessionStorage.getItem('neurons-console') ?? '{}');
     if (state.brains.some(brain => brain.id === saved.brain)) state.brain = saved.brain;
-    if (['explorer', 'connection', 'knowledge', 'rules', 'episodes', 'activity', 'chat', 'contracts'].includes(saved.view)) state.view = saved.view;
+    if (views().some(([view]) => view === saved.view)) state.view = saved.view;
     for (const [brain, id] of Object.entries(saved.conversations ?? {})) {
       if (!state.brains.some(entry => entry.id === brain) || typeof id !== 'string') continue;
       try {
@@ -247,4 +251,5 @@ try {
   } catch {}
   state.seed = pretty(await (await fetch('/examples/support.seed.json')).json());
   render(); await run(refresh);
+  if (clientDemo()) liveDemo.open();
 } catch (error) { root.replaceChildren(element('div', { class: 'boot', role: 'alert' }, element('h1', {}, 'Console unavailable'), element('p', {}, error.message))); }

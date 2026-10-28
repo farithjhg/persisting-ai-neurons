@@ -78,6 +78,9 @@
                         "provider"
                       ],
                       "additionalProperties": true
+                    },
+                    "client_demo": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -85,7 +88,8 @@
                     "brains",
                     "profile",
                     "live_demo",
-                    "reuse_demo"
+                    "reuse_demo",
+                    "client_demo"
                   ],
                   "additionalProperties": true
                 }
@@ -4844,6 +4848,12 @@
           "episode": {
             "type": "string"
           },
+          "suggestions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "trace": {
             "type": "array",
             "items": {
@@ -4859,10 +4869,42 @@
           "brain_id",
           "identity",
           "episode",
+          "suggestions",
           "trace",
           "usage"
         ],
         "additionalProperties": true
+      },
+      "ReuseGuidance": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "reused",
+              "derived",
+              "source_refreshed",
+              "missing_context",
+              "source_unverified",
+              "approval_pending",
+              "acquire_needed",
+              "review_required",
+              "allergy_review_required",
+              "unsupported_question",
+              "context_recorded"
+            ]
+          },
+          "suggestions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "additionalProperties": false
       },
       "ReuseTurn": {
         "type": "object",
@@ -4884,6 +4926,9 @@
           },
           "resolution": {
             "$ref": "#/components/schemas/KnowledgeResolution"
+          },
+          "guidance": {
+            "$ref": "#/components/schemas/ReuseGuidance"
           },
           "feedback": {
             "anyOf": [
@@ -4917,6 +4962,7 @@
           "context",
           "initial",
           "resolution",
+          "guidance",
           "feedback",
           "trace",
           "usage"

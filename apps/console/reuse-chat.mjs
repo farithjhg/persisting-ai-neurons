@@ -7,13 +7,31 @@ export function inputObject(value, allowed) {
   return value;
 }
 
+export const SUGGESTIONS = {
+  'support-demo': ['Can I return my order?', 'What is the return window?'],
+  'waiter-demo': ['What drink pairs with Ribeye Steak?', 'I have a dairy allergy. What drink pairs with Ribeye Steak?'],
+};
+const steak = '(the |my |a )?(ribeye )?steak';
+const pairing = new RegExp(`^(what (drink|wine|beverage) (pairs|goes) (best )?with ${steak}|which (drink|wine) (should i have|goes best|pairs best) with ${steak}|what (drink|wine) do you recommend (with|for) ${steak}|what (drink|wine) is (suitable|good) (with|for) ${steak}|what should i drink with ${steak})$`);
+
 function intent(brainId, message) {
-  const text = message.toLowerCase().trim().replace(/[?.!]+$/, '');
+  const text = message.toLowerCase().trim().replace(/\s+/g, ' ').replace(/[?.!]+$/, '');
   if (brainId === 'support-demo') {
-    if (/^(what is the return window|how long do i have to return my order|what is the return policy)$/.test(text)) return 'returns.policy';
-    if (/^(can i return (my|this) order|am i eligible for a refund|is my order eligible for (a )?return)$/.test(text)) return 'returns.eligibility';
-  } else if (/^(what drink pairs (best )?with (the )?(ribeye )?steak|which drink should i have with (the )?steak|what drink do you recommend with (the )?(ribeye )?steak)$/.test(text)) return 'waiter.pairing';
+    if (/^(what is the return (window|policy|period)|how long do i have to return (my order|this order|it)|how many days do i have to return (my order|it))$/.test(text)) return 'returns.policy';
+    if (/^(can i return (my|this|the) order|can i return it|am i eligible for a (refund|return)|is my order eligible for (a )?(return|refund)|is my order returnable|can i get a refund( for my order)?)$/.test(text)) return 'returns.eligibility';
+  } else if (pairing.test(text)) return 'waiter.pairing';
   return 'demo.unsupported';
+}
+
+function guidanceFor(brainId, key, contextOnly, context, initial, resolution, usage, snapshot) {
+  if (brainId === 'waiter-demo' && context.allergies === null) return { code: 'allergy_review_required' };
+  if (contextOnly) return { code: 'context_recorded' };
+  if (key === 'demo.unsupported') return { code: 'unsupported_question', suggestions: SUGGESTIONS[brainId] };
+  if (resolution.decision === 'answer') return { code: initial.decision === 'answer' ? 'reused' : usage.source_requests > 0 ? 'source_refreshed' : 'derived' };
+  if (resolution.decision === 'clarify') return { code: 'missing_context' };
+  if (resolution.decision === 'refresh') return { code: 'source_unverified' };
+  if (snapshot.items.some(item => ['candidate', 'unknown'].includes(item.state))) return { code: 'approval_pending' };
+  return { code: snapshot.items.some(item => item.state === 'published') ? 'review_required' : 'acquire_needed' };
 }
 
 function fieldsFor(brainId, value = {}) {
@@ -47,7 +65,7 @@ export function createReuseChat({ clientFor }) {
         const episode = await clientFor(brainId, trace).openEpisode('reuse-session', { subject });
         const conversation = { id: randomUUID(), brain_id: brainId, identity, subject, episode: episode.id, count: 0 };
         conversations.set(conversation.id, conversation);
-        return { id: conversation.id, brain_id: brainId, identity, episode: episode.id, trace, usage };
+        return { id: conversation.id, brain_id: brainId, identity, episode: episode.id, suggestions: SUGGESTIONS[brainId], trace, usage };
       } catch (error) {
         usage.failures += 1;
         error.trace = trace;
@@ -83,10 +101,12 @@ export function createReuseChat({ clientFor }) {
       }
       const id = randomUUID();
       if (Object.keys(fields).length) await brain.record(episode.id, 'knowledge_context', { data: { fields }, idempotencyKey: `${id}:context` });
-      const initial = await sources.resolve(brain, conversation, intent(conversation.brain_id, message), {}, usage);
+      const key = intent(conversation.brain_id, message);
+      const initial = await sources.resolve(brain, conversation, key, {}, usage);
       const resolution = initial.decision === 'refresh' ? await sources.refresh(conversation, brain, { ...previous, ...fields }, initial, usage) : initial;
       usage.http_requests = trace.length;
-      const turn = { id, conversation_id: conversation.id, message: body.message, context: { ...previous, ...fields }, initial, resolution, feedback: null, trace,
+      const guidance = guidanceFor(conversation.brain_id, key, !message, { ...previous, ...fields }, initial, resolution, usage, sources.snapshot(conversation));
+      const turn = { id, conversation_id: conversation.id, message: body.message, context: { ...previous, ...fields }, initial, resolution, guidance, feedback: null, trace,
         usage: { ...usage, ms: Math.round((performance.now() - started) * 100) / 100, provider: 'none' } };
       turns.set(id, { turn, conversation });
       conversation.count += 1;

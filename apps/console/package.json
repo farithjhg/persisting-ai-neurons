@@ -9,8 +9,7 @@
     "demo": "tsx server.mjs --isolated-demo",
     "test": "tsx --test test/*.test.mjs",
     "contracts": "tsx contracts.mjs",
-    "demo:record": "tsx test/demo-scenario.mjs",
-    "test:browser": "tsx test/browser.mjs && tsx test/explorer-browser.mjs && tsx test/demo-browser.mjs && tsx test/live-demo-browser.mjs"
+    "test:browser": "tsx test/browser.mjs && tsx test/explorer-browser.mjs && tsx test/walkthrough-browser.mjs && tsx test/live-demo-browser.mjs"
   },
   "dependencies": {
     "ajv": "^8.17.1",

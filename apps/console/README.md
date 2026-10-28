@@ -12,7 +12,7 @@ For a client demonstration without private configuration or paid services, run:
 npm --prefix apps/console run demo
 ```
 
-This mode bypasses `.env`, connection files and Anthropic settings, even if model credentials exist in the environment. It exposes only two disposable demo Brains, binds to loopback and chooses the next free port. Open the printed URL and select **DEMO**. Press Enter or Ctrl+C in its terminal to stop and clean up the disposable data. It does not connect to Support Lab.
+This mode bypasses `.env`, connection files and Anthropic settings, even if model credentials exist in the environment. It exposes only two disposable demo Brains, binds to loopback and chooses the next free port. Open the printed URL: the **DEMO** opens automatically. Client-demo mode hides the legacy ranking demo, the profile-based **Chat** and the sample knowledge import; the remaining sidebar pages are developer tools. Press Enter or Ctrl+C in its terminal to stop and clean up the disposable data. It does not connect to Support Lab.
 
 Requirements: Node.js 22+, npm, Python with this repository's `neurons` package, and a running configured `neurons.server` with distinct Brain and admin tokens for ordinary Explorer/Chat use. The reuse demo starts its own two disposable servers and needs no model key. Set `ANTHROPIC_API_KEY` only to enable questions in the optional legacy ranking demo. The app and its test dependencies are isolated here; the Python package gains no dependencies.
 
@@ -39,7 +39,7 @@ Brain credentials never enter browser storage, seed documents, profiles, or requ
 
 ## Use
 
-The initial view is **API Explorer**. Its catalog comes from the published Brain OpenAPI contract, not from a domain-specific chat profile.
+The initial view is **API Explorer** (in client-demo mode, DEMO opens on top of it). Its catalog comes from the published Brain OpenAPI contract, not from a domain-specific chat profile.
 
 | View | Native operations available |
 |---|---|
@@ -57,15 +57,15 @@ The initial view is **API Explorer**. Its catalog comes from the published Brain
 
 #### Five-Minute Run Sheet
 
-The message is **less repeated model work with the same verified answer**, not a general-purpose chatbot or an unmeasured cost-saving claim.
+The message is **less repeated model work with the same verified answer**, not a general-purpose chatbot or an unmeasured cost-saving claim. The step guide at the top of DEMO (Ask, Acquire, Approve, Ask again, Change a source) highlights the next action from the Brain's real state, and the suggested-question buttons send supported wordings.
 
-1. Open **DEMO**, keep Returns / Alice / `ORDER-A`, and ask `Can I return my order?`. Show that an empty Brain cannot assert an answer.
-2. **Acquire evidence**, ask again, then **Approve evidence**. Candidates still cannot answer until approved. Ask again to show refresh, eligibility and the supporting policy/order revisions.
-3. Repeat `Can I return my order?`. Show the same evidence, zero source requests and zero model calls for warm reuse. Cumulative totals still include acquisition and approval work.
+1. Open **DEMO**, keep Returns / Alice / `ORDER-A`, and ask `Can I return my order?`. The Brain answers "Nothing approved yet": it refuses instead of guessing.
+2. **Acquire evidence** and ask again: "acquired but is not approved". Then **Approve evidence** and ask again: "Derived from approved knowledge, then stored", with the supporting policy/order revisions and zero source reads.
+3. Repeat `Can I return my order?`: "Answered from approved knowledge", same evidence, zero source reads and zero model calls. Cumulative totals still include acquisition and approval work.
 4. Apply the three-day policy change and ask again. Alice's seven-day-old order becomes ineligible: the old answer is invalidated, not blindly cached.
-5. Switch to Waiter, acquire/approve menu evidence, declare dairy allergy and ask `What drink pairs with Ribeye Steak?`. Follow with `Which drink should I have with the steak?` without restating the allergy. Show retained context, then menu unavailability or incomplete allergen data to demonstrate safe invalidation/abstention.
+5. Switch to Waiter, acquire/approve menu evidence and ask `What drink pairs with Ribeye Steak?`: it asks for the guest's allergies. Declare dairy (or send `I have a dairy allergy`), ask again, then follow with `Which drink should I have with the steak?` without restating the allergy. Show menu unavailability or incomplete allergen data to demonstrate safe invalidation/abstention.
 
-Optional close: **Restart preserving data**, repeat a question, and inspect retained evidence. **New conversation** is different from restart; **Reset selected Brain** is destructive and confirmed. Keep the legacy ranking demo out of this no-provider presentation. The guided walkthrough is a clearly labeled recording, not live telemetry.
+Optional close: **Restart preserving data**, repeat a question, and inspect retained evidence. **New conversation** is different from restart; **Reset selected Brain** is destructive and confirmed. **Open guided walkthrough** is an illustrated 16-scene explanation of the same flow; it sends no requests and is not live telemetry.
 
 The automated returns experiment separately checks 28 held-out cases and warm responder routing (8 baseline invocations versus 0 reuse). Its baseline is deterministic, not a paid model. This supports the architecture demonstration; actual token/dollar savings and production readiness remain unmeasured.
 
@@ -77,7 +77,7 @@ The primary **DEMO** is a trusted-local test workspace, not a production custome
 
 **Waiter:** acquire and approve menu evidence, select Ribeye Steak, and explicitly declare dairy allergy or no known allergies. An undeclared restriction yields `clarify`; it is never assumed absent. Ask `What drink pairs with Ribeye Steak?`. `I have a dairy allergy` is also synchronously recorded, including as a standalone message; subsequent questions retain that restriction. A declaration cannot be cleared within that session. Unknown allergy language suspends positive reuse and requires a new reviewed conversation. Menu unavailability yields no available pairing; incomplete allergen information abstains. Fixture completeness is not real-world allergen-safety certification.
 
-Question matching uses a finite full-question grammar, not a general language model. Unknown/composite questions return `reason` for human review; no paid fallback runs. All four decisions (`answer`, `refresh`, `clarify`, `reason`) and their complete envelopes are inspectable. Evidence lists source revisions, item IDs and UTC validity bounds; the dependency diagram is adapter bookkeeping over observed knowledge, not native FACT-Neuron activation telemetry. Historical turn evidence is a snapshot, not a guarantee it is still valid now. Inspect or ask again after source changes.
+Question matching uses a finite full-question grammar with common variations (for example `Is my order returnable?` or `What wine goes with the steak?`), not a general language model; no paid fallback runs. Each answer is labeled in plain language from an additive `guidance` code: reused from approved knowledge, derived from approved knowledge, source re-checked under the approved procedure (only when facts were missing or withdrawn), missing information, source unable to verify, nothing approved yet, evidence awaiting approval, approved evidence needing review, unverifiable allergy needing staff review, question not recognised (with suggested questions), or context recorded. The underlying decisions (`answer`, `refresh`, `clarify`, `reason`) and complete envelopes remain inspectable. Evidence lists source revisions, item IDs and UTC validity bounds; the dependency diagram is adapter bookkeeping over observed knowledge, not native FACT-Neuron activation telemetry. Historical turn evidence is a snapshot, not a guarantee it is still valid now. Inspect or ask again after source changes.
 
 **Measured work** separates the latest question from identity-scoped cumulative work. Totals include acquisition, approval, refresh, feedback, maintenance and failed/uncertain mutations. Resolution attempts, confirmed responses and unconfirmed outcomes are separate; a lost read-only resolve response is not an uncertain write. Read-only observer snapshots are excluded from agent work. Each question shows measured latency; model calls/tokens are zero because this path has no provider, not because usage is missing. There is no dollar-saving or latency-saving claim. Order/menu evidence expires after five minutes, policy after one hour and the bounded procedure after one day; a derived answer never outlives its dependencies or return deadline. Source changes explicitly revoke old dependent evidence. Feedback is optional, targets one selected evidence item and never publishes, extends expiry or grants authority.
 
@@ -95,7 +95,7 @@ Startup failures retain elapsed time, the unchanged 15-second deadline, process 
 
 ### Legacy Ranking Demonstration
 
-**Open ranking demo** retains the previous support/waiter ranking workflow and its independent regression coverage. Its slow-sync support example is not the returns workflow above. The descriptions in this subsection apply only to that optional legacy mode.
+**Open ranking demo** retains the previous support/waiter ranking workflow and its independent regression coverage. It is hidden in client-demo mode. Its slow-sync support example is not the returns workflow above. The descriptions in this subsection apply only to that optional legacy mode.
 
 Legacy mode opens a chatbot beside its architecture and observability panel, sharing the selected disposable Brain with the primary workflow. The user explicitly loads sample ranking knowledge when empty, types questions and follow-ups, and gives feedback before continuing. **New conversation** clears its transcript while retaining Brain knowledge and learned weights. Its older **Restart isolated Brain** label means confirmed destructive reset, not the primary workflow's preserving restart; it never resets or seeds Support Lab.
 
@@ -109,7 +109,7 @@ The sample dataset covers slow application synchronization, restart/cache-rebuil
 
 **Data sent to Anthropic:** the typed question, recent conversation turns (up to eight), and the demo Brain's sample facts/relationships for interpretation; the selected topic, solution, ranking, vetoes, context, and recent conversation for answer phrasing. No Support Lab facts or Brain credentials are sent. Calls use the configured Anthropic model (`CONSOLE_ANTHROPIC_MODEL`, default `claude-opus-5-5`), can incur API charges, and are subject to Anthropic's API data-handling terms. The API key remains server-side. Set `ANTHROPIC_WORKSPACE_ID` when required by the key, or put the selected `workspace_id` in the ignored `apps/console/anthropic.local.json`; the environment variable takes precedence. Without a key, the isolated Brain can still be inspected and set up, but chat is disabled.
 
-The demo Brain process and its random credentials are owned by the console. Its temporary data directory is deleted on confirmed reset or normal console shutdown. If the console is forcibly terminated, an orphan process or temporary directory may require manual cleanup. The existing architecture-led **Guided walkthrough** remains available inside the live demo; its 24-scene, six-chapter recording makes no Brain requests and is documented in [demo.recording.json](public/examples/demo.recording.json). It is supplementary, not the chatbot experience.
+The demo Brain process and its random credentials are owned by the console. Its temporary data directory is deleted on confirmed reset or normal console shutdown. If the console is forcibly terminated, an orphan process or temporary directory may require manual cleanup.
 
 ### Execute Native Operations
 
@@ -254,4 +254,4 @@ npm run test:browser
 
 On a managed Windows machine with a certificate-chain error, Node 22.19+/24 supports `NODE_USE_SYSTEM_CA=1` to use trusted system certificates. Do not disable TLS verification.
 
-The browser suites retain the original import/chat, ranking and guided-playback coverage and execute **all 29 native operations through the UI**. The reuse journey verifies candidates versus approval, first/warm answers, all four decisions, targeted optional feedback, policy/menu changes, same-session allergies, new guests, real process restart, reset confirmation/cancel and accurate counters. Native Explorer checks retain forms/JSON, mutation guards, replay, errors, learning, history and isolation. Asset loading, nonblank dependency pixels and desktop/mobile layouts are checked; screenshots go to ignored `test-results/`. All test seeding uses temporary Brain storage and the legacy provider is mocked; tests never reseed the user's running Brain or make paid calls. These are offline functional checks, not live economic evidence or production security certification.
+The browser suites retain the original import/chat and ranking coverage and execute **all 29 native operations through the UI**. The walkthrough suite starts client-demo mode and checks the auto-opened DEMO, hidden legacy screens, the step guide, explained refusals, suggested questions, every walkthrough scene and chapter, playback, responsive layouts and that the walkthrough sends zero requests. The reuse journey verifies candidates versus approval, first/warm answers, all four decisions, targeted optional feedback, policy/menu changes, same-session allergies, new guests, real process restart, reset confirmation/cancel and accurate counters. Native Explorer checks retain forms/JSON, mutation guards, replay, errors, learning, history and isolation. Asset loading, nonblank dependency pixels and desktop/mobile layouts are checked; screenshots go to ignored `test-results/`. All test seeding uses temporary Brain storage and the legacy provider is mocked; tests never reseed the user's running Brain or make paid calls. These are offline functional checks, not live economic evidence or production security certification.

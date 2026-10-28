@@ -9,10 +9,57 @@ test('reuse demo is available without a model provider', async () => {
   const lab = await fixture({ realDemoRuntime: true });
   try {
     assert.deepEqual(lab.bootstrap.reuse_demo, { available: true, source_mode: 'simulated', provider: 'none' });
+    assert.equal(lab.bootstrap.client_demo, false);
     const session = await lab.request('/api/reuse/conversations', { brain_id: 'support-demo', identity: 'alice' });
     const turn = await lab.request('/api/reuse/chat', { conversation_id: session.body.id, message: 'Can I return my order?' });
     assert.equal(turn.body.resolution.decision, 'reason');
     assert.equal(turn.body.usage.llm_calls, 0);
+  } finally { await lab.close(); }
+});
+
+test('each turn explains why it answered or what step is missing, and common wordings are accepted', async () => {
+  const lab = await fixture({ realDemoRuntime: true });
+  try {
+    const ask = async (conversation, message, fields) => (await lab.request('/api/reuse/chat', { conversation_id: conversation, message, ...(fields ? { fields } : {}) })).body;
+    const source = async (operation, conversation) => (await lab.request(`/api/reuse/${operation}`, { conversation_id: conversation, ...(operation === 'approve' ? { confirm: true } : {}) })).status;
+    const returns = (await lab.request('/api/reuse/conversations', { brain_id: 'support-demo', identity: 'alice' })).body;
+    assert.deepEqual(returns.suggestions, ['Can I return my order?', 'What is the return window?']);
+    const fields = { country: 'ES', category: 'standard', order_id: 'ORDER-A', condition: 'unused' };
+    assert.equal((await ask(returns.id, 'Can I return my order?', fields)).guidance.code, 'acquire_needed');
+    const unsupported = await ask(returns.id, 'Can I return my order and what is the fee?');
+    assert.deepEqual(unsupported.guidance, { code: 'unsupported_question', suggestions: returns.suggestions });
+    assert.equal(await source('acquire', returns.id), 200);
+    assert.equal((await ask(returns.id, 'Can I return my order?')).guidance.code, 'approval_pending');
+    assert.equal(await source('approve', returns.id), 200);
+    const cold = await ask(returns.id, 'Can I return my order?');
+    assert.equal(cold.guidance.code, 'derived');
+    assert.equal(cold.usage.source_requests, 0);
+    for (const wording of ['Can I return the order?', 'Is my order returnable?', 'Can I get a refund for my order?']) {
+      const warm = await ask(returns.id, wording);
+      assert.equal(warm.guidance.code, 'reused', wording);
+      assert.equal(warm.usage.source_requests, 0, wording);
+    }
+    const bob = (await lab.request('/api/reuse/conversations', { brain_id: 'support-demo', identity: 'bob' })).body;
+    const bobAnswer = await ask(bob.id, 'Can I return my order?', { ...fields, order_id: 'ORDER-B' });
+    assert.equal(bobAnswer.guidance.code, 'source_refreshed');
+    assert.ok(bobAnswer.usage.source_requests > 0);
+    assert.equal(bobAnswer.resolution.answer.eligible, false);
+    assert.ok(!bobAnswer.resolution.evidence.some(item => item.source.id.endsWith(':alice')));
+    assert.equal((await ask(bob.id, 'Can I return my order?', { country: 'FR' })).guidance.code, 'source_unverified');
+    const waiter = (await lab.request('/api/reuse/conversations', { brain_id: 'waiter-demo', identity: 'alice' })).body;
+    assert.equal(waiter.suggestions.length, 2);
+    await source('acquire', waiter.id); await source('approve', waiter.id);
+    assert.equal((await ask(waiter.id, 'What drink is suitable with my Ribeye Steak?', { dish: 'ribeye' })).guidance.code, 'missing_context');
+    assert.equal((await ask(waiter.id, 'I have a dairy allergy')).guidance.code, 'context_recorded');
+    const paired = await ask(waiter.id, 'What wine goes with the steak?');
+    assert.equal(paired.resolution.answer.drink, 'Malbec Reserve');
+    assert.equal(paired.guidance.code, 'derived');
+    assert.equal((await ask(waiter.id, 'What should I drink with my steak?')).guidance.code, 'reused');
+    const review = (await lab.request('/api/reuse/conversations', { brain_id: 'waiter-demo', identity: 'bob' })).body;
+    assert.equal((await ask(review.id, 'I am allergic to nuts', { dish: 'ribeye' })).guidance.code, 'allergy_review_required');
+    const blocked = await ask(review.id, 'What drink pairs with steak?');
+    assert.equal(blocked.guidance.code, 'allergy_review_required');
+    assert.notEqual(blocked.resolution.decision, 'answer');
   } finally { await lab.close(); }
 });
 
