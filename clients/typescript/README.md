@@ -81,7 +81,74 @@ const { learned } = await brain.closeEpisode(visit.id, "paid");
 | `settle(id, suggestionId, outcome, { idempotencyKey? })` | `POST .../suggestions/{sid}` |
 | `closeEpisode(id, outcome, { idempotencyKey? })` | `POST .../close` |
 
-## Admin
+## Knowledge Reuse
+
+These methods are for trusted product backends. Authenticate the user before supplying `subject`; never derive it from user text or give brain/admin tokens to browsers. One brain is one tenant. See the [knowledge contract](../../docs/KNOWLEDGE_REUSE.md) for authority, expiry and dependency rules.
+
+| Method | Route |
+|---|---|
+| `observeKnowledge(event, { subject })` | `POST .../knowledge/observe` |
+| `resolveKnowledge(request, { subject })` | `POST .../knowledge/resolve` |
+| `knowledgeFeedback(eventId, id, outcome, { subject })` | `POST .../knowledge/feedback` |
+| `publishKnowledge(id, { validUntil, scope?, supersedes? })` | `POST .../admin/knowledge/publish` |
+| `revokeKnowledge(id)` | `POST .../admin/knowledge/revoke` |
+
+Observation creates a private candidate, not an answerable fact. Publication and revocation require `adminToken`; publication is a separate trusted approval, never automatic validation of a model assertion. Times are UTC Unix seconds, not JavaScript milliseconds. Feedback cannot publish or extend validity.
+
+`KnowledgeResolution` is a discriminated union: `answer` carries structured values and evidence; `refresh` carries a symbolic connector plan; `clarify` carries missing fields; `reason` abstains. Core `usage.llm_calls: 0` excludes all caller extraction, retrieval and responder work. The SDK executes no connector or refund.
+
+```ts
+const result = await brain.resolveKnowledge(
+  { key: "returns.policy", context: { country: "ES", category: "standard" } },
+  { subject: authenticatedCustomerId },
+);
+if (result.decision === "answer") {
+  console.log(result.answer, result.evidence);
+} else if (result.decision === "clarify") {
+  console.log(result.missing);
+}
+```
+
+All five methods retry lost replies, timeouts, 408 and 503 using stable bodies, without an `Idempotency-Key` header. Observation/feedback identity and frozen publication/revocation semantics make these retries safe. Conflicting payloads return `BrainError` code `conflict` and are not retried. Mutable input objects are snapshotted for a call; keep the original event IDs and timestamps when retrying after your own process restarts. Follow-up context is explicit: record `knowledge_context` with `data.fields`, then resolve with that episode's ID and the same authenticated subject.
+
+## Trust
+
+The automatic trust core (`neurons.TrustBrain`, policy `trust/1`) over HTTP. A claim earns trust only from evidence
+independent of the model that proposed it, and no path needs a human. Like the knowledge methods, these are for
+trusted product backends: `subject` is a pseudonymous id from your authentication, never user text.
+
+| Method | Route |
+|---|---|
+| `captureTrust(key, { conditions, answer, origin, subject, eventId, weight? })` | `POST .../trust/capture` |
+| `trustEvidence(id, evidence, { eventId, subject })` | `POST .../trust/evidence` (E0 and E4; a weight above 0.25 needs `reportKey`) |
+| `answerTrust({ subject, question? \| key?, context?, episode? })` | `POST .../trust/answer` |
+| `trustClaim(id, { subject })` | `POST .../trust/claim` |
+| `trustStats()` | `GET .../trust/stats` |
+| `declareTrustKey(key, { fields, risk, grants?, connector?, scope?, patterns?, template?, ttlDays?, constraints?, item? })` | `POST .../admin/trust/keys` |
+| `groundTrustDocument(id, { revision, text, sourceOfRecord? })` | `POST .../admin/trust/documents` |
+| `adminTrustEvidence(id, evidence, { eventId, subject })` | `POST .../admin/trust/evidence` (the only way to send E5) |
+| `connectorEvidence(id, { kind: "E2", ... }, { eventId, subject })` | `POST .../trust/connector/evidence` (needs `connectorToken`) |
+| `verifierEvidence(id, { kind: "E1" \| "E3", ... }, { eventId, subject })` | `POST .../trust/verifier/evidence` (needs `verifierToken`) |
+
+Call `answerTrust` before your model. `trusted` carries the rendered `text`. `provisional` means you must run your
+own verify step (E0) before serving `claim.answer`. On `miss`, call the model and `captureTrust` its answer. `clarify`
+lists missing fields, and `unknown` means no single key matched. `TrustEvidence` is a union by `kind`. The HTTP server
+configures no verifier pair and has no option for one, so E3 never counts as independent evidence over HTTP.
+
+The brain token submits only E0 and E4 through `trustEvidence`, with a weight of at most 0.25. Grounding and
+verification go through `verifierEvidence` and source reads through `connectorEvidence`, each with its own token. With
+the `reportKey` option (the server's `NEURONS_REPORT_KEY`, at least 32 bytes, kept on your backend) `captureTrust` and
+`trustEvidence` are signed reports and may carry a verified customer's weight up to 1.0; every attempt is signed with
+a fresh request id, so a retried report is accepted and replays the same event. The client signs the path it sends,
+base URL prefix included, so a proxy that strips a path prefix before the server makes every signature fail.
+`answerTrust` takes an `episode`, and returns `refused` with `violations` when a constraint the key declares
+(`constraints` and `item` in `declareTrustKey`) forbids the answer.
+
+Every write carries your `eventId`, so a retry with the same body is replayed, never applied twice. All methods retry
+like reads and send no `Idempotency-Key`. Personal data in an answer, quote or source value is refused with status 422
+and code `personal_data`. In subjects, event ids and condition values only email addresses are refused.
+
+## Admin Operations
 
 The admin routes take the server's admin token (`NEURONS_ADMIN_TOKEN`), never the brain token, and a client without
 `adminToken` rejects every admin call with a `TypeError` before sending anything. Declaring is `PUT` by id and replaces

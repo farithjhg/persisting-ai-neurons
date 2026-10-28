@@ -20,9 +20,13 @@ from .episodes import (AlreadySettled, EpisodeBrain, EpisodeClosed, Vetoed, cons
                        declare_signal, signals)
 from .graph import EPISODIC, FACT, LAYERS, LEARNED, LEARNED_MAX, LEARNED_MIN, Graph, ProtectedError, ReferencedError, edge_key
 from .privacy import mask
-from .store import ColdStorage, compact, open_brain
+from .query import query_graph
+from .knowledge import KnowledgeBrain, KnowledgeError
+from .trust import TrustBrain, TrustError
+from .store import BrainLockedError, ColdStorage, CorruptLogError, compact, open_brain
 
 __all__ = ["Graph", "open_brain", "compact", "ColdStorage", "mask", "edge_key", "ProtectedError", "ReferencedError",
            "FACT", "EPISODIC", "LEARNED", "LAYERS", "LEARNED_MIN", "LEARNED_MAX",
            "EpisodeBrain", "Vetoed", "EpisodeClosed", "AlreadySettled", "declare_constraint", "declare_signal",
-           "constraints", "signals", "__version__"]
+           "constraints", "signals", "query_graph", "KnowledgeBrain", "KnowledgeError", "TrustBrain", "TrustError",
+           "CorruptLogError", "BrainLockedError", "__version__"]

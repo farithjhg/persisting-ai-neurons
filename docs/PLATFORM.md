@@ -170,7 +170,7 @@ they are built only when a reference use case needs them.
 | Live references with observations; late signals | New |
 | The new rule types; exploration; escalation with reason codes; the MCP server | New |
 | HTTP wrapper and admin API | Built: the HTTP wrapper and a TypeScript client (`neurons` 0.2.0, T8), the admin API with fact reads and constraints in the `constraint/v1` form (0.3.0, T7) |
-| Hosting: a container per brain first, serverless only after a store with one writer per brain | Planned (the ADR's library-first amendment) |
+| Hosting: a container per brain first, serverless only after a store with one writer per brain | Terraform for AWS: ECS Fargate, a container and an EFS access point per brain (`infra/terraform`, `docs/DEPLOY_AWS.md`, ADR 0002 proposed); serverless still waits for a store with one writer per brain |
 
 ## Roadmap
 

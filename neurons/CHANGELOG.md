@@ -5,10 +5,39 @@ the package follows [Semantic Versioning](https://semver.org/) (see the stabilit
 
 ## 0.3.0 — unreleased (tagged `v0.3.0` after the pull request merges)
 
-The admin API over HTTP, fact reads, and constraints in the `constraint/v1` form. Additive: nothing in 0.2.0's
-public API, HTTP API or on-disk format changes.
+The admin API over HTTP, fact reads, and constraints in the `constraint/v1` form. Additive, apart from the one
+behaviour change under Changed (a second open of a held brain is refused): nothing in 0.2.0's public API, HTTP API or
+on-disk format changes.
 
 ### Added
+- Storage integrity: the errors `CorruptLogError` (a `json.JSONDecodeError` naming the log and `line N`) and
+  `BrainLockedError` (a `RuntimeError` naming the directory). `open_brain` takes an exclusive, non-blocking lock on the
+  sidecar `brain.lock`, held until `graph.log.close()`; the server and MCP CLIs exit 2 with one line on a held brain.
+  The on-disk format is unchanged: only the lock file and the forensic `events.jsonl.torn.<n>` files are new, and
+  older versions ignore both. Advisory locks on AWS EFS, and the Linux lock path in general, are not yet verified
+  (see [DEPLOY_AWS.md](../docs/DEPLOY_AWS.md)).
+- Unreleased pilot replay (`examples/pilot`, outside the package): replays a design partner's answered transcripts
+  through the trust core in report-back shadow mode and reports a PASS, FAIL or INCONCLUSIVE verdict. The package
+  itself is unchanged.
+- Unreleased evidence boundaries for the trust core: the brain token submits E0 and E4 only, with a weight of at
+  most 0.25; E1 and E3 need the verifier token (`NEURONS_VERIFIER_TOKEN`, `/trust/verifier/evidence`), E2 the connector
+  token (`NEURONS_CONNECTOR_TOKEN`, `/trust/connector/evidence`), and a weight above 0.25 a signed report (HMAC-SHA256
+  with `NEURONS_REPORT_KEY`, 300-second window, single-use request ids held in memory, so a replay inside the window
+  after a restart is accepted and is idempotent by event id). Keys can declare hard constraints and an
+  `item`; `answer` takes an episode and returns `refused` with the violations when a declared constraint forbids the
+  answer. Breaking for HTTP and MCP callers that sent E1, E2 or E3 or unsigned weights above 0.25 with the brain
+  token. The TypeScript client adds `connectorEvidence`, `verifierEvidence` and `reportKey` signing.
+  No release or version bump; product readiness is not established.
+- Unreleased automatic trust core: public `TrustBrain` and `TrustError` (policy `trust/1`, standard library only).
+  Catalogue keys, grounded documents and claims are EPISODIC nodes in the existing write-ahead log; the storage format
+  is unchanged. Operations `declare_key`, `ground_document`, `capture`, `evidence` (E0-E5, idempotent event ids),
+  `answer`, `claim` and `stats`, over HTTP (`/trust/...`, admin `/admin/trust/...`), MCP (`brain_trust_*`) and the
+  TypeScript client. E1 grounding needs a verbatim quote stating whole values and an agreeing second extraction; every
+  independent item expires with the key's ttl; personal data is refused (`personal_data`, HTTP 422). The Brain-as-a-
+  Service trial now drives this core. No release, version bump or production-readiness claim: see the implementation
+  status in [BRAIN_AS_A_SERVICE.md](../docs/BRAIN_AS_A_SERVICE.md).
+- Unreleased knowledge-reuse pilot: public `KnowledgeBrain` and `KnowledgeError`, candidate observation, explicit administrative publication/revocation, subject/tenant scope, pinned provenance/dependencies, expiry/conflict refusal, persisted episode context, and authority-independent feedback. Resolution returns `answer`, `refresh`, `clarify` or `reason` with no core model/network calls. Additive HTTP/MCP operations and typed TypeScript client methods preserve existing episode/fact APIs and storage format. See [the contract/readiness report](../docs/KNOWLEDGE_REUSE.md); no version bump, release or production-readiness claim.
+- Offline returns acquisition/evaluation fixtures and a console returns/waiter reuse workspace with simulated sources, real Brain operations, measured counters, optional targeted feedback, preserving process restart and confirmed isolated reset. All five knowledge operations join the existing API Explorer and generated contracts. Live economic evaluation remains unrun and compatibility exceptions remain explicitly documented.
 - The admin API in `neurons/server.py`, under `/v1/brains/{brain}/admin`, behind its own token from
   `NEURONS_ADMIN_TOKEN` (`make_server(..., admin_token=)`): facts listed by type, one fact with its FACT synapses in
   both directions (what a client builds candidates and priors from), facts and synapses declared with `PUT` (which
@@ -32,8 +61,19 @@ public API, HTTP API or on-disk format changes.
   café over HTTP.
 
 ### Changed
+- A second `open_brain` of a directory that is already open, in another process or in the same one, now raises
+  `BrainLockedError` instead of being let in. One writer per directory was already the documented rule; it is now
+  enforced, so code that opened a directory twice without closing it first must close it.
 - A field of a constraint declared with the library is stored in its JSON form (a tuple becomes a list), as a
   replay gives it back.
+
+### Fixed
+- A torn final line of `events.jsonl` (a crash mid-write) is copied to `events.jsonl.torn.<n>` and cut off when the
+  brain opens, so it is never applied and the next write no longer lands on its bytes. Before, that write was lost on
+  reopen and two more writes made the brain unopenable (`JSONDecodeError`). A corrupt committed line now raises
+  `CorruptLogError` and rewrites nothing.
+- Two writers on one brain directory could reuse a sequence number, and the second write was lost on reopen; the lock
+  above refuses the second writer.
 
 ### Not in this release
 - Evaluating the kinds beyond `path`/`absent`, the `on_fail` outcomes, `as_of`, structured verdicts, the learning

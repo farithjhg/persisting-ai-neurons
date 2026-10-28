@@ -95,7 +95,7 @@ class ReadinessAndRoutingTest(ServerTest):
     def test_an_unknown_route_or_method_is_404_json(self):
         for method, path in (("GET", "/"), ("GET", "/v2/health"), ("POST", "/v1/health"), ("PUT", f"/v1/brains/{NAME}"),
                              ("DELETE", f"/v1/brains/{NAME}"), ("PATCH", "/v1/health"),
-                             ("POST", f"/v1/brains/{NAME}/episodes/visit:0001/advance")):
+                             ("POST", f"/v1/brains/{NAME}/episodes/visit:0001/unknown")):
             with self.subTest(route=f"{method} {path}"):
                 self.assertError(self.srv.call(method, path, body={} if method != "GET" else None), 404, "not_found")
 
@@ -104,7 +104,7 @@ class LogLineTest(ServerTest):
     def test_one_json_line_per_request_without_token_or_body(self):
         calls = [("GET", "/v1/health", None, TOKEN), ("GET", "/v1/health", None, "wrong"),
                  ("GET", f"/v1/brains/{NAME}", None, TOKEN), ("GET", "/v1/nowhere", None, TOKEN),
-                 ("POST", f"/v1/brains/{NAME}/episodes/visit:0001/advance", {"note": "secret body text"}, TOKEN)]
+                 ("POST", f"/v1/brains/{NAME}/episodes/visit:0001/unknown", {"note": "secret body text"}, TOKEN)]
         with self.assertLogs("neurons.server", "INFO") as logs:
             for method, path, body, token in calls:
                 self.srv.call(method, path, body=body, token=token)

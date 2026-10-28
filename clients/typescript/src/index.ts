@@ -10,7 +10,7 @@
 // Every admin call is safe to repeat (reads, PUT declarations that replace, idempotent deletes), so each retries like
 // a read and none sends an Idempotency-Key.
 
-import { randomUUID } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 
 export type Fetch = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 
@@ -23,6 +23,15 @@ export interface BrainClientOptions {
   token: string;
   /** The admin token (the server's NEURONS_ADMIN_TOKEN). Without it the admin methods throw a TypeError. */
   adminToken?: string;
+  /** The connector token (NEURONS_CONNECTOR_TOKEN): source-of-record reads (E2). Needed by `connectorEvidence`. */
+  connectorToken?: string;
+  /** The verifier token (NEURONS_VERIFIER_TOKEN): grounding and verification (E1, E3). Needed by `verifierEvidence`. */
+  verifierToken?: string;
+  /** The report key (NEURONS_REPORT_KEY, at least 32 bytes). With it `captureTrust` and `trustEvidence` are signed
+   * reports, which may carry a verified-customer weight above 0.25. Keep it on the tenant's backend. */
+  reportKey?: string | Uint8Array;
+  /** For tests. Default: Date.now (milliseconds), used for the signed report timestamp. */
+  now?: () => number;
   /** Per attempt, connection and answer together. Default 10 000. */
   timeoutMs?: number;
   /** Retries after the first attempt. Default 3. */
@@ -88,6 +97,7 @@ export interface Episode extends Open {
   opened_at: number;
   closed_at: number | null;
   subject: string | null;
+  task?: string | null;
   props: Record<string, unknown>;
   pending_suggestion: string | null;
   suggestions: Suggestion[];
@@ -166,6 +176,216 @@ export interface EpisodeFilters {
   /** Context values to match, as strings. */
   props?: Record<string, string>;
 }
+
+export interface QueryStart {
+  ids?: string[];
+  type?: string;
+  where?: Record<string, unknown>;
+  text?: string;
+  include_rules?: boolean;
+}
+
+export interface QueryTraverseStep {
+  rel?: string | string[];
+  direction?: "out" | "in";
+  layer?: "fact" | "learned" | "both";
+  type?: string;
+  where?: Record<string, unknown>;
+}
+
+export interface QuerySpec {
+  start?: QueryStart;
+  traverse?: QueryTraverseStep[];
+  select?: "nodes" | "count" | "paths" | "candidates";
+  limit?: number;
+}
+
+export interface QueryResult extends Open {
+  select: "nodes" | "count" | "paths" | "candidates";
+  items?: Array<Record<string, unknown>>;
+  count: number;
+  total: number;
+}
+
+export type KnowledgeScalar = string | number | boolean | null;
+export type KnowledgeJson = KnowledgeScalar | KnowledgeJson[] | { [key: string]: KnowledgeJson };
+export type KnowledgeValue = Record<string, KnowledgeJson>;
+export type KnowledgeOutcome = "accepted" | "rejected" | "lapsed";
+export type KnowledgeScope = "subject" | "tenant";
+
+export interface KnowledgeSource {
+  id: string;
+  revision: string;
+}
+
+export interface KnowledgeRefresh {
+  connector: string;
+  fields: string[];
+}
+
+interface KnowledgeClaimFields {
+  key: string;
+  requires?: string[];
+  match?: Record<string, KnowledgeScalar>;
+  dependencies?: KnowledgeSource[];
+}
+
+export type KnowledgeClaim = KnowledgeClaimFields & (
+  { kind: "fact"; value: KnowledgeValue; refresh?: null } |
+  { kind: "procedure"; value: null; refresh: KnowledgeRefresh }
+);
+
+export interface KnowledgeEvent {
+  event_id: string;
+  source: KnowledgeSource;
+  observed_at: number;
+  claim: KnowledgeClaim;
+}
+
+export interface KnowledgeRequest {
+  key: string;
+  context?: Record<string, KnowledgeScalar>;
+  episode?: string;
+  candidate_ids?: string[];
+}
+
+export interface KnowledgeEvidence extends KnowledgeSource {
+  source: KnowledgeSource;
+  valid_until: number;
+}
+
+interface KnowledgeResolutionBase extends Open {
+  evidence: KnowledgeEvidence[];
+  usage: { core_resolutions: 1; llm_calls: 0 };
+}
+
+export type KnowledgeResolution = KnowledgeResolutionBase & (
+  { decision: "answer"; answer: KnowledgeValue; missing: []; refresh: null } |
+  { decision: "refresh"; answer: null; missing: []; refresh: KnowledgeRefresh } |
+  { decision: "clarify"; answer: null; missing: string[]; refresh: null } |
+  { decision: "reason"; answer: null; missing: []; refresh: null }
+);
+
+export interface KnowledgeMutation<State extends "candidate" | "published" | "revoked"> extends Open {
+  id: string;
+  state: State;
+  replayed: boolean;
+}
+
+export interface KnowledgeFeedback extends Open {
+  id: string;
+  outcome: KnowledgeOutcome;
+  replayed: boolean;
+}
+
+// ------------------------------------------------------------------------------------------------- trust (0.3.x)
+
+/** A condition value: a selector such as a country or an order number. Personal data (an email) is refused. */
+export type TrustScalar = string | number | boolean;
+/** An answer: a scalar or bounded JSON (4 KiB encoded, 8 levels deep). Email, phone and card numbers are refused. */
+export type TrustValue = TrustScalar | KnowledgeJson[] | { [key: string]: KnowledgeJson };
+export type TrustRisk = "low" | "medium" | "grants" | "high";
+export type TrustOrigin = "model" | "seed" | "connector";
+export type TrustState = "observed" | "provisional" | "trusted" | "stale" | "withdrawn" | "review";
+export type TrustDecision = "trusted" | "provisional" | "clarify" | "miss" | "unknown" | "refused";
+export type TrustOutcome = "accept" | "reject" | "reopen" | "escalate" | "correct";
+export type TrustEvidenceKind = "E0" | "E1" | "E2" | "E3" | "E4" | "E5";
+
+export interface TrustKeyDeclaration {
+  fields: string[];
+  /** Declared constraint ids `answer` must respect; together with `item`. */
+  constraints?: string[];
+  /** What the constraints check: "answer" (the claim's answer) or one of `fields` (its context value). */
+  item?: string;
+  /** "grants" is the grants flag on a medium-risk key. */
+  risk: TrustRisk;
+  grants?: boolean;
+  /** The name of the source-of-record connector whose reads count as E2, or null. */
+  connector?: string | null;
+  scope?: "tenant" | "subject";
+  /** Exact question phrasings that resolve to this key. */
+  patterns?: string[];
+  /** Plain placeholders: {answer} and the key's fields. */
+  template?: string;
+  ttlDays?: number;
+}
+
+export interface TrustDeclared extends Open {
+  key: string;
+  revision: number;
+  replayed: boolean;
+}
+
+export interface TrustGrounded extends Open {
+  id: string;
+  revision: string;
+  replayed: boolean;
+}
+
+/** A claim as the core sees it now. `next` lists the evidence kinds that would advance or re-confirm it. */
+export interface TrustClaim extends Open {
+  id: string;
+  key: string;
+  conditions: Record<string, TrustScalar>;
+  answer: TrustValue;
+  origin: TrustOrigin;
+  state: TrustState;
+  basis: string | null;
+  next: TrustEvidenceKind[];
+}
+
+/** The answer to capture or evidence: `accepted` is false with a `reason` when evidence was not counted. */
+export interface TrustMutation extends TrustClaim {
+  accepted: boolean;
+  replayed: boolean;
+  reason?: "not_grounded" | "fidelity" | "duplicate" | "saturated";
+}
+
+export interface TrustTransition extends Open {
+  at: number;
+  from: TrustState;
+  to: TrustState;
+  basis: string | null;
+  reason: string | null;
+}
+
+export interface TrustClaimView extends TrustClaim {
+  history: TrustTransition[];
+  evidence: Partial<Record<TrustEvidenceKind | "capture", number>>;
+  trusted_since: number | null;
+  policy: string;
+}
+
+export interface TrustAnswer extends Open {
+  decision: TrustDecision;
+  key: string | null;
+  claim: TrustClaim | null;
+  /** Only when refused: the declared constraints the candidate breaks. */
+  violations?: Array<{ constraint: string; reason: string }>;
+  /** The rendered template, only when trusted. */
+  text: string | null;
+  missing: string[];
+  reason: string | null;
+  policy?: string;
+}
+
+export interface TrustStats extends Open {
+  policy: string;
+  keys: number;
+  documents: number;
+  claims: Partial<Record<TrustState, number>>;
+  promotions: Record<string, number>;
+  answers: Partial<Record<TrustDecision, number>>;
+}
+
+/** Evidence by kind. E3 counts as independent only for a verifier pair the server configures (none by default). */
+export type TrustEvidence =
+  | { kind: "E0"; verdict: "pass" | "fail" | "unsure" }
+  | { kind: "E1"; document: string; quote: string; conditions: Record<string, TrustScalar>; answer: TrustValue }
+  | { kind: "E2"; connector: string; value: TrustValue }
+  | { kind: "E3"; verdict: "pass" | "fail" | "unsure"; generator: string; verifier: string }
+  | { kind: "E4"; outcome: TrustOutcome; weight?: number }
+  | { kind: "E5"; decision: "approve" | "reject" };
 
 // ---------------------------------------------------------------------------------------------- admin resources
 
@@ -300,7 +520,9 @@ interface Call {
   key?: string;
   retry: RetryPolicy;
   /** Which token the request carries. Default: the brain token. */
-  token?: "brain" | "admin";
+  token?: "brain" | "admin" | "connector" | "verifier";
+  /** Sign the request as a report when a report key is set (every attempt gets a fresh timestamp and request id). */
+  sign?: boolean;
 }
 
 const seg = encodeURIComponent;
@@ -312,9 +534,13 @@ function defined(body: Record<string, unknown>): Record<string, unknown> {
 
 export class BrainClient {
   /** The settings in use, without the token (kept private, so logging a client never prints it). */
-  readonly options: Readonly<Omit<Required<BrainClientOptions>, "token" | "adminToken">>;
+  readonly options: Readonly<Omit<Required<BrainClientOptions>,
+    "token" | "adminToken" | "connectorToken" | "verifierToken" | "reportKey">>;
   readonly #token: string;
   readonly #adminToken: string | undefined;
+  readonly #connectorToken: string | undefined;
+  readonly #verifierToken: string | undefined;
+  readonly #reportKey: Uint8Array | undefined;
 
   constructor(options: BrainClientOptions) {
     for (const key of ["baseUrl", "brain", "token"] as const) {
@@ -345,12 +571,25 @@ export class BrainClient {
     for (const key of ["backoffMs", "maxBackoffMs", "maxRetryAfterMs"] as const) {
       if (!nonNegative(options[key])) throw new TypeError(`BrainClient: ${key} must be a number, 0 or more`);
     }
-    if (options.adminToken !== undefined && (typeof options.adminToken !== "string" || options.adminToken === "")) {
-      throw new TypeError("BrainClient: adminToken must be a non-empty string when given");
+    for (const key of ["adminToken", "connectorToken", "verifierToken"] as const) {
+      if (options[key] !== undefined && (typeof options[key] !== "string" || options[key] === "")) {
+        throw new TypeError(`BrainClient: ${key} must be a non-empty string when given`);
+      }
     }
-    const { token, adminToken, ...rest } = options;
+    let reportKey: Uint8Array | undefined;
+    if (options.reportKey !== undefined) {
+      reportKey = typeof options.reportKey === "string" ? new TextEncoder().encode(options.reportKey)
+        : options.reportKey instanceof Uint8Array ? Uint8Array.from(options.reportKey) : options.reportKey;
+      if (!(reportKey instanceof Uint8Array) || reportKey.length < 32) {
+        throw new TypeError("BrainClient: reportKey must be at least 32 bytes");
+      }
+    }
+    const { token, adminToken, connectorToken, verifierToken, reportKey: _key, ...rest } = options;
     this.#token = token;
     this.#adminToken = adminToken;
+    this.#connectorToken = connectorToken;
+    this.#verifierToken = verifierToken;
+    this.#reportKey = reportKey;
     this.options = {
       timeoutMs: 10_000,
       retries: 3,
@@ -359,6 +598,7 @@ export class BrainClient {
       maxBackoffMs: 2_000,
       sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
       random: Math.random,
+      now: Date.now,
       ...rest,
       baseUrl: options.baseUrl.replace(/\/+$/, ""),
       fetch,
@@ -377,6 +617,103 @@ export class BrainClient {
     return this.call({ method: "GET", path: this.brainPath(), retry: "safe" });
   }
 
+  /** Execute a deterministic query over FACT and LEARNED neurons. */
+  query(spec: QuerySpec = {}): Promise<QueryResult> {
+    return this.call({ method: "POST", path: `${this.brainPath()}/query`, body: defined(spec as Record<string, unknown>), retry: "safe" });
+  }
+
+  observeKnowledge(event: KnowledgeEvent, options: { subject: string }): Promise<KnowledgeMutation<"candidate">> {
+    const body = structuredClone({ event, subject: options.subject });
+    return this.call({ method: "POST", path: `${this.brainPath()}/knowledge/observe`, body, retry: "safe" });
+  }
+
+  resolveKnowledge(request: KnowledgeRequest, options: { subject: string }): Promise<KnowledgeResolution> {
+    const body = structuredClone({ request, subject: options.subject });
+    return this.call({ method: "POST", path: `${this.brainPath()}/knowledge/resolve`, body, retry: "safe" });
+  }
+
+  knowledgeFeedback(eventId: string, id: string, outcome: KnowledgeOutcome,
+    options: { subject: string }): Promise<KnowledgeFeedback> {
+    const body = { event_id: eventId, id, outcome, subject: options.subject };
+    return this.call({ method: "POST", path: `${this.brainPath()}/knowledge/feedback`, body, retry: "safe" });
+  }
+
+  publishKnowledge(id: string, options: { validUntil: number; scope?: KnowledgeScope; supersedes?: string[] }):
+    Promise<KnowledgeMutation<"published">> {
+    const body = structuredClone(defined({ id, valid_until: options.validUntil, scope: options.scope, supersedes: options.supersedes }));
+    return this.admin({ method: "POST", path: `${this.adminPath()}/knowledge/publish`, body });
+  }
+
+  revokeKnowledge(id: string): Promise<KnowledgeMutation<"revoked">> {
+    return this.admin({ method: "POST", path: `${this.adminPath()}/knowledge/revoke`, body: { id } });
+  }
+
+  // ------------------------------------------------------------------------------------------------------ trust
+  // Every trust write carries a caller event id, so a retry with the same body is replayed, never applied twice.
+
+  /** Record an answer for a declared key and conditions as a claim. It never becomes trusted by being captured. */
+  captureTrust(key: string, claim: { conditions: Record<string, TrustScalar>; answer: TrustValue; origin: TrustOrigin;
+    subject: string; eventId: string; weight?: number }): Promise<TrustMutation> {
+    const body = structuredClone(defined({ key, conditions: claim.conditions, answer: claim.answer, origin: claim.origin,
+      subject: claim.subject, event_id: claim.eventId, weight: claim.weight }));
+    return this.call({ method: "POST", path: `${this.brainPath()}/trust/capture`, body, retry: "safe", sign: true });
+  }
+
+  /** Same-model verification (E0) or a customer outcome (E4) with the brain token. A weight above 0.25 needs the
+   * `reportKey` option (a signed report). E1/E3 go through `verifierEvidence`, E2 through `connectorEvidence`. */
+  trustEvidence(id: string, evidence: TrustEvidence, options: { eventId: string; subject: string }): Promise<TrustMutation> {
+    const body = structuredClone({ ...evidence, id, event_id: options.eventId, subject: options.subject });
+    return this.call({ method: "POST", path: `${this.brainPath()}/trust/evidence`, body, retry: "safe", sign: true });
+  }
+
+  /** A source-of-record read (E2) with the connector token. */
+  connectorEvidence(id: string, evidence: Extract<TrustEvidence, { kind: "E2" }>,
+    options: { eventId: string; subject: string }): Promise<TrustMutation> {
+    return this.credential("connector", id, evidence, options);
+  }
+
+  /** Grounding (E1) or cross-family verification (E3) with the verifier token. */
+  verifierEvidence(id: string, evidence: Extract<TrustEvidence, { kind: "E1" | "E3" }>,
+    options: { eventId: string; subject: string }): Promise<TrustMutation> {
+    return this.credential("verifier", id, evidence, options);
+  }
+
+  /** Resolve before calling a model: trusted (serve `text`), provisional (pass an E0 gate first), clarify, miss or
+   * unknown. Exactly one of `question` and `key`. */
+  answerTrust(request: { subject: string; question?: string; key?: string; context?: Record<string, TrustScalar | null>;
+    episode?: string }): Promise<TrustAnswer> {
+    const body = structuredClone(defined({ subject: request.subject, question: request.question, key: request.key,
+      context: request.context, episode: request.episode }));
+    return this.call({ method: "POST", path: `${this.brainPath()}/trust/answer`, body, retry: "safe" });
+  }
+
+  trustClaim(id: string, options: { subject: string }): Promise<TrustClaimView> {
+    return this.call({ method: "POST", path: `${this.brainPath()}/trust/claim`, body: { id, subject: options.subject }, retry: "safe" });
+  }
+
+  trustStats(): Promise<TrustStats> {
+    return this.call({ method: "GET", path: `${this.brainPath()}/trust/stats`, retry: "safe" });
+  }
+
+  /** Declare or revise a catalogue key (admin). */
+  declareTrustKey(key: string, declaration: TrustKeyDeclaration): Promise<TrustDeclared> {
+    const { ttlDays, ...rest } = declaration;
+    const body = structuredClone(defined({ key, ...rest, ttl_days: ttlDays }));
+    return this.admin({ method: "POST", path: `${this.adminPath()}/trust/keys`, body });
+  }
+
+  /** Store a source document by id and revision for E1 grounding checks (admin). */
+  groundTrustDocument(id: string, document: { revision: string; text: string; sourceOfRecord?: boolean }): Promise<TrustGrounded> {
+    const body = defined({ id, revision: document.revision, text: document.text, source_of_record: document.sourceOfRecord });
+    return this.admin({ method: "POST", path: `${this.adminPath()}/trust/documents`, body });
+  }
+
+  /** Evidence with the admin token, the only way to submit the optional E5 review override. */
+  adminTrustEvidence(id: string, evidence: TrustEvidence, options: { eventId: string; subject: string }): Promise<TrustMutation> {
+    const body = structuredClone({ ...evidence, id, event_id: options.eventId, subject: options.subject });
+    return this.admin({ method: "POST", path: `${this.adminPath()}/trust/evidence`, body });
+  }
+
   openEpisode(kind: string, options: { context?: Record<string, unknown>; subject?: string } = {}): Promise<Episode> {
     const body = defined({ kind, context: options.context, subject: options.subject });
     return this.call({ method: "POST", path: `${this.brainPath()}/episodes`, body, retry: "busy-only" });
@@ -384,6 +721,12 @@ export class BrainClient {
 
   episode(ep: string): Promise<Episode> {
     return this.call({ method: "GET", path: this.episodePath(ep), retry: "safe" });
+  }
+
+  /** Move the episode to the next task in the FACT task graph, lapsing any pending suggestion. */
+  advance(ep: string, options: { toTask?: string } = {}): Promise<Episode> {
+    const body = defined({ to_task: options.toTask });
+    return this.call({ method: "POST", path: `${this.episodePath(ep)}/advance`, body, retry: "safe" });
   }
 
   /** At most 200, oldest first. */
@@ -406,9 +749,11 @@ export class BrainClient {
     return this.keyed(`${this.episodePath(ep)}/record`, body, options.idempotencyKey);
   }
 
-  /** At most 200 candidates. A vetoed candidate is listed, not thrown. */
-  suggest(ep: string, need: string, candidates: Candidate[], options: { for?: string } = {}): Promise<SuggestResult> {
-    const body = defined({ need, candidates, for: options.for });
+  /** At most 200 candidates, or a deterministic `QuerySpec` that discovers candidates in the brain. */
+  suggest(ep: string, need: string, candidatesOrQuery: Candidate[] | QuerySpec, options: { for?: string } = {}): Promise<SuggestResult> {
+    const body = Array.isArray(candidatesOrQuery)
+      ? defined({ need, candidates: candidatesOrQuery, for: options.for })
+      : defined({ need, query: candidatesOrQuery, for: options.for });
     return this.call({ method: "POST", path: `${this.episodePath(ep)}/suggest`, body, retry: "safe" });
   }
 
@@ -525,6 +870,18 @@ export class BrainClient {
     return `${this.adminPath()}/facts/${seg(src)}/synapses/${seg(rel)}/${seg(dst)}`;
   }
 
+  /** Evidence with the connector or verifier token on its own route; safe to retry, as event ids make it replay.
+   * Without that token the promise rejects with a TypeError before anything is sent. */
+  private credential(which: "connector" | "verifier", id: string, evidence: TrustEvidence,
+    options: { eventId: string; subject: string }): Promise<TrustMutation> {
+    if ((which === "connector" ? this.#connectorToken : this.#verifierToken) === undefined) {
+      return Promise.reject(new TypeError(`BrainClient: this call needs the ${which}Token option`));
+    }
+    const body = structuredClone({ ...evidence, id, event_id: options.eventId, subject: options.subject });
+    return this.call({ method: "POST", path: `${this.brainPath()}/trust/${which}/evidence`, body, retry: "safe",
+      token: which });
+  }
+
   /** An admin call: the admin token, no key, and a retry wherever a read would retry (every admin call is safe to
    * repeat). Without an admin token the promise rejects with a TypeError before anything is sent. */
   private admin<T>(call: Omit<Call, "retry" | "token" | "key">): Promise<T> {
@@ -564,10 +921,25 @@ export class BrainClient {
 
   private async attempt(call: Call):
     Promise<{ ok: true; value: unknown } | { ok: false; error: BrainError; retryAfterMs?: number }> {
-    const token = call.token === "admin" ? this.#adminToken ?? "" : this.#token;
+    const token = call.token === "admin" ? this.#adminToken ?? ""
+      : call.token === "connector" ? this.#connectorToken ?? ""
+        : call.token === "verifier" ? this.#verifierToken ?? "" : this.#token;
     const headers: Record<string, string> = { Authorization: `Bearer ${token}`, Accept: "application/json" };
-    if (call.body !== undefined) headers["Content-Type"] = "application/json";
+    const raw = call.body !== undefined ? JSON.stringify(call.body) : undefined;
+    if (raw !== undefined) headers["Content-Type"] = "application/json";
     if (call.key !== undefined) headers["Idempotency-Key"] = call.key;
+    if (call.sign && this.#reportKey !== undefined) {
+      // HMAC-SHA256 over METHOD\nPATH\nTIMESTAMP\nREQUEST_ID\n + body. A fresh request id per attempt: a retry of a
+      // lost reply is a new report, and the event id makes it a replay of the same write on the server.
+      const stamp = String(Math.floor(this.options.now() / 1000));
+      const requestId = randomUUID();
+      const path = new URL(`${this.options.baseUrl}${call.path}`).pathname;
+      const mac = createHmac("sha256", this.#reportKey)
+        .update(`${call.method}\n${path}\n${stamp}\n${requestId}\n`).update(raw ?? "").digest("hex");
+      headers["X-Neurons-Timestamp"] = stamp;
+      headers["X-Neurons-Request-Id"] = requestId;
+      headers["X-Neurons-Signature"] = `v1=${mac}`;
+    }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(new Error("timeout")), this.options.timeoutMs);
     let response: Response;
@@ -577,7 +949,7 @@ export class BrainClient {
         method: call.method,
         headers,
         signal: controller.signal,
-        ...(call.body !== undefined ? { body: JSON.stringify(call.body) } : {}),
+        ...(raw !== undefined ? { body: raw } : {}),
       });
       text = await response.text();
     } catch (cause) {

@@ -75,26 +75,24 @@ class DeclareV1Test(unittest.TestCase):
         self.assertEqual(constraints(g), [dict(LEGACY, id="constraint:safe_air", owner="tenant:r1", enforced=True)])
         self.assertEqual(len(violations(g, "material:resin", sensitive())), 1)
 
-    def test_the_other_kinds_are_stored_listed_unenforced_and_never_veto(self):
+    def test_the_other_kinds_are_stored_listed_and_enforced_when_complete(self):
         for kind, fields in KINDS.items():
             with self.subTest(kind=kind):
                 g = memory_graph()
                 body = dict(fields, shape=kind, engine="constraint/v1", owner="tenant:r1", on_fail="drop")
                 declare_constraint(g, kind, **body)
                 self.assertEqual(g.node(f"constraint:{kind}").props, body)
-                self.assertEqual(constraints(g), [dict(body, id=f"constraint:{kind}", enforced=False)])
+                self.assertEqual(constraints(g), [dict(body, id=f"constraint:{kind}", enforced=True)])
                 self.assertEqual(constraint_record_kinds(g), set())
-                self.assertEqual(violations(g, "material:resin", sensitive()), [])
 
-    def test_path_present_and_all_in_are_stored_but_not_enforced(self):
+    def test_path_present_and_all_in_are_enforced_when_complete(self):
         for expect in ("present", "all_in"):
             with self.subTest(expect=expect):
                 g = memory_graph()
                 declare_v1(g, expect=expect, against="subject.mastered")
                 listed = constraints(g)[0]
-                self.assertEqual((listed["expect"], listed["against"], listed["enforced"]), (expect, "subject.mastered", False))
-                self.assertEqual(violations(g, "material:resin", sensitive()), [])
-                self.assertEqual(constraint_record_kinds(g), set())
+                self.assertEqual((listed["expect"], listed["against"], listed["enforced"]), (expect, "subject.mastered", True))
+                self.assertEqual(constraint_record_kinds(g), {"sensitivity"})
 
     def test_unknown_fields_pass_through_in_their_json_form(self):
         g = memory_graph()
@@ -186,9 +184,9 @@ class DeclareV1Test(unittest.TestCase):
         self.assertNotIn("against", expected[1])
         g = b.wake()  # a replay of the log
         self.assertEqual(constraints(g), expected)
-        self.assertEqual([c["enforced"] for c in expected], [False, True])
+        self.assertEqual([c["enforced"] for c in expected], [True, True])
         self.assertEqual(expected[1]["on_fail"], "refuse")
-        self.assertEqual(len(violations(g, "material:resin", sensitive())), 1)
+        self.assertEqual(len(violations(g, "material:resin", sensitive())), 2)
         compact(g, b.dir)
         g = b.wake()  # from the snapshot
         self.assertEqual(constraints(g), expected)
@@ -212,13 +210,12 @@ class EpisodesOnV1RulesTest(unittest.TestCase):
         conflicts = brain.record(ep2, "sensitivity", mentions=["hazard:fumes"])["conflicts"]
         self.assertEqual([c["item"] for c in conflicts], ["material:resin"])
 
-    def test_an_unenforced_rule_takes_part_in_no_veto(self):
+    def test_an_incomplete_rule_remains_unenforced_and_takes_part_in_no_veto(self):
         g = memory_graph()
-        declare_constraint(g, "safe_air", shape="path", expect="present", paths=[["carries"]], record="sensitivity",
-                           owner="usecase:workshop")
+        declare_constraint(g, "incomplete", shape="count", set="episode.commitments", owner="usecase:workshop")
+        self.assertFalse(constraints(g)[0]["enforced"])
         brain = EpisodeBrain(g)
         ep = brain.open_episode("job")
-        brain.record(ep, "sensitivity", mentions=["hazard:fumes"])
         s = brain.suggest(ep, "material", [{"item": "material:resin", "prior": 1.0}])
         self.assertEqual(s["winner"]["item"], "material:resin")
         self.assertEqual(s["vetoed"], [])

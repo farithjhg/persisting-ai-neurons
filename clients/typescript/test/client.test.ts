@@ -1,8 +1,9 @@
 // Unit tests with an injected fetch: the wire format, errors, timeouts, retries and idempotency keys.
 import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
 import { test } from "node:test";
 
-import { BrainClient, BrainError, type BrainClientOptions } from "../src/index.js";
+import { BrainClient, BrainError, type BrainClientOptions, type KnowledgeEvent } from "../src/index.js";
 
 interface Call {
   url: string;
@@ -57,6 +58,225 @@ function client(fetch: BrainClientOptions["fetch"], extra: Partial<BrainClientOp
 }
 
 const refused = (err: Error) => Object.assign(new TypeError("fetch failed"), { cause: err });
+
+const knowledgeEvent: KnowledgeEvent = {
+  event_id: "observation/1", source: { id: "policy", revision: "1" }, observed_at: 1000,
+  claim: { key: "returns.policy", kind: "fact", value: { days: 30 } },
+};
+
+test("knowledge routes preserve bodies, credentials and event replay without header keys", async () => {
+  const { fetch, calls } = scripted(...Array.from({ length: 5 }, () => ({ status: 200, body: {} })));
+  const { c } = client(fetch, { brain: "tenant / one", adminToken: "admin" });
+  await c.observeKnowledge(knowledgeEvent, { subject: "alice" });
+  await c.resolveKnowledge({ key: "returns.policy", candidate_ids: ["id / ?"] }, { subject: "alice" });
+  await c.knowledgeFeedback("feedback/1", "id / ?", "accepted", { subject: "alice" });
+  await c.publishKnowledge("id / ?", { validUntil: 2000, scope: "tenant", supersedes: ["old"] });
+  await c.revokeKnowledge("id / ?");
+  const prefix = "http://brain.test:8000/v1/brains/tenant%20%2F%20one";
+  assert.deepEqual(calls.map((call) => call.url), [
+    `${prefix}/knowledge/observe`, `${prefix}/knowledge/resolve`, `${prefix}/knowledge/feedback`,
+    `${prefix}/admin/knowledge/publish`, `${prefix}/admin/knowledge/revoke`,
+  ]);
+  assert.deepEqual(calls.map((call) => call.body), [
+    { event: knowledgeEvent, subject: "alice" },
+    { request: { key: "returns.policy", candidate_ids: ["id / ?"] }, subject: "alice" },
+    { event_id: "feedback/1", id: "id / ?", outcome: "accepted", subject: "alice" },
+    { id: "id / ?", valid_until: 2000, scope: "tenant", supersedes: ["old"] }, { id: "id / ?" },
+  ]);
+  assert.deepEqual(calls.map((call) => call.headers["authorization"]), ["Bearer t0k", "Bearer t0k", "Bearer t0k", "Bearer admin", "Bearer admin"]);
+  assert.ok(calls.every((call) => call.method === "POST" && call.headers["idempotency-key"] === undefined));
+});
+
+test("knowledge calls retry lost replies with identical bodies and never retry conflicts", async () => {
+  const operations = [
+    (c: BrainClient) => c.observeKnowledge(knowledgeEvent, { subject: "alice" }),
+    (c: BrainClient) => c.resolveKnowledge({ key: "returns.policy" }, { subject: "alice" }),
+    (c: BrainClient) => c.knowledgeFeedback("feedback/1", "id", "accepted", { subject: "alice" }),
+    (c: BrainClient) => c.publishKnowledge("id", { validUntil: 2000 }),
+    (c: BrainClient) => c.revokeKnowledge("id"),
+  ];
+  for (const operation of operations) {
+    const scriptedReply = scripted(new Error("lost reply"), { status: 200, body: {} });
+    await operation(client(scriptedReply.fetch, { adminToken: "admin" }).c);
+    assert.equal(scriptedReply.calls.length, 2);
+    assert.deepEqual(scriptedReply.calls[0]?.body, scriptedReply.calls[1]?.body);
+    const conflict = scripted({ status: 409, body: { code: "conflict", error: "conflict" } });
+    await assert.rejects(operation(client(conflict.fetch, { adminToken: "admin" }).c), (error: unknown) => error instanceof BrainError && error.code === "conflict");
+    assert.equal(conflict.calls.length, 1);
+  }
+});
+
+test("knowledge retries snapshot caller inputs and admin calls require an admin credential", async () => {
+  const event = structuredClone(knowledgeEvent);
+  const { fetch, calls } = scripted(new Error("lost reply"), { status: 200, body: {} });
+  const { c } = client(fetch, { sleep: async () => { event.claim.value = { days: 999 }; } });
+  await c.observeKnowledge(event, { subject: "alice" });
+  assert.deepEqual(calls[0]?.body, calls[1]?.body);
+  const empty = scripted();
+  const withoutAdmin = client(empty.fetch).c;
+  await assert.rejects(withoutAdmin.publishKnowledge("id", { validUntil: 2000 }), TypeError);
+  await assert.rejects(withoutAdmin.revokeKnowledge("id"), TypeError);
+  assert.equal(empty.calls.length, 0);
+});
+
+test("trust routes carry bodies, credentials and event ids without header keys", async () => {
+  const { fetch, calls } = scripted(...Array.from({ length: 8 }, () => ({ status: 200, body: {} })));
+  const { c } = client(fetch, { brain: "tenant / one", adminToken: "admin" });
+  await c.declareTrustKey("shipping.days", { fields: ["country"], risk: "grants", connector: "orders", patterns: ["when"], ttlDays: 10 });
+  await c.groundTrustDocument("faq / 1", { revision: "r1", text: "| x |", sourceOfRecord: true });
+  await c.captureTrust("shipping.days", { conditions: { country: "ES" }, answer: 2, origin: "model", subject: "alice", eventId: "c/1", weight: 0.5 });
+  await c.trustEvidence("trust:claim:1", { kind: "E4", outcome: "accept", weight: 0.5 }, { eventId: "e/1", subject: "bob" });
+  await c.answerTrust({ subject: "zoe", question: "when", context: { country: "ES" } });
+  await c.trustClaim("trust:claim:1", { subject: "zoe" });
+  await c.trustStats();
+  await c.adminTrustEvidence("trust:claim:1", { kind: "E5", decision: "approve" }, { eventId: "r/1", subject: "ops" });
+  const prefix = "http://brain.test:8000/v1/brains/tenant%20%2F%20one";
+  assert.deepEqual(calls.map((call) => `${call.method} ${call.url}`), [
+    `POST ${prefix}/admin/trust/keys`, `POST ${prefix}/admin/trust/documents`, `POST ${prefix}/trust/capture`,
+    `POST ${prefix}/trust/evidence`, `POST ${prefix}/trust/answer`, `POST ${prefix}/trust/claim`,
+    `GET ${prefix}/trust/stats`, `POST ${prefix}/admin/trust/evidence`,
+  ]);
+  assert.deepEqual(calls.map((call) => call.body), [
+    { key: "shipping.days", fields: ["country"], risk: "grants", connector: "orders", patterns: ["when"], ttl_days: 10 },
+    { id: "faq / 1", revision: "r1", text: "| x |", source_of_record: true },
+    { key: "shipping.days", conditions: { country: "ES" }, answer: 2, origin: "model", subject: "alice", event_id: "c/1", weight: 0.5 },
+    { kind: "E4", outcome: "accept", weight: 0.5, id: "trust:claim:1", event_id: "e/1", subject: "bob" },
+    { subject: "zoe", question: "when", context: { country: "ES" } },
+    { id: "trust:claim:1", subject: "zoe" }, undefined,
+    { kind: "E5", decision: "approve", id: "trust:claim:1", event_id: "r/1", subject: "ops" },
+  ]);
+  assert.deepEqual(calls.map((call) => call.headers["authorization"]),
+    ["Bearer admin", "Bearer admin", "Bearer t0k", "Bearer t0k", "Bearer t0k", "Bearer t0k", "Bearer t0k", "Bearer admin"]);
+  assert.ok(calls.every((call) => call.headers["idempotency-key"] === undefined));
+});
+
+test("trust writes retry lost replies with identical bodies, never retry refusals, and admin calls need the admin token", async () => {
+  const operations = [
+    (c: BrainClient) => c.captureTrust("k", { conditions: { a: "x" }, answer: 1, origin: "model", subject: "s", eventId: "e" }),
+    (c: BrainClient) => c.trustEvidence("id", { kind: "E0", verdict: "pass" }, { eventId: "e", subject: "s" }),
+    (c: BrainClient) => c.answerTrust({ subject: "s", key: "k", context: { a: "x" } }),
+    (c: BrainClient) => c.trustClaim("id", { subject: "s" }),
+    (c: BrainClient) => c.trustStats(),
+    (c: BrainClient) => c.declareTrustKey("k", { fields: ["a"], risk: "low" }),
+    (c: BrainClient) => c.groundTrustDocument("d", { revision: "1", text: "x" }),
+    (c: BrainClient) => c.adminTrustEvidence("id", { kind: "E5", decision: "reject" }, { eventId: "e", subject: "s" }),
+  ];
+  for (const operation of operations) {
+    const lost = scripted(new Error("lost reply"), { status: 200, body: {} });
+    await operation(client(lost.fetch, { adminToken: "admin" }).c);
+    assert.equal(lost.calls.length, 2);
+    assert.deepEqual(lost.calls[0]?.body, lost.calls[1]?.body);
+    const refused = scripted({ status: 422, body: { code: "personal_data", error: "Trust input contains personal data" } });
+    await assert.rejects(operation(client(refused.fetch, { adminToken: "admin" }).c),
+      (error: unknown) => error instanceof BrainError && error.status === 422 && error.code === "personal_data");
+    assert.equal(refused.calls.length, 1);
+  }
+  const conditions = { country: "ES" };
+  const snapshot = scripted(new Error("lost reply"), { status: 200, body: {} });
+  const { c } = client(snapshot.fetch, { sleep: async () => { conditions.country = "FR"; } });
+  await c.captureTrust("k", { conditions, answer: 1, origin: "model", subject: "s", eventId: "e" });
+  assert.deepEqual(snapshot.calls[0]?.body, snapshot.calls[1]?.body);
+  const extraction = { country: "ES" };
+  const grounding = scripted(new Error("lost reply"), { status: 200, body: {} });
+  const second = client(grounding.fetch, { sleep: async () => { extraction.country = "FR"; } }).c;
+  await second.trustEvidence("id", { kind: "E1", document: "faq", quote: "| x | country=ES | 2 |", conditions: extraction, answer: 2 },
+    { eventId: "g", subject: "extractor" });
+  assert.deepEqual(grounding.calls[0]?.body, grounding.calls[1]?.body);
+  const empty = scripted();
+  const withoutAdmin = client(empty.fetch).c;
+  await assert.rejects(withoutAdmin.declareTrustKey("k", { fields: [], risk: "low" }), TypeError);
+  await assert.rejects(withoutAdmin.groundTrustDocument("d", { revision: "1", text: "x" }), TypeError);
+  await assert.rejects(withoutAdmin.adminTrustEvidence("id", { kind: "E5", decision: "approve" }, { eventId: "e", subject: "s" }), TypeError);
+  assert.equal(empty.calls.length, 0);
+});
+
+test("connector and verifier evidence use their own routes and tokens and need their options", async () => {
+  const { fetch, calls } = scripted({ status: 200, body: {} }, { status: 200, body: {} });
+  const { c } = client(fetch, { connectorToken: "conn", verifierToken: "veri" });
+  await c.connectorEvidence("id/1", { kind: "E2", connector: "orders", value: 7 }, { eventId: "r", subject: "s" });
+  await c.verifierEvidence("id/1", { kind: "E1", document: "doc", quote: "q", conditions: { x: "a" }, answer: 7 },
+    { eventId: "g", subject: "s" });
+  assert.deepEqual(calls.map((call) => [call.url.replace("http://brain.test:8000/v1/brains/cafe", ""), call.headers["authorization"]]), [
+    ["/trust/connector/evidence", "Bearer conn"], ["/trust/verifier/evidence", "Bearer veri"]]);
+  assert.deepEqual(calls[0]?.body, { kind: "E2", connector: "orders", value: 7, id: "id/1", event_id: "r", subject: "s" });
+  assert.ok(calls.every((call) => call.headers["x-neurons-signature"] === undefined));
+  const empty = scripted();
+  const bare = client(empty.fetch).c;
+  await assert.rejects(bare.connectorEvidence("i", { kind: "E2", connector: "o", value: 1 }, { eventId: "e", subject: "s" }), TypeError);
+  await assert.rejects(bare.verifierEvidence("i", { kind: "E3", verdict: "pass", generator: "a", verifier: "b" }, { eventId: "e", subject: "s" }), TypeError);
+  assert.equal(empty.calls.length, 0);
+});
+
+test("with a report key, capture and evidence are signed reports; a retry is re-signed with a new request id", async () => {
+  const key = "a-report-key-0123456789abcdef-0123456789";
+  const { fetch, calls } = scripted(new Error("lost reply"), { status: 200, body: {} }, { status: 200, body: {} },
+    { status: 200, body: {} });
+  const { c } = client(fetch, { reportKey: key, now: () => 1_700_000_123_456 });
+  await c.trustEvidence("id", { kind: "E4", outcome: "accept", weight: 1.0 }, { eventId: "a", subject: "v" });
+  await c.captureTrust("k", { conditions: { x: "a" }, answer: 1, origin: "model", subject: "v", eventId: "c", weight: 1.0 });
+  await c.answerTrust({ subject: "v", key: "k", context: { x: "a" }, episode: "visit:0001" });
+  for (const call of calls.slice(0, 3)) {
+    const stamp = call.headers["x-neurons-timestamp"], requestId = call.headers["x-neurons-request-id"];
+    assert.equal(stamp, "1700000123");
+    const path = new URL(call.url).pathname;
+    const expected = createHmac("sha256", key).update(`POST\n${path}\n${stamp}\n${requestId}\n`)
+      .update(JSON.stringify(call.body)).digest("hex");
+    assert.equal(call.headers["x-neurons-signature"], `v1=${expected}`);
+  }
+  assert.notEqual(calls[0]?.headers["x-neurons-request-id"], calls[1]?.headers["x-neurons-request-id"]);
+  assert.deepEqual(calls[0]?.body, calls[1]?.body);
+  assert.equal(calls[3]?.headers["x-neurons-signature"], undefined, "answers are not reports");
+  assert.deepEqual(calls[3]?.body, { subject: "v", key: "k", context: { x: "a" }, episode: "visit:0001" });
+  const unsigned = scripted({ status: 200, body: {} });
+  await client(unsigned.fetch).c.trustEvidence("id", { kind: "E0", verdict: "pass" }, { eventId: "e", subject: "s" });
+  assert.equal(unsigned.calls[0]?.headers["x-neurons-signature"], undefined);
+  assert.throws(() => client(undefined, { reportKey: "short" }), /reportKey/);
+  assert.throws(() => client(undefined, { reportKey: "k".repeat(31) }), /reportKey/);
+  assert.throws(() => client(undefined, { reportKey: new Uint8Array(31) }), /reportKey/);
+  client(undefined, { reportKey: "k".repeat(32) });
+  client(undefined, { reportKey: new Uint8Array(32) });
+});
+
+test("the signed path is the path sent, a base URL prefix included", async () => {
+  const key = "a-report-key-0123456789abcdef-0123456789";
+  const { fetch, calls } = scripted({ status: 200, body: {} });
+  const { c } = client(fetch, { baseUrl: "http://brain.test:8000/edge/brains", reportKey: key, now: () => 1_700_000_000_000 });
+  await c.trustEvidence("id", { kind: "E0", verdict: "pass" }, { eventId: "e", subject: "s" });
+  const call = calls[0]!;
+  assert.equal(new URL(call.url).pathname, "/edge/brains/v1/brains/cafe/trust/evidence");
+  const expected = createHmac("sha256", key)
+    .update(`POST\n/edge/brains/v1/brains/cafe/trust/evidence\n1700000000\n${call.headers["x-neurons-request-id"]}\n`)
+    .update(JSON.stringify(call.body)).digest("hex");
+  assert.equal(call.headers["x-neurons-signature"], `v1=${expected}`);
+});
+
+test("a byte report key is copied, so changing the caller's array later changes nothing", async () => {
+  const bytes = new TextEncoder().encode("a-report-key-0123456789abcdef-0123456789");
+  const { fetch, calls } = scripted({ status: 200, body: {} });
+  const { c } = client(fetch, { reportKey: bytes, now: () => 1_700_000_000_000 });
+  bytes.fill(0);
+  await c.trustEvidence("id", { kind: "E0", verdict: "pass" }, { eventId: "e", subject: "s" });
+  const call = calls[0]!;
+  const expected = createHmac("sha256", "a-report-key-0123456789abcdef-0123456789")
+    .update(`POST\n${new URL(call.url).pathname}\n1700000000\n${call.headers["x-neurons-request-id"]}\n`)
+    .update(JSON.stringify(call.body)).digest("hex");
+  assert.equal(call.headers["x-neurons-signature"], `v1=${expected}`);
+});
+
+test("secrets stay out of the client's public state", () => {
+  const { c } = client(undefined, { connectorToken: "conn-secret", verifierToken: "veri-secret",
+    reportKey: "report-secret-0123456789abcdef-01234567" });
+  const shown = JSON.stringify(c) + JSON.stringify(c.options);
+  for (const secret of ["conn-secret", "veri-secret", "report-secret"]) assert.ok(!shown.includes(secret), secret);
+});
+
+test("a refused answer carries its violations", async () => {
+  const { fetch } = scripted({ status: 200, body: { decision: "refused", key: "k", claim: null, text: null, missing: [],
+    reason: null, violations: [{ constraint: "constraint:allergens", reason: "dairy" }] } });
+  const answer = await client(fetch).c.answerTrust({ subject: "s", key: "k", episode: "visit:0001" });
+  assert.equal(answer.decision, "refused");
+  assert.deepEqual(answer.violations, [{ constraint: "constraint:allergens", reason: "dairy" }]);
+});
 
 test("requests carry the token, JSON and encoded ids", async () => {
   const { fetch, calls } = scripted({ status: 200, body: { record: "visit:0001:r001", conflicts: [] } });
@@ -435,4 +655,27 @@ test("ids and owners in admin paths are encoded", async () => {
   await c.deleteConstraint("x y", { owner: "usecase:café" });
   assert.equal(calls[0]!.url, "http://brain.test:8000/v1/brains/cafe/admin/facts/a%2Fb/synapses/has%20part/c%3Fd");
   assert.equal(calls[1]!.url, "http://brain.test:8000/v1/brains/cafe/admin/constraints/x%20y?owner=usecase%3Acaf%C3%A9");
+});
+
+test("query and suggest-by-query use the brain token and send the structured query spec", async () => {
+  const ok = { status: 200, body: { select: "count", count: 2, total: 2 } };
+  const sug = { status: 200, body: { suggestion: "visit:0001:s001", winner: null, ranked: [], vetoed: [] } };
+  const adv = { status: 200, body: { id: "visit:0001", task: "task:mains" } };
+  const { fetch, calls } = scripted(ok, sug, adv);
+  const { c } = client(fetch, ADMIN);
+  const spec = { start: { ids: ["brand:brunchit"] }, traverse: [{ rel: "belongs_to", direction: "in" as const, type: "branch" }], select: "count" as const };
+  assert.deepEqual(await c.query(spec), ok.body);
+  await c.suggest("visit:0001", "drink", { start: { ids: ["cake:carrot"] }, traverse: [{ rel: "pairs_with", type: "drink" }] }, { for: "cake:carrot" });
+  await c.advance("visit:0001", { toTask: "task:mains" });
+  assert.equal(calls[0]!.url, "http://brain.test:8000/v1/brains/cafe/query");
+  assert.equal(calls[0]!.headers["authorization"], "Bearer t0k");
+  assert.deepEqual(calls[0]!.body, spec);
+  assert.equal(calls[1]!.url, "http://brain.test:8000/v1/brains/cafe/episodes/visit%3A0001/suggest");
+  assert.deepEqual(calls[1]!.body, {
+    need: "drink",
+    query: { start: { ids: ["cake:carrot"] }, traverse: [{ rel: "pairs_with", type: "drink" }] },
+    for: "cake:carrot",
+  });
+  assert.equal(calls[2]!.url, "http://brain.test:8000/v1/brains/cafe/episodes/visit%3A0001/advance");
+  assert.deepEqual(calls[2]!.body, { to_task: "task:mains" });
 });

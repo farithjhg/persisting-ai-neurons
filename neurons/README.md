@@ -13,6 +13,8 @@ after a restart knowing what it learned.
 
 ## Install
 
+The current working tree also contains an additive knowledge-reuse pilot: `KnowledgeBrain(graph)` exposes `observe`, `publish`, `revoke`, `resolve` and `feedback`. It keeps candidate evidence separate from approved, scoped, fresh knowledge and returns `answer`, `refresh`, `clarify` or `reason` without calling a model. HTTP/MCP and TypeScript expose the same lifecycle with separate publication authority. See [the contract and readiness report](../docs/KNOWLEDGE_REUSE.md). This unreleased pilot is not implied to be present in the pinned tag below; live economics and production readiness are not established.
+
 Pin a tag, so a later change on the default branch never reaches you by surprise:
 
 ```
@@ -126,6 +128,62 @@ compact(disk, directory)                                   # snapshot.json now s
 disk.log.close()
 ```
 
+## Automatic trust (unreleased)
+
+`TrustBrain(graph)` builds trusted, condition-scoped answers from use and machine evidence alone, with no human on
+the automatic path (policy `trust/1`, design in [BRAIN_AS_A_SERVICE.md](../docs/BRAIN_AS_A_SERVICE.md), sections 6
+and 7):
+
+```python
+from neurons import TrustBrain, open_brain
+
+trust = TrustBrain(open_brain("./brain"))
+trust.declare_key("shipping.days", fields=["country"], risk="low", patterns=["how long does delivery take"],
+                  template="Delivery to {country} takes {answer} days.")
+trust.ground_document("faq", revision="1", text="| shipping.days | country=ES | 2 |")
+claim = trust.capture("shipping.days", conditions={"country": "ES"}, answer=2, origin="model",
+                      subject="customer-1", event_id="c-1")["id"]
+trust.evidence(claim, kind="E1", event_id="g-1", subject="extractor", document="faq",
+               quote="| shipping.days | country=ES | 2 |", conditions={"country": "ES"}, answer=2)
+# ... three verified customers accept it (E4 with weight=1.0; the default weight is 0.25); seven days later:
+trust.answer(subject="customer-9", question="How long does delivery take?", context={"country": "ES"})
+# {"decision": "trusted", "text": "Delivery to ES takes 2 days.", ...}
+```
+
+- `answer` returns exactly one of `trusted`, `provisional` (run your own verify step, E0, before serving), `clarify`,
+  `miss` (call the model, then `capture`), `unknown` or `refused` (a constraint the key declares forbids the answer
+  for the episode; the result carries the violations and no answer).
+- Hard constraints: `declare_key(..., constraints=[...], item="answer")` (or `item` = one of the key's fields) and
+  `answer(..., episode=...)`. A declared constraint that reads episode records needs the episode (`clarify` with
+  `missing == ["episode"]` otherwise). Only the key's own enforced constraints are evaluated.
+- Evidence kinds: E0 same-model verification, E1 grounding in a document, E2 a source-of-record read, E3
+  cross-family verification (independent only for a configured verifier pair), E4 customer outcomes, E5 an optional
+  admin review. E0 and E4 alone never make a claim trusted.
+- Every write takes an event id and is idempotent. States are recomputed from the stored evidence and the clock, so a
+  restart gives the same answers.
+- Personal data is refused with `TrustError` code `personal_data`. Answers, quotes and source values are checked for
+  email, phone and card numbers. Subjects, event ids and condition values are checked for email addresses only.
+- Over HTTP: `POST /v1/brains/{brain}/trust/(capture|evidence|answer|claim)`, `GET /v1/brains/{brain}/trust/stats`,
+  and the admin routes `POST /v1/brains/{brain}/admin/trust/(keys|documents|evidence)`. MCP has the same tools and the
+  TypeScript client the same methods.
+- Evidence boundaries over HTTP and MCP. The brain token submits E0 and E4 only, with a weight of at most 0.25 per
+  subject (not a total). Grounding and verification (E1, E3) need the verifier token from `NEURONS_VERIFIER_TOKEN` on
+  `POST /v1/brains/{brain}/trust/verifier/evidence`; source reads (E2) need the connector token from
+  `NEURONS_CONNECTOR_TOKEN` on `POST /v1/brains/{brain}/trust/connector/evidence`. A weight above 0.25 needs a signed
+  report: headers `X-Neurons-Timestamp` (Unix seconds), `X-Neurons-Request-Id` (1 to 128 printable ASCII characters,
+  used once) and `X-Neurons-Signature: v1=<hex>`, where hex is the lowercase hex HMAC-SHA256 with `NEURONS_REPORT_KEY`
+  (at least 32 bytes) over `METHOD\nPATH\nTIMESTAMP\nREQUEST_ID\n` and the body. Errors: 401 `bad_signature`, 401
+  `stale_signature` (more than 300 seconds from the server's clock), 409 `replayed_request`, 400 for partial or
+  malformed headers (a request with none of them is simply unsigned), 403 when no report key is set. A route whose
+  token is not set answers 403 to everyone. A replay inside the window right after a restart is accepted, and changes
+  nothing because trust writes are idempotent by event id. A request id is used up once its signature verifies, even
+  if the request then fails, so a retry needs a new id. MCP agent tools have the brain token's role; E1, E2, E3 and
+  weights above 0.25 go through the admin tool there (listed only with `--enable-admin`). In-process `TrustBrain`
+  calls are not restricted.
+
+What is not built yet, including subject erasure, operations and key rotation, is listed in the design's
+implementation status. Product readiness is not established.
+
 ## Concepts
 
 - **Neurons and synapses** in three layers. `FACT` is curated by the use case and never learned. `EPISODIC` is what
@@ -182,8 +240,8 @@ from neurons import constraints, signals
 declare_constraint(g, "constraint:allergens", paths=[["contains", "has_allergen"]], record="declares_allergy",
                    shape="path", expect="absent", engine="constraint/v1", owner="usecase:cafe",
                    on_fail={"suggest": "drop", "act": "refuse_with_alternative", "recheck": "cancel"})
-declare_constraint(g, "constraint:categories", shape="membership", values="subject.category",
-                   allowed=["drink", "cake"], expect="in", owner="tenant:r1", on_fail="drop")
+declare_constraint(g, "constraint:categories", shape="count", set="episode.commitments",
+                   owner="tenant:r1", on_fail="drop")
 print([(c["id"], c.get("enforced", True)) for c in constraints(g)])   # allergens True, categories False
 print([x["id"] for x in signals(g)])
 ```
@@ -217,8 +275,25 @@ for `committed` ones.
   fresh snapshot and empties the log.
 - The snapshot carries `"format": 1`. A snapshot without one is read as format 1, and any other value is refused with
   `ValueError` rather than misread.
-- One process writes to a brain directory at a time. Close a brain with `graph.log.close()` before another process
-  opens the directory; `graph.log` is part of the public API for that.
+- A line of `events.jsonl` is committed only when it ends with a newline, and a write returns only after its whole line
+  is written (and fsync'd with `durable=True`, the default). Bytes after the last newline are a torn tail, left by a
+  crash in the middle of a write: never applied. Opening the brain copies them byte for byte to a new
+  `events.jsonl.torn.<n>` next to the log, for forensics, and cuts the log back to its last committed line, so every
+  acknowledged write survives a process crash and the next one starts on a fresh line (surviving power or OS loss
+  needs `durable=True`, and Windows cannot fsync the directory entry of a new file). `compact` does not remove the
+  `.torn.<n>` files: they may hold the bytes of a write that was never applied, so delete them yourself once read
+  (erasing a person's data must cover them too).
+- A committed line that is not valid JSON is corruption, not a crash. `open_brain` raises `CorruptLogError` (a
+  `json.JSONDecodeError` whose message names the log and `line N`) and changes nothing in the directory.
+- One process owns a brain directory at a time. `open_brain` takes an exclusive, non-blocking lock on the sidecar file
+  `brain.lock` before it reads anything and holds it until `graph.log.close()` (idempotent; `graph.log` is part of the
+  public API for that). A second open, in another process or in the same one, raises `BrainLockedError` (a
+  `RuntimeError` naming the directory) and touches nothing; it does not wait. A refused open releases the lock, and the
+  operating system drops it when the holding process dies, so a killed holder never leaves a stale lock.
+  `python -m neurons.server` and `python -m neurons.mcp` on a held brain print one line naming the directory (after
+  any warning about an unset token) and exit with status 2. On Linux and macOS the server checks a fixed `--port`
+  first, so a port that is already taken is reported as before (an `OSError` traceback), even when the brain is held
+  too. On Windows, Python's `SO_REUSEADDR` hides a taken port from that check, so a held brain shows the lock line.
 
 **Known limits.**
 - A close is at most once: it writes the outcome and its plan, then applies the reinforcements. A crash between the
@@ -249,6 +324,87 @@ NEURONS_BRAIN_TOKEN="$(openssl rand -hex 32)" NEURONS_ADMIN_TOKEN="$(openssl ran
   the server starts (`open_brain`, `declare_constraint`, `declare_signal`, then `graph.log.close()`) still works.
 
 For TypeScript and Node.js there is a client: [`clients/typescript`](../clients/typescript/README.md) in the repository.
+
+For interactive API testing, import the [Postman collection and environment](../postman-exports/README.md). It includes
+every current route, opt-in writes and deletes, automatic resource IDs, ranking tables, and a guarded learning
+walkthrough for a dedicated empty Brain.
+
+### Local launchers
+
+From a repository checkout, use [`run-brain.ps1`](../run-brain.ps1) (PowerShell) or
+[`run-brain.sh`](../run-brain.sh) (Bash). Both have an editable configuration section at the top and load the
+repository's local `.env` through `python-dotenv` (included in `requirements.txt`). Set distinct, random
+`NEURONS_BRAIN_TOKEN` and `NEURONS_ADMIN_TOKEN` values there or in the environment; existing environment values win.
+The launchers require both tokens and never print them. Keep `.env` out of version control.
+
+```powershell
+./run-brain.ps1
+./run-brain.ps1 -BrainName support -Port 8001
+```
+
+```bash
+bash ./run-brain.sh
+BRAIN_NAME=support PORT=8001 bash ./run-brain.sh
+```
+
+Run one command for each server you need. Each name defaults to its own `brain/<name>` directory; assign a different
+port to each concurrent server, and never point two processes at the same directory. A new directory starts empty,
+with no domain-specific knowledge; seed it through the admin API. Restarting reopens the stored brain.
+
+Paths are relative to the repository, regardless of the shell's working directory. PowerShell defaults to
+`.venv/Scripts/python.exe` (`-PythonExecutable` overrides it). Bash checks `.venv/bin/python`, then the Windows venv,
+then `python3` (`PYTHON_EXECUTABLE` overrides it). The default listener is `http://127.0.0.1:8000`; these launchers do
+not provide HTTPS or public hosting. Stop a foreground server with Ctrl-C.
+
+### HTTP learning demo
+
+[`demo-brain-server.py`](../demo-brain-server.py) demonstrates the generic server using technical support, not
+the waiter. It seeds facts, expert priors, outcome signals and an incompatibility rule entirely through HTTP.
+Five sessions with explicitly scripted feedback change the preferred solution from restarting an application to
+rebuilding its cache. A final offline session vetoes the learned favorite: experience cannot override the rule.
+
+Start a dedicated demo server in one terminal (choose PowerShell or Bash):
+
+```powershell
+./run-brain.ps1 -BrainName demo-support -Port 8001
+```
+
+```bash
+BRAIN_NAME=demo-support PORT=8001 bash ./run-brain.sh
+```
+
+With the repository's virtual environment activated, run the demo in another terminal:
+
+```sh
+python demo-brain-server.py
+```
+
+The variables at the top configure the URL, Brain name, iterations, timeout and scenario data. Command-line
+overrides include `--url`, `--brain`, `--iterations` (at least 3), `--timeout` and `--verbose`. For example:
+
+```sh
+python demo-brain-server.py --url http://127.0.0.1:8002 --brain demo-support-2 --iterations 5 --verbose
+```
+
+Credentials come from the environment or the repository's `.env`, with the environment taking precedence.
+Each request prints its method, route, status and elapsed time; rankings show `prior`, `learned` and `score`;
+closing a training episode prints its reinforcement deltas. `--verbose` additionally prints the synthetic JSON
+request and response bodies, never authorization headers. The script verifies the changed winner, unchanged
+curated priors, and refusal of the forbidden commitment, exiting nonzero on a failed check.
+
+The Brain must be empty and reserved for the demo: do not run concurrent writers. The script refuses existing
+facts or episode history before seeding, never deletes knowledge, and never automatically retries writes. Failed
+or completed runs leave their data on the server for inspection. To repeat from scratch, launch another Brain
+with a new name and directory (and a different port if the first is still running); set matching demo arguments.
+
+This is deterministic Brain observability, not LLM tracing: the demo makes no model calls and sends no data to a
+tracing service. Its feedback is synthetic, and demonstrates graph-weight learning rather than model training.
+
+**Web reference client.** The [Brain Console](../apps/console/README.md) selects existing Brain Servers, previews
+and imports JSON knowledge, runs deterministic Brain-only chat, and shows evidence and learning results. It also
+publishes the [Brain OpenAPI contract](../apps/console/public/contracts/brain.openapi.json), a seed JSON Schema,
+an interaction-profile schema, and a separate chat-adapter API contract. Start it from the repository root with
+`npm --prefix apps/console install` then `npm --prefix apps/console start`. It adds no dependencies to `neurons`.
 
 **Authentication.** Every route, the health route included, needs `Authorization: Bearer <token>`. The token comes
 from the `NEURONS_BRAIN_TOKEN` environment variable only (never the command line, where other users could read it),

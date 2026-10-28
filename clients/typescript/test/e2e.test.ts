@@ -9,7 +9,7 @@ import { createInterface } from "node:readline";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { BrainClient, BrainError, type Candidate } from "../src/index.js";
+import { BrainClient, BrainError, type Candidate, type KnowledgeEvent } from "../src/index.js";
 import { ADMIN_SHAPES, SHAPES } from "./fixtures.js";
 
 const here = dirname(fileURLToPath(import.meta.url)); // dist/test
@@ -17,6 +17,9 @@ const repo = resolve(here, "../../../..");
 const python = process.env["PYTHON"] ?? "python3";
 const TOKEN = "e2e-token-5d1b";
 const ADMIN_TOKEN = "e2e-admin-token-7a2c";
+const CONNECTOR_TOKEN = "e2e-connector-token-3e9f";
+const VERIFIER_TOKEN = "e2e-verifier-token-6b1a";
+const REPORT_KEY = "e2e-report-key-0123456789abcdef-0123456789";
 const FACTS: Array<[string, string]> = [
   ["cafe:main", "cafe"], ["cake:carrot", "cake"], ["drink:flat_white", "drink"], ["drink:espresso", "drink"],
   ["drink:oat_latte", "drink"], ["ingredient:milk", "ingredient"], ["allergen:dairy", "allergen"],
@@ -30,11 +33,12 @@ let baseUrl = "";
 let serverLog = ""; // the tail of the server's stderr (one line per request), for failure messages
 let DRINKS: Candidate[] = []; // built from the brain's own facts, not copied into the client
 
-before(async () => {
-  dir = mkdtempSync(join(tmpdir(), "neurons-e2e-"));
-  const env = { ...process.env, PYTHONPATH: repo, NEURONS_BRAIN_TOKEN: TOKEN, NEURONS_ADMIN_TOKEN: ADMIN_TOKEN };
-  server = spawn(python, ["-m", "neurons.server", "--brain", dir, "--name", "cafe", "--port", "0"],
-    { env, stdio: ["ignore", "pipe", "pipe"] });
+async function startServer() {
+  const env = { ...process.env, PYTHONPATH: repo, NEURONS_BRAIN_TOKEN: TOKEN, NEURONS_ADMIN_TOKEN: ADMIN_TOKEN,
+    NEURONS_CONNECTOR_TOKEN: CONNECTOR_TOKEN, NEURONS_VERIFIER_TOKEN: VERIFIER_TOKEN, NEURONS_REPORT_KEY: REPORT_KEY };
+  const runner = "import sys, threading, signal\nfrom neurons.server import main\ndef stop():\n sys.stdin.readline()\n signal.raise_signal(signal.SIGTERM)\nthreading.Thread(target=stop, daemon=True).start()\nmain()";
+  server = spawn(python, ["-u", "-c", runner, "--brain", dir, "--name", "cafe", "--port", "0"],
+    { env, stdio: ["pipe", "pipe", "pipe"] });
   server.stderr?.on("data", (chunk: Buffer) => {
     serverLog = (serverLog + chunk.toString()).slice(-4000); // drained, so the server never blocks on logging
   });
@@ -47,21 +51,197 @@ before(async () => {
     server?.once("exit", (code) => fail(new Error(`neurons.server exited with ${code}: ${serverLog}`)));
   });
   baseUrl = (JSON.parse(first) as { listening: string }).listening;
+}
+
+async function stopServer() {
+  if (server && server.exitCode === null) {
+    const exited = new Promise<number | null>((ok) => server?.once("exit", ok));
+    server.stdin?.end("stop\n");
+    assert.equal(await exited, 0, `the server stops cleanly through its SIGTERM handler: ${serverLog}`);
+  }
+}
+
+before(async () => {
+  dir = mkdtempSync(join(tmpdir(), "neurons-e2e-"));
+  await startServer();
 }, { timeout: 30_000 });
 
 after(async () => {
   try {
-    if (server && server.exitCode === null) {
-      const exited = new Promise<number | null>((ok) => server?.once("exit", ok));
-      server.kill("SIGTERM");
-      assert.equal(await exited, 0, `the server stops cleanly on SIGTERM: ${serverLog}`);
-    }
+    await stopServer();
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }, { timeout: 30_000 });
 
-const brain = () => new BrainClient({ baseUrl, brain: "cafe", token: TOKEN, adminToken: ADMIN_TOKEN, timeoutMs: 5000 });
+// Unsigned, as every existing client is: the brain token alone. Only the boundaries test adds a report key.
+const brain = () => new BrainClient({ baseUrl, brain: "cafe", token: TOKEN, adminToken: ADMIN_TOKEN, timeoutMs: 5000,
+  connectorToken: CONNECTOR_TOKEN, verifierToken: VERIFIER_TOKEN });
+
+async function withTemporaryBrain(action: () => Promise<void>) {
+  const previousDir = dir;
+  await stopServer();
+  dir = mkdtempSync(join(tmpdir(), "neurons-knowledge-e2e-"));
+  try {
+    await startServer();
+    await action();
+  } finally {
+    await stopServer();
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    dir = previousDir;
+    await startServer();
+  }
+}
+
+test("trust: a source read makes a high-risk claim trusted with no human, and the state survives a restart", async () => withTemporaryBrain(async () => {
+  const client = brain();
+  await client.declareTrustKey("refund.amount", { fields: ["order"], risk: "high", connector: "orders",
+    patterns: ["how much is my refund"], template: "Your refund is {answer} EUR." });
+  assert.equal((await client.declareTrustKey("refund.amount", { fields: ["order"], risk: "high", connector: "orders",
+    patterns: ["how much is my refund"], template: "Your refund is {answer} EUR." })).replayed, true);
+  const captured = await client.captureTrust("refund.amount", { conditions: { order: "20261025000123" }, answer: 42,
+    origin: "model", subject: "customer-1", eventId: "capture-1" });
+  assert.equal(captured.state, "review");
+  assert.deepEqual(captured.next, ["E2"]);
+  const ask = { subject: "customer-2", question: "How much is my refund?", context: { order: "20261025000123" } };
+  assert.equal((await client.answerTrust(ask)).decision, "miss");
+  await assert.rejects(client.trustEvidence(captured.id, { kind: "E5", decision: "approve" }, { eventId: "review-1", subject: "ops" }),
+    (error: unknown) => error instanceof BrainError && error.status === 403 && error.code === "forbidden");
+  await assert.rejects(client.captureTrust("refund.amount", { conditions: { order: "1" }, answer: "mail alice@example.test",
+    origin: "model", subject: "customer-1", eventId: "capture-2" }),
+  (error: unknown) => error instanceof BrainError && error.status === 422 && error.code === "personal_data");
+  // A source read is the connector's to give: the brain token is refused, the connector token is not.
+  await assert.rejects(client.trustEvidence(captured.id, { kind: "E2", connector: "orders", value: 42 }, { eventId: "read-0", subject: "connector" }),
+    (error: unknown) => error instanceof BrainError && error.status === 403 && error.code === "forbidden");
+  const read = await client.connectorEvidence(captured.id, { kind: "E2", connector: "orders", value: 42 }, { eventId: "read-1", subject: "connector" });
+  assert.equal(read.state, "trusted");
+  assert.equal((await client.connectorEvidence(captured.id, { kind: "E2", connector: "orders", value: 42 }, { eventId: "read-1", subject: "connector" })).replayed, true);
+  const answered = await client.answerTrust(ask);
+  assert.equal(answered.decision, "trusted");
+  assert.equal(answered.text, "Your refund is 42 EUR.");
+  const before = await client.trustClaim(captured.id, { subject: "customer-2" });
+  assert.equal(before.basis, "E2");
+  assert.equal(before.evidence["E5"], undefined);
+  await stopServer();
+  await startServer();
+  const after = brain();
+  assert.deepEqual(await after.trustClaim(captured.id, { subject: "customer-2" }), before);
+  assert.equal((await after.answerTrust(ask)).decision, "trusted");
+  const stats = await after.trustStats();
+  assert.deepEqual(stats.claims, { trusted: 1 });
+  assert.deepEqual(stats.promotions, { E2: 1 });
+}));
+
+test("trust boundaries: grounding through the verifier, signed weight, and a hard constraint refuses an answer", async () => withTemporaryBrain(async () => {
+  const client = brain();
+  const signed = new BrainClient({ baseUrl, brain: "cafe", token: TOKEN, timeoutMs: 5000, reportKey: REPORT_KEY });
+  const unsigned = new BrainClient({ baseUrl, brain: "cafe", token: TOKEN, timeoutMs: 5000 });
+  await client.declareTrustKey("shipping.days", { fields: ["country"], risk: "low", connector: "carrier" });
+  await client.groundTrustDocument("faq", { revision: "1", text: "| shipping.days | country=ES | 2 |" });
+  await assert.rejects(client.captureTrust("shipping.days", { conditions: { country: "ES" }, answer: 2, origin: "model",
+    subject: "customer-0", eventId: "c-0", weight: 1.0 }),
+  (error: unknown) => error instanceof BrainError && error.status === 403 && error.code === "forbidden");
+  const claim = await signed.captureTrust("shipping.days", { conditions: { country: "ES" }, answer: 2, origin: "model",
+    subject: "customer-1", eventId: "c-1", weight: 1.0 });
+  assert.equal((await client.trustEvidence(claim.id, { kind: "E4", outcome: "accept", weight: 0.25 },
+    { eventId: "a-0", subject: "plain-1" })).accepted, true);
+  const grounded = await client.verifierEvidence(claim.id, { kind: "E1", document: "faq", quote: "| shipping.days | country=ES | 2 |",
+    conditions: { country: "ES" }, answer: 2 }, { eventId: "g-1", subject: "extractor" });
+  assert.equal(grounded.accepted, true);
+  const accept = { kind: "E4", outcome: "accept", weight: 1.0 } as const;
+  assert.equal((await signed.trustEvidence(claim.id, accept, { eventId: "a-1", subject: "verified-1" })).accepted, true);
+  await assert.rejects(unsigned.trustEvidence(claim.id, accept, { eventId: "a-2", subject: "verified-2" }),
+    (error: unknown) => error instanceof BrainError && error.status === 403 && error.code === "forbidden");
+  await assert.rejects(unsigned.connectorEvidence(claim.id, { kind: "E2", connector: "carrier", value: 2 }, { eventId: "r", subject: "c" }),
+    TypeError);
+
+  const cafe: Array<[string, string]> = [["drink:flat_white", "drink"], ["ingredient:milk", "ingredient"], ["allergen:dairy", "allergen"]];
+  for (const [id, type] of cafe) {
+    await client.declareFact(id, { type });
+  }
+  await client.declareSynapse("drink:flat_white", "contains", "ingredient:milk");
+  await client.declareSynapse("ingredient:milk", "has_allergen", "allergen:dairy");
+  await client.declareConstraint("constraint:allergens", { shape: "path", expect: "absent", paths: [["contains", "has_allergen"]],
+    record: "declares_allergy", engine: "constraint/v1", owner: "usecase:cafe", on_fail: ON_FAIL });
+  await client.declareTrustKey("drink.suggest", { fields: ["occasion"], risk: "high", connector: "menu",
+    constraints: ["constraint:allergens"], item: "answer" });
+  const drink = await client.captureTrust("drink.suggest", { conditions: { occasion: "cake" }, answer: "drink:flat_white",
+    origin: "model", subject: "guest", eventId: "d-1" });
+  assert.equal((await client.connectorEvidence(drink.id, { kind: "E2", connector: "menu", value: "drink:flat_white" },
+    { eventId: "m-1", subject: "menu" })).state, "trusted");
+  const visit = await client.openEpisode("visit", { subject: "guest" });
+  await client.record(visit.id, "declares_allergy", { mentions: ["allergen:dairy"] });
+  const refused = await client.answerTrust({ subject: "guest", key: "drink.suggest", context: { occasion: "cake" }, episode: visit.id });
+  assert.equal(refused.decision, "refused");
+  assert.equal(refused.claim, null);
+  assert.deepEqual(refused.violations?.map((v) => v.constraint), ["constraint:allergens"]);
+  const clarify = await client.answerTrust({ subject: "guest", key: "drink.suggest", context: { occasion: "cake" } });
+  assert.deepEqual([clarify.decision, clarify.missing], ["clarify", ["episode"]]);
+}));
+
+test("knowledge acquisition, follow-up, refresh and restart preserve scoped evidence and replay", async () => withTemporaryBrain(async () => {
+  let client = brain();
+  const observedAt = Date.now() / 1000;
+  const event: KnowledgeEvent = {
+    event_id: "policy-1", source: { id: "returns-policy", revision: "1" }, observed_at: observedAt,
+    claim: { key: "returns.policy", kind: "fact", value: { days: 30 }, match: { country: "ES" } },
+  };
+  let attempts = 0;
+  const lossy = new BrainClient({ baseUrl, brain: "cafe", token: TOKEN, sleep: async () => {}, fetch: async (url, init) => {
+    const response = await fetch(url, init);
+    if (++attempts === 1) { await response.text(); throw new Error("reply lost after server write"); }
+    return response;
+  } });
+  const candidate = await lossy.observeKnowledge(event, { subject: "alice" });
+  assert.equal(attempts, 2);
+  assert.equal(candidate.state, "candidate");
+  assert.equal(candidate.replayed, true);
+  assert.equal((await client.resolveKnowledge({ key: "returns.policy", context: { country: "ES" } }, { subject: "alice" })).decision, "reason");
+  await client.publishKnowledge(candidate.id, { validUntil: observedAt + 3600, scope: "tenant" });
+  assert.equal((await client.publishKnowledge(candidate.id, { validUntil: observedAt + 3600, scope: "tenant" })).replayed, true);
+  assert.equal((await client.resolveKnowledge({ key: "returns.policy" }, { subject: "alice" })).decision, "clarify");
+  const episode = await client.openEpisode("support", { subject: "alice" });
+  await client.record(episode.id, "knowledge_context", { data: { fields: { country: "ES", order_id: "order-alice" } } });
+  const request = { key: "returns.policy", episode: episode.id };
+  const initial = await client.resolveKnowledge(request, { subject: "alice" });
+  assert.equal(initial.decision, "answer");
+  assert.deepEqual(initial.answer, { days: 30 });
+  assert.equal(initial.evidence[0]?.id, candidate.id);
+  await assert.rejects(client.resolveKnowledge(request, { subject: "bob" }), (error: unknown) => error instanceof BrainError && error.code === "forbidden");
+  const changed = structuredClone(event);
+  changed.claim.value = { days: 999 };
+  await assert.rejects(client.observeKnowledge(changed, { subject: "alice" }), (error: unknown) => error instanceof BrainError && error.code === "conflict");
+  const procedure = await client.observeKnowledge({
+    event_id: "order-procedure", source: { id: "connector-policy", revision: "1" }, observed_at: observedAt,
+    claim: { key: "returns.order", kind: "procedure", value: null, refresh: { connector: "authorized_order", fields: ["order_id"] } },
+  }, { subject: "curator" });
+  await client.publishKnowledge(procedure.id, { validUntil: observedAt + 3600, scope: "tenant" });
+  const orderRequest = { key: "returns.order", episode: episode.id };
+  assert.equal((await client.resolveKnowledge(orderRequest, { subject: "alice" })).decision, "refresh");
+  const order = await client.observeKnowledge({
+    event_id: "order-result", source: { id: "orders", revision: "1" }, observed_at: observedAt,
+    claim: { key: "returns.order", kind: "fact", match: { order_id: "order-alice" }, value: { delivered_at: observedAt - 864000 } },
+  }, { subject: "alice" });
+  await client.publishKnowledge(order.id, { validUntil: observedAt + 60 });
+  assert.equal((await client.resolveKnowledge(orderRequest, { subject: "alice" })).decision, "answer");
+  const hidden = await client.resolveKnowledge({ key: "returns.order", context: { order_id: "order-alice" }, candidate_ids: [order.id] }, { subject: "bob" });
+  assert.equal(hidden.decision, "refresh");
+  assert.deepEqual(hidden.evidence, []);
+  await client.knowledgeFeedback("feedback-1", candidate.id, "accepted", { subject: "alice" });
+  await stopServer();
+  await startServer();
+  client = brain();
+  assert.deepEqual(await client.resolveKnowledge(request, { subject: "alice" }), initial);
+  assert.equal((await client.resolveKnowledge(orderRequest, { subject: "alice" })).decision, "answer");
+  assert.equal((await client.observeKnowledge(event, { subject: "alice" })).replayed, true);
+  assert.equal((await client.knowledgeFeedback("feedback-1", candidate.id, "accepted", { subject: "alice" })).replayed, true);
+  await client.revokeKnowledge(candidate.id);
+  assert.equal((await client.revokeKnowledge(candidate.id)).replayed, true);
+  assert.equal((await client.resolveKnowledge(request, { subject: "alice" })).decision, "reason");
+  await client.revokeKnowledge(order.id);
+  assert.equal((await client.resolveKnowledge(orderRequest, { subject: "alice" })).decision, "refresh");
+  assert.ok(!serverLog.includes("order-alice"));
+}));
 
 test("the café is declared over HTTP: facts, synapses, the allergen rule and the signals", async () => {
   const c = brain();
@@ -107,13 +287,13 @@ test("the café is declared over HTTP: facts, synapses, the allergen rule and th
   assert.deepEqual((await c.signals()).map((x) => x.id), ["signal:declined", "signal:ordered", "signal:pairs"]);
 });
 
-test("an unenforced kind is stored and says so; a tenant can't remove the use case's rule", async () => {
+test("membership is enforced; a tenant can't remove the use case's rule", async () => {
   const c = brain();
   const categories = await c.declareConstraint("constraint:categories", {
     shape: "membership", values: "subject.category", allowed: ["drink", "cake"], expect: "in", owner: "tenant:r1",
     on_fail: "drop",
   });
-  assert.equal(categories.enforced, false);
+  assert.equal(categories.enforced, true);
   assert.deepEqual(categories["allowed"], ["drink", "cake"]);
   assert.deepEqual(Object.keys(categories).sort(), ADMIN_SHAPES.unenforced);
   const replaced = await c.declareConstraint("constraint:categories", {

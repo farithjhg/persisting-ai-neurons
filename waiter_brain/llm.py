@@ -21,6 +21,7 @@ This module needs the official ``anthropic`` SDK; the rest of the brain does not
 
 import json
 import logging
+import os
 from dataclasses import replace
 
 from .nlu import Intent, RuleBasedUnderstander, Understander
@@ -75,6 +76,14 @@ Menu (item id: name, category, aliases):
 
 Allergens (id: name, aliases):
 {allergens}"""
+
+
+def make_client():
+    """An Anthropic client; sends ANTHROPIC_WORKSPACE_ID when set (needed for keys not scoped to a workspace)."""
+    import anthropic  # only the LLM layers need the SDK
+
+    workspace = os.environ.get("ANTHROPIC_WORKSPACE_ID")
+    return anthropic.Anthropic(default_headers={"anthropic-workspace-id": workspace} if workspace else None)
 
 
 def _menu_text(graph):
@@ -139,8 +148,7 @@ class LLMUnderstander(Understander):
         self.effort = effort
         self.max_tokens = max_tokens
         if client is None:
-            import anthropic  # only this layer needs the SDK
-            client = anthropic.Anthropic()
+            client = make_client()
         self.client = client
 
     def request(self, text, context=None):

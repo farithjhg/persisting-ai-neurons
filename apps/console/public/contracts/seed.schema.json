@@ -1,0 +1,72 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:neurons:seed:1.0",
+  "title": "Brain seed document v1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "facts", "synapses", "constraints", "signals"],
+  "properties": {
+    "schema_version": { "const": "1.0" },
+    "facts": { "type": "array", "maxItems": 1000, "items": { "$ref": "#/definitions/fact" } },
+    "synapses": { "type": "array", "maxItems": 1000, "items": { "$ref": "#/definitions/synapse" } },
+    "constraints": { "type": "array", "maxItems": 100, "items": { "$ref": "#/definitions/constraint" } },
+    "signals": { "type": "array", "maxItems": 100, "items": { "$ref": "#/definitions/signal" } }
+  },
+  "definitions": {
+    "id": { "type": "string", "minLength": 1, "maxLength": 200, "pattern": "^[!-~]+$" },
+    "props": {
+      "type": "object",
+      "propertyNames": { "minLength": 1, "not": { "enum": ["id", "type", "layer", "self", "src", "rel", "dst", "weight", "__proto__", "constructor", "prototype"] } }
+    },
+    "fact": {
+      "type": "object", "additionalProperties": false, "required": ["id", "type"],
+      "properties": {
+        "id": { "$ref": "#/definitions/id" },
+        "type": { "allOf": [{ "$ref": "#/definitions/id" }, { "not": { "enum": ["constraint", "signal"] } }] },
+        "props": { "$ref": "#/definitions/props" }
+      }
+    },
+    "synapse": {
+      "type": "object", "additionalProperties": false, "required": ["src", "rel", "dst"],
+      "properties": {
+        "src": { "$ref": "#/definitions/id" }, "rel": { "$ref": "#/definitions/id" }, "dst": { "$ref": "#/definitions/id" },
+        "weight": { "type": "number" }, "props": { "$ref": "#/definitions/props" }
+      }
+    },
+    "constraint": {
+      "type": "object", "required": ["id", "shape", "owner"],
+      "properties": {
+        "id": { "$ref": "#/definitions/id" },
+        "shape": { "enum": ["path", "path_hits_record", "membership", "compare", "count", "required", "scope"] },
+        "owner": { "type": "string", "pattern": "^(usecase|tenant):[!-~]+$", "maxLength": 200 },
+        "engine": { "const": "constraint/v1" },
+        "expect": { "enum": ["absent", "present", "all_in", "in", "not_in"] },
+        "paths": { "type": "array", "minItems": 1, "items": { "type": "array", "minItems": 1, "items": { "$ref": "#/definitions/id" } } },
+        "record": { "$ref": "#/definitions/id" },
+        "on_fail": {
+          "oneOf": [
+            { "$ref": "#/definitions/outcome" },
+            { "type": "object", "additionalProperties": false, "properties": { "suggest": { "$ref": "#/definitions/outcome" }, "act": { "$ref": "#/definitions/outcome" }, "recheck": { "$ref": "#/definitions/outcome" } } }
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": { "anyOf": [{ "properties": { "shape": { "const": "path_hits_record" } } }, { "required": ["expect"], "properties": { "shape": { "const": "path" }, "expect": { "const": "absent" } } }] },
+          "then": { "required": ["paths", "record"] }
+        }
+      ]
+    },
+    "outcome": { "enum": ["handover", "refuse", "refuse_with_alternative", "cancel", "confirm", "drop", "flag"] },
+    "signal": {
+      "type": "object", "additionalProperties": false, "required": ["id", "on", "relation", "delta"],
+      "properties": {
+        "id": { "$ref": "#/definitions/id" }, "on": { "enum": ["accepted", "rejected", "committed"] },
+        "relation": { "$ref": "#/definitions/id" }, "delta": { "type": "number" }, "src": { "$ref": "#/definitions/id" }
+      },
+      "if": { "properties": { "on": { "const": "committed" } } },
+      "then": { "required": ["src"] },
+      "else": { "not": { "required": ["src"] } }
+    }
+  }
+}

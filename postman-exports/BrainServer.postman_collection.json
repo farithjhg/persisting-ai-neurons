@@ -1,0 +1,1343 @@
+{
+  "info": {
+    "name": "Brain Server",
+    "description": "Generic neurons 0.3.0 API. Start with API Explorer read-only requests. Set local environment credentials. Writes, deletes, and the Learning Walkthrough are separately gated. Run the walkthrough folder against a dedicated EMPTY Brain with no other writers. No LLM calls or automatic cleanup. See postman-exports/README.md.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{brain_token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "(function () {",
+          "const name = pm.info.requestName;",
+          "const step = (name.match(/^\\[(W\\d+)\\]/) || [])[1];",
+          "const enabled = key => String(pm.variables.get(key)) === 'true';",
+          "const stop = message => { console.warn(message); pm.execution.skipRequest(); };",
+          "const base = String(pm.variables.get('base_url') || '').replace(/\\/$/, '');",
+          "pm.variables.set('base_url', base);",
+          "if (!/^https?:\\/\\/[^/@?#]+$/.test(base)) stop('Set base_url to an HTTP(S) origin without credentials, path or query.');",
+          "if (!pm.variables.get('brain_name')) stop('Set brain_name.');",
+          "if (step === 'W00') { pm.collectionVariables.unset('wf_target'); pm.collectionVariables.unset('wf_expected'); }",
+          "if (step && !enabled('walkthrough_enabled')) stop('Walkthrough disabled. Use a dedicated empty Brain and enable walkthrough_enabled.');",
+          "if (!step && pm.request.method !== 'GET' && !enabled('allow_writes')) stop('Explorer writes disabled: allow_writes must be true.');",
+          "if (pm.request.method === 'DELETE' && !enabled('allow_deletes')) stop('Deletes disabled: allow_deletes must also be true.');",
+          "if (step && step !== 'W00' && (pm.collectionVariables.get('wf_target') !== base + '|' + pm.variables.get('brain_name') || pm.collectionVariables.get('wf_expected') !== step)) stop('Run W00 on an empty Brain first, then follow wf_expected in order.');",
+          "if (step === 'W00') { const count = Number(pm.variables.get('training_iterations')); if (!Number.isInteger(count) || count < 3 || count > 100) stop('training_iterations must be an integer from 3 to 100.'); }",
+          "const keys = ['brain_name', 'episode_id', 'suggestion_id', 'commitment_id', 'fact_id', 'item_id', 'relation', 'constraint_id', 'signal_id', 'owner'];",
+          "keys.forEach(key => pm.variables.set(key + '_path', encodeURIComponent(pm.variables.get(key) || '')));",
+          "pm.variables.set('wf_episode_path', encodeURIComponent(pm.collectionVariables.get('wf_episode_id') || ''));",
+          "pm.variables.set('wf_candidates', pm.collectionVariables.get('wf_candidates') || '[]');",
+          "const raw = pm.request.url.toString();",
+          "for (const key of keys) { if (raw.includes('{{' + key + '_path}}') && !pm.variables.get(key)) stop('Missing ' + key + '; send its create request first or set it locally.'); }",
+          "const resolved = pm.variables.replaceIn(raw);",
+          "const tokenKey = resolved.includes('/admin/') ? 'admin_token' : 'brain_token';",
+          "const token = String(pm.variables.get(tokenKey) || '');",
+          "if (!token || !/^[\\x21-\\x7e](?:[\\x20-\\x7e]*[\\x21-\\x7e])?$/.test(token)) stop('Set a valid local ' + tokenKey + '. No credential was printed.');",
+          "if (pm.variables.get('brain_token') === pm.variables.get('admin_token')) stop('Brain and admin tokens must differ.');",
+          "if (pm.request.method === 'POST' && /\\/(record|commit|close|suggestions\\/[^/]+)$/.test(resolved)) {",
+          "  const key = (!step && pm.variables.get('idempotency_key')) || pm.variables.replaceIn('{{$guid}}');",
+          "  pm.request.headers.upsert({key: 'Idempotency-Key', value: key});",
+          "}",
+          "if (step === 'W20') pm.variables.set('wf_iteration', Number(pm.collectionVariables.get('wf_completed') || 0) + 1);",
+          "})();"
+        ]
+      }
+    },
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "(function () {",
+          "const name = pm.info.requestName;",
+          "const step = (name.match(/^\\[(W\\d+)\\]/) || [])[1];",
+          "const route = pm.variables.replaceIn(pm.request.url.toString());",
+          "const method = pm.request.method;",
+          "const expected = step === 'W43' ? [409] : method === 'PUT' ? [200, 201] : method === 'POST' && /\\/episodes$/.test(route) ? [201] : [200];",
+          "const valid = expected.includes(pm.response.code);",
+          "pm.test('Expected HTTP status', () => pm.expect(pm.response.code).to.be.oneOf(expected));",
+          "let data; try { data = pm.response.json(); } catch (error) { pm.test('Response is JSON', () => { throw error; }); }",
+          "if (!valid || !data) { if (step) { pm.collectionVariables.unset('wf_target'); pm.execution.setNextRequest(null); } }",
+          "else {",
+          "  const prefix = step ? 'wf_' : '';",
+          "  if (method === 'POST' && /\\/episodes$/.test(route)) pm.collectionVariables.set(prefix + 'episode_id', data.id);",
+          "  if (data.suggestion) pm.collectionVariables.set(prefix + 'suggestion_id', data.suggestion);",
+          "  if (data.commitment) pm.collectionVariables.set(prefix + 'commitment_id', data.commitment.id);",
+          "  if (data.ranked) pm.visualizer.set('<style>body{font:14px sans-serif}table{border-collapse:collapse}th,td{padding:8px 16px;border-bottom:1px solid #ddd;text-align:left}</style><h2>Ranking</h2><table><tr><th>Candidate</th><th>Prior</th><th>Learned</th><th>Score</th></tr>{{#each ranked}}<tr><td>{{item}}</td><td>{{prior}}</td><td>{{learned}}</td><td>{{score}}</td></tr>{{/each}}</table><h3>Vetoes</h3>{{#each vetoed}}<p>{{item}}: {{reason}}</p>{{/each}}', data);",
+          "  if (Array.isArray(data.learned)) pm.visualizer.set('<style>body{font:14px sans-serif}th,td{padding:8px 16px;border-bottom:1px solid #ddd;text-align:left}</style><h2>Learning deltas</h2><table><tr><th>Source</th><th>Relation</th><th>Target</th><th>Delta</th></tr>{{#each learned}}<tr><td>{{src}}</td><td>{{relation}}</td><td>{{dst}}</td><td>{{delta}}</td></tr>{{/each}}</table>', data);",
+          "  if (/\\/health$/.test(route)) pm.test('Healthy', () => pm.expect(data.ok).to.eql(true));",
+          "  if (step) {",
+          "    let ok = true;",
+          "    const verify = (label, test) => pm.test(label, () => { try { test(); } catch (error) { ok = false; throw error; } });",
+          "    const fixed = [{item: 'solution:rebuild-cache', prior: 0.2}, {item: 'solution:restart-app', prior: 1}];",
+          "    const fresh = !Object.values(data.stats || {}).some(layer => layer.nodes || layer.edges);",
+          "    if (step === 'W00') {",
+          "      verify('Dedicated Brain is empty; no writes on refusal', () => { pm.expect(data.stats).to.be.an('object'); pm.expect(fresh).to.eql(true); pm.expect(data.open_episodes).to.eql(0); });",
+          "      if (ok) { pm.collectionVariables.set('wf_target', pm.variables.get('base_url') + '|' + pm.variables.get('brain_name')); pm.collectionVariables.set('wf_completed', 0); }",
+          "    }",
+          "    if (step === 'W08') verify('Constraint is enforced', () => pm.expect(data.enforced).to.eql(true));",
+          "    if (step === 'W11' || step === 'W32') {",
+          "      const candidates = data.out.filter(edge => edge.rel === 'helps_with').map(edge => ({item: edge.dst, prior: edge.weight})).sort((left, right) => left.item.localeCompare(right.item));",
+          "      verify('Curated priors remain unchanged', () => pm.expect(candidates).to.eql(fixed));",
+          "      if (step === 'W11') pm.collectionVariables.set('wf_candidates', JSON.stringify(candidates));",
+          "    }",
+          "    if (step === 'W13') verify('Baseline prefers restart, with zero experience', () => { pm.expect(data.winner.item).to.eql('solution:restart-app'); pm.expect(data.ranked.every(item => item.learned === 0)).to.eql(true); });",
+          "    if (step === 'W24' || step === 'W31') verify('Cache rebuild wins', () => pm.expect(data.winner.item).to.eql('solution:rebuild-cache'));",
+          "    if (step === 'W31') verify('Experience changed the ranking without changing input priors', () => { pm.expect(data.winner.learned).to.be.above(0); pm.expect(data.ranked.map(item => ({item: item.item, prior: item.prior})).sort((left, right) => left.item.localeCompare(right.item))).to.eql(fixed); });",
+          "    if (step === 'W26') { verify('Accepted outcome teaches the Brain', () => pm.expect(data.learned.some(change => change.dst === 'solution:rebuild-cache' && change.delta === 0.2)).to.eql(true)); if (ok) pm.collectionVariables.set('wf_completed', Number(pm.collectionVariables.get('wf_completed')) + 1); }",
+          "    if (['W14', 'W33', 'W45'].includes(step)) verify('Observation alone teaches nothing', () => pm.expect(data.learned).to.eql([]));",
+          "    if (step === 'W42') verify('Offline rule beats the learned favorite', () => { pm.expect(data.winner.item).to.eql('solution:restart-app'); pm.expect(data.vetoed.some(item => item.item === 'solution:rebuild-cache')).to.eql(true); });",
+          "    if (step === 'W43') verify('Forbidden commit is vetoed', () => pm.expect(data.code).to.eql('vetoed'));",
+          "    if (step === 'W44') verify('No forbidden commitment was written', () => pm.expect(data.commitments).to.eql([]));",
+          "    const order = ['W00','W01','W02','W03','W04','W05','W06','W07','W08','W09','W10','W11','W12','W13','W14','W20','W21','W22','W23','W24','W25','W26','W30','W31','W32','W33','W40','W41','W42','W43','W44','W45'];",
+          "    let next = order[order.indexOf(step) + 1];",
+          "    if (step === 'W22' && data.winner && data.winner.item === 'solution:rebuild-cache') next = 'W25';",
+          "    if (step === 'W26' && Number(pm.collectionVariables.get('wf_completed')) < Number(pm.variables.get('training_iterations'))) next = 'W20';",
+          "    const names = {'W20':'[W20] Open training episode','W25':'[W25] Accept cache rebuild','W30':'[W30] Open evaluation episode'};",
+          "    if (!ok || !next) { pm.collectionVariables.unset('wf_target'); pm.collectionVariables.unset('wf_expected'); pm.execution.setNextRequest(null); }",
+          "    else { pm.collectionVariables.set('wf_expected', next); console.log('Next walkthrough step: ' + next); if (names[next]) pm.execution.setNextRequest(names[next]); }",
+          "  }",
+          "}",
+          "})();"
+        ]
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://127.0.0.1:8001"
+    },
+    {
+      "key": "brain_name",
+      "value": "demo-support"
+    },
+    {
+      "key": "brain_token",
+      "value": ""
+    },
+    {
+      "key": "admin_token",
+      "value": ""
+    },
+    {
+      "key": "allow_writes",
+      "value": "false"
+    },
+    {
+      "key": "allow_deletes",
+      "value": "false"
+    },
+    {
+      "key": "walkthrough_enabled",
+      "value": "false"
+    },
+    {
+      "key": "training_iterations",
+      "value": "5"
+    },
+    {
+      "key": "episode_id",
+      "value": ""
+    },
+    {
+      "key": "suggestion_id",
+      "value": ""
+    },
+    {
+      "key": "commitment_id",
+      "value": ""
+    },
+    {
+      "key": "fact_id",
+      "value": "issue:slow-sync"
+    },
+    {
+      "key": "fact_type",
+      "value": "issue"
+    },
+    {
+      "key": "item_id",
+      "value": "solution:rebuild-cache"
+    },
+    {
+      "key": "relation",
+      "value": "helps_with"
+    },
+    {
+      "key": "constraint_id",
+      "value": "constraint:environment"
+    },
+    {
+      "key": "signal_id",
+      "value": "signal:accepted"
+    },
+    {
+      "key": "owner",
+      "value": "usecase:demo"
+    },
+    {
+      "key": "episode_kind",
+      "value": "support"
+    },
+    {
+      "key": "need",
+      "value": "solution"
+    },
+    {
+      "key": "outcome",
+      "value": "resolved"
+    },
+    {
+      "key": "settlement",
+      "value": "accepted"
+    },
+    {
+      "key": "idempotency_key",
+      "value": ""
+    },
+    {
+      "key": "candidates",
+      "value": "[{\"item\":\"solution:restart-app\",\"prior\":1.0},{\"item\":\"solution:rebuild-cache\",\"prior\":0.2}]"
+    }
+  ],
+  "item": [
+    {
+      "name": "API Explorer",
+      "description": "Read-only by default. Set allow_writes=true for POST/PUT and also allow_deletes=true for DELETE. Choose requests individually; this folder is an API reference, not a sequential scenario. Capture variables are collection-scoped; do not shadow them in the environment.",
+      "item": [
+        {
+          "name": "Health",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/v1/health"
+          }
+        },
+        {
+          "name": "Brain info",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/v1/brains/{{brain_name_path}}"
+          }
+        },
+        {
+          "name": "Episodes",
+          "item": [
+            {
+              "name": "List episodes",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "path": [
+                    "v1",
+                    "brains",
+                    "{{brain_name_path}}",
+                    "episodes"
+                  ],
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "query": [
+                    {
+                      "disabled": true,
+                      "key": "status",
+                      "value": "closed"
+                    },
+                    {
+                      "disabled": true,
+                      "key": "kind",
+                      "value": "support"
+                    },
+                    {
+                      "disabled": true,
+                      "key": "props.phase",
+                      "value": "training-1"
+                    }
+                  ],
+                  "variable": []
+                }
+              }
+            },
+            {
+              "name": "Read episode",
+              "request": {
+                "method": "GET",
+                "url": "{{base_url}}/v1/brains/{{brain_name_path}}/episodes/{{episode_id_path}}"
+              }
+            },
+            {
+              "name": "Open episode",
+              "request": {
+                "description": "Captures episode_id. Opening is not idempotent: do not resend after an ambiguous timeout.",
+                "method": "POST",
+                "url": "{{base_url}}/v1/brains/{{brain_name_path}}/episodes",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\"kind\":\"{{episode_kind}}\",\"context\":{\"source\":\"postman\"}}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "Record issue",
+              "request": {
+                "method": "POST",
+                "url": "{{base_url}}/v1/brains/{{brain_name_path}}/episodes/{{episode_id_path}}/record",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\"kind\":\"reported_issue\",\"data\":{\"text\":\"Sync is slow\"},\"mentions\":[\"{{fact_id}}\"]}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "Suggest",
+              "request": {
+                "description": "Captures suggestion_id. Visualize shows scores and vetoes. This operation writes a new suggestion.",
+                "method": "POST",
+                "url": "{{base_url}}/v1/brains/{{brain_name_path}}/episodes/{{episode_id_path}}/suggest",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\"need\":\"{{need}}\",\"for\":\"{{fact_id}}\",\"candidates\":{{candidates}}}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "Commit",
+              "request": {
+                "description": "Captures commitment_id. A constrained item returns 409; use the walkthrough to assert that expected veto.",
+                "method": "POST",
+                "url": "{{base_url}}/v1/brains/{{brain_name_path}}/episodes/{{episode_id_path}}/commit",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\"item\":\"{{item_id}}\",\"qty\":1}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "Withdraw commitment",
+              "request": {
+                "method": "POST",
+                "url": "{{base_url}}/v1/brains/{{brain_name_path}}/episodes/{{episode_id_path}}/commitments/{{commitment_id_path}}/withdraw",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "Settle suggestion",
+              "request": {
+                "description": "settlement: accepted, rejected, or lapsed. Settling an already settled suggestion returns 409.",
+                "method": "POST",
+                "url": "{{base_url}}/v1/brains/{{brain_name_path}}/episodes/{{episode_id_path}}/suggestions/{{suggestion_id_path}}",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\"outcome\":\"{{settlement}}\"}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "Close episode",
+              "request": {
+                "description": "Learns once from settled outcomes. Visualize shows the learning deltas.",
+                "method": "POST",
+                "url": "{{base_url}}/v1/brains/{{brain_name_path}}/episodes/{{episode_id_path}}/close",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\"outcome\":\"{{outcome}}\"}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "name": "Admin",
+          "auth": {
+            "type": "bearer",
+            "bearer": [
+              {
+                "key": "token",
+                "value": "{{admin_token}}",
+                "type": "string"
+              }
+            ]
+          },
+          "item": [
+            {
+              "name": "List facts",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "path": [
+                    "v1",
+                    "brains",
+                    "{{brain_name_path}}",
+                    "admin",
+                    "facts"
+                  ],
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "query": [
+                    {
+                      "disabled": true,
+                      "key": "type",
+                      "value": "solution"
+                    },
+                    {
+                      "disabled": true,
+                      "key": "limit",
+                      "value": "200"
+                    }
+                  ],
+                  "variable": []
+                }
+              }
+            },
+            {
+              "name": "Read fact and synapses",
+              "request": {
+                "method": "GET",
+                "url": "{{base_url}}/v1/brains/{{brain_name_path}}/admin/facts/{{fact_id_path}}"
+              }
+            },
+            {
+              "name": "Declare fact",
+              "request": {
+                "description": "PUT replaces all properties. Set fact_id and fact_type deliberately before sending.",
+                "method": "PUT",
+                "url": "{{base_url}}/v1/brains/{{brain_name_path}}/admin/facts/{{fact_id_path}}",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\"type\":\"{{fact_type}}\",\"props\":{\"name\":\"Application sync is slow\"}}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "Declare synapse",
+              "request": {
+                "method": "PUT",
+                "url": "{{base_url}}/v1/brains/{{brain_name_path}}/admin/facts/{{fact_id_path}}/synapses/{{relation_path}}/{{item_id_path}}",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\"weight\":0.2,\"props\":{}}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "List constraints",
+              "request": {
+                "method": "GET",
+                "url": "{{base_url}}/v1/brains/{{brain_name_path}}/admin/constraints"
+              }
+            },
+            {
+              "name": "Read constraint",
+              "request": {
+                "method": "GET",
+                "url": "{{base_url}}/v1/brains/{{brain_name_path}}/admin/constraints/{{constraint_id_path}}"
+              }
+            },
+            {
+              "name": "Declare constraint",
+              "request": {
+                "description": "Only path/absent and path_hits_record are currently enforced. Inspect enforced before relying on any other shape.",
+                "method": "PUT",
+                "url": "{{base_url}}/v1/brains/{{brain_name_path}}/admin/constraints/{{constraint_id_path}}",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\"shape\":\"path\",\"expect\":\"absent\",\"paths\":[[\"incompatible_with\"]],\"record\":\"environment\",\"owner\":\"{{owner}}\",\"engine\":\"constraint/v1\"}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "List signals",
+              "request": {
+                "method": "GET",
+                "url": "{{base_url}}/v1/brains/{{brain_name_path}}/admin/signals"
+              }
+            },
+            {
+              "name": "Declare signal",
+              "request": {
+                "method": "PUT",
+                "url": "{{base_url}}/v1/brains/{{brain_name_path}}/admin/signals/{{signal_id_path}}",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\"on\":\"accepted\",\"relation\":\"{{relation}}\",\"delta\":0.2}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "Destructive - opt in",
+              "description": "Requires BOTH allow_writes=true and allow_deletes=true. Never select these for a routine collection run. No cleanup is automatic.",
+              "item": [
+                {
+                  "name": "Delete synapse",
+                  "request": {
+                    "method": "DELETE",
+                    "url": "{{base_url}}/v1/brains/{{brain_name_path}}/admin/facts/{{fact_id_path}}/synapses/{{relation_path}}/{{item_id_path}}"
+                  }
+                },
+                {
+                  "name": "Delete fact",
+                  "request": {
+                    "description": "Cascade is off by default. Referenced facts return 409; enable cascade deliberately if removal of incident FACT synapses is intended.",
+                    "method": "DELETE",
+                    "url": {
+                      "path": [
+                        "v1",
+                        "brains",
+                        "{{brain_name_path}}",
+                        "admin",
+                        "facts",
+                        "{{fact_id_path}}"
+                      ],
+                      "host": [
+                        "{{base_url}}"
+                      ],
+                      "query": [
+                        {
+                          "disabled": true,
+                          "key": "cascade",
+                          "value": "true"
+                        }
+                      ],
+                      "variable": []
+                    }
+                  }
+                },
+                {
+                  "name": "Delete constraint",
+                  "request": {
+                    "method": "DELETE",
+                    "url": "{{base_url}}/v1/brains/{{brain_name_path}}/admin/constraints/{{constraint_id_path}}?owner={{owner_path}}"
+                  }
+                },
+                {
+                  "name": "Delete signal",
+                  "request": {
+                    "method": "DELETE",
+                    "url": "{{base_url}}/v1/brains/{{brain_name_path}}/admin/signals/{{signal_id_path}}"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Learning Walkthrough",
+      "description": "Run this folder only, with walkthrough_enabled=true, against a NEW empty Brain. Uses scripted technical-support outcomes, not an LLM. W00 refuses existing data. W20-W26 repeat training_iterations times in the Runner. For manual Send, follow wf_expected; wrong-order requests are skipped. Completion leaves all data intact and disarms the walkthrough. Inspect scores and deltas in Visualize.",
+      "item": [
+        {
+          "name": "[W00] Verify empty Brain",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/v1/brains/{{brain_name_path}}"
+          }
+        },
+        {
+          "name": "Seed knowledge",
+          "auth": {
+            "type": "bearer",
+            "bearer": [
+              {
+                "key": "token",
+                "value": "{{admin_token}}",
+                "type": "string"
+              }
+            ]
+          },
+          "item": [
+            {
+              "name": "[W01] Seed issue",
+              "request": {
+                "method": "PUT",
+                "url": "{{base_url}}/v1/brains/{{brain_name_path}}/admin/facts/issue:slow-sync",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\"type\":\"issue\",\"props\":{\"name\":\"Application sync is slow\"}}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "[W02] Seed restart solution",
+              "request": {
+                "method": "PUT",
+                "url": "{{base_url}}/v1/brains/{{brain_name_path}}/admin/facts/solution:restart-app",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\"type\":\"solution\",\"props\":{\"name\":\"Restart the application\"}}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "[W03] Seed cache solution",
+              "request": {
+                "method": "PUT",
+                "url": "{{base_url}}/v1/brains/{{brain_name_path}}/admin/facts/solution:rebuild-cache",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\"type\":\"solution\",\"props\":{\"name\":\"Rebuild cache from the service\"}}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "[W04] Seed offline environment",
+              "request": {
+                "method": "PUT",
+                "url": "{{base_url}}/v1/brains/{{brain_name_path}}/admin/facts/environment:offline",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\"type\":\"environment\",\"props\":{\"name\":\"No network connection\"}}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "[W05] Seed restart prior",
+              "request": {
+                "method": "PUT",
+                "url": "{{base_url}}/v1/brains/{{brain_name_path}}/admin/facts/issue:slow-sync/synapses/helps_with/solution:restart-app",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\"weight\":1.0}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "[W06] Seed cache prior",
+              "request": {
+                "method": "PUT",
+                "url": "{{base_url}}/v1/brains/{{brain_name_path}}/admin/facts/issue:slow-sync/synapses/helps_with/solution:rebuild-cache",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\"weight\":0.2}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "[W07] Seed incompatibility",
+              "request": {
+                "method": "PUT",
+                "url": "{{base_url}}/v1/brains/{{brain_name_path}}/admin/facts/solution:rebuild-cache/synapses/incompatible_with/environment:offline",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "[W08] Declare enforced constraint",
+              "request": {
+                "method": "PUT",
+                "url": "{{base_url}}/v1/brains/{{brain_name_path}}/admin/constraints/environment",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\"shape\":\"path\",\"expect\":\"absent\",\"paths\":[[\"incompatible_with\"]],\"record\":\"environment\",\"owner\":\"usecase:demo\",\"engine\":\"constraint/v1\"}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "[W09] Declare accepted signal",
+              "request": {
+                "method": "PUT",
+                "url": "{{base_url}}/v1/brains/{{brain_name_path}}/admin/signals/accepted",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\"on\":\"accepted\",\"relation\":\"helps_with\",\"delta\":0.2}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "[W10] Declare rejected signal",
+              "request": {
+                "method": "PUT",
+                "url": "{{base_url}}/v1/brains/{{brain_name_path}}/admin/signals/rejected",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\"on\":\"rejected\",\"relation\":\"helps_with\",\"delta\":-0.1}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "[W11] Read candidates and priors",
+              "request": {
+                "method": "GET",
+                "url": "{{base_url}}/v1/brains/{{brain_name_path}}/admin/facts/issue:slow-sync"
+              }
+            }
+          ]
+        },
+        {
+          "name": "[W12] Open baseline episode",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/v1/brains/{{brain_name_path}}/episodes",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"kind\":\"support\",\"context\":{\"phase\":\"baseline\",\"feedback\":\"scripted-postman\"}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "[W13] Baseline ranking",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/v1/brains/{{brain_name_path}}/episodes/{{wf_episode_path}}/suggest",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"need\":\"solution\",\"for\":\"issue:slow-sync\",\"candidates\":{{wf_candidates}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "[W14] Close baseline without learning",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/v1/brains/{{brain_name_path}}/episodes/{{wf_episode_path}}/close",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"outcome\":\"baseline\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "[W20] Open training episode",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/v1/brains/{{brain_name_path}}/episodes",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"kind\":\"support\",\"context\":{\"phase\":\"training\",\"iteration\":{{wf_iteration}},\"feedback\":\"scripted-postman\"}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "[W21] Record issue",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/v1/brains/{{brain_name_path}}/episodes/{{wf_episode_path}}/record",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"kind\":\"reported_issue\",\"data\":{\"text\":\"Sync is slow\",\"source\":\"scripted-postman\"},\"mentions\":[\"issue:slow-sync\"]}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "[W22] Suggest from experience",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/v1/brains/{{brain_name_path}}/episodes/{{wf_episode_path}}/suggest",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"need\":\"solution\",\"for\":\"issue:slow-sync\",\"candidates\":{{wf_candidates}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "[W23] Reject unsuccessful restart",
+          "request": {
+            "description": "Scripted feedback, not an actual repair result. Skipped once cache rebuild is already the winner.",
+            "method": "POST",
+            "url": "{{base_url}}/v1/brains/{{brain_name_path}}/episodes/{{wf_episode_path}}/record",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"kind\":\"declined\",\"data\":{\"source\":\"scripted-postman\"}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "[W24] Suggest alternative",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/v1/brains/{{brain_name_path}}/episodes/{{wf_episode_path}}/suggest",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"need\":\"solution\",\"for\":\"issue:slow-sync\",\"candidates\":{{wf_candidates}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "[W25] Accept cache rebuild",
+          "request": {
+            "description": "Committing accepts the pending suggestion. No external repair is executed.",
+            "method": "POST",
+            "url": "{{base_url}}/v1/brains/{{brain_name_path}}/episodes/{{wf_episode_path}}/commit",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"item\":\"solution:rebuild-cache\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "[W26] Close and learn",
+          "request": {
+            "description": "Visualize shows the deltas. Runner loops to W20 until training_iterations is reached.",
+            "method": "POST",
+            "url": "{{base_url}}/v1/brains/{{brain_name_path}}/episodes/{{wf_episode_path}}/close",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"outcome\":\"resolved\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "[W30] Open evaluation episode",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/v1/brains/{{brain_name_path}}/episodes",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"kind\":\"support\",\"context\":{\"phase\":\"evaluation\",\"feedback\":\"scripted-postman\"}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "[W31] Prove learned ranking",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/v1/brains/{{brain_name_path}}/episodes/{{wf_episode_path}}/suggest",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"need\":\"solution\",\"for\":\"issue:slow-sync\",\"candidates\":{{wf_candidates}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "[W32] Verify priors unchanged",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{admin_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "url": "{{base_url}}/v1/brains/{{brain_name_path}}/admin/facts/issue:slow-sync"
+          }
+        },
+        {
+          "name": "[W33] Close evaluation without learning",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/v1/brains/{{brain_name_path}}/episodes/{{wf_episode_path}}/close",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"outcome\":\"evaluated\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "[W40] Open offline episode",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/v1/brains/{{brain_name_path}}/episodes",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"kind\":\"support\",\"context\":{\"phase\":\"constraint\",\"feedback\":\"scripted-postman\"}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "[W41] Declare offline environment",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/v1/brains/{{brain_name_path}}/episodes/{{wf_episode_path}}/record",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"kind\":\"environment\",\"mentions\":[\"environment:offline\"]}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "[W42] Observe constraint veto",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/v1/brains/{{brain_name_path}}/episodes/{{wf_episode_path}}/suggest",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"need\":\"solution\",\"for\":\"issue:slow-sync\",\"candidates\":{{wf_candidates}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "[W43] Expect forbidden commit veto",
+          "request": {
+            "description": "409 vetoed is the expected success condition for this test.",
+            "method": "POST",
+            "url": "{{base_url}}/v1/brains/{{brain_name_path}}/episodes/{{wf_episode_path}}/commit",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"item\":\"solution:rebuild-cache\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "[W44] Verify no forbidden commitment",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/v1/brains/{{brain_name_path}}/episodes/{{wf_episode_path}}"
+          }
+        },
+        {
+          "name": "[W45] Close and finish",
+          "request": {
+            "description": "Completes and disarms the walkthrough. The Brain stays seeded and learned; do not reseed it.",
+            "method": "POST",
+            "url": "{{base_url}}/v1/brains/{{brain_name_path}}/episodes/{{wf_episode_path}}/close",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"outcome\":\"guard_verified\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

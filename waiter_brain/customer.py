@@ -212,8 +212,8 @@ wait instead of talking. When the bill arrives, pay. After paying, leave."""
         self.p = persona
         self.model = model
         if client is None:
-            import anthropic
-            client = anthropic.Anthropic()
+            from .llm import make_client
+            client = make_client()
         self.client = client
         self.history = []
 

@@ -1,0 +1,187 @@
+{
+  "avoided": {
+    "cost": 10.98,
+    "input_tokens": 1041003,
+    "label": "tenant-reported",
+    "model_calls": 1098,
+    "output_tokens": 48899
+  },
+  "captures_refused": 0,
+  "decisions": {
+    "miss": 110,
+    "provisional": 592,
+    "trusted": 1098
+  },
+  "economics": {
+    "monthly_cost": 260.0,
+    "monthly_value": 864.745,
+    "net": 604.745
+  },
+  "format": "pilot-replay/1",
+  "inputs": {
+    "days": 55.8856,
+    "keys": 12,
+    "labelled": 728,
+    "outcomes": 554,
+    "records": 1800
+  },
+  "k2": {
+    "keys": {
+      "exchange.allowed": {
+        "accept_rate": 0.375,
+        "answers": 72,
+        "askers_per_day": 1.288346,
+        "days_to_three_accepts": 10.644877,
+        "learnable": true,
+        "mean_weight": 0.583333,
+        "why_not": []
+      },
+      "gift.receipt_accepted": {
+        "accept_rate": 0.333333,
+        "answers": 57,
+        "askers_per_day": 1.019941,
+        "days_to_three_accepts": 11.562538,
+        "learnable": true,
+        "mean_weight": 0.763158,
+        "why_not": []
+      },
+      "refund.processing_days": {
+        "accept_rate": 0.238806,
+        "answers": 67,
+        "askers_per_day": 1.198878,
+        "days_to_three_accepts": 19.72433,
+        "learnable": true,
+        "mean_weight": 0.53125,
+        "why_not": []
+      },
+      "returns.free_label": {
+        "accept_rate": 0.275986,
+        "answers": 279,
+        "askers_per_day": 4.992341,
+        "days_to_three_accepts": 3.511137,
+        "learnable": true,
+        "mean_weight": 0.62013,
+        "why_not": []
+      },
+      "returns.opened_accepted": {
+        "accept_rate": 0.21875,
+        "answers": 128,
+        "askers_per_day": 2.290393,
+        "days_to_three_accepts": 8.824042,
+        "learnable": true,
+        "mean_weight": 0.678571,
+        "why_not": []
+      },
+      "returns.refund_method": {
+        "accept_rate": 0.316832,
+        "answers": 202,
+        "askers_per_day": 3.614527,
+        "days_to_three_accepts": 3.968208,
+        "learnable": true,
+        "mean_weight": 0.660156,
+        "why_not": []
+      },
+      "returns.restocking_fee_pct": {
+        "accept_rate": 0.25,
+        "answers": 108,
+        "askers_per_day": 1.932519,
+        "days_to_three_accepts": 11.76539,
+        "learnable": true,
+        "mean_weight": 0.527778,
+        "why_not": []
+      },
+      "returns.window_days": {
+        "accept_rate": 0.284768,
+        "answers": 604,
+        "askers_per_day": 10.807793,
+        "days_to_three_accepts": 1.496936,
+        "learnable": true,
+        "mean_weight": 0.651163,
+        "why_not": []
+      },
+      "shipping.delivery_days": {
+        "accept_rate": 0.266667,
+        "answers": 90,
+        "askers_per_day": 1.610433,
+        "days_to_three_accepts": 10.644877,
+        "learnable": true,
+        "mean_weight": 0.65625,
+        "why_not": []
+      },
+      "shipping.express_available": {
+        "accept_rate": 0.321429,
+        "answers": 84,
+        "askers_per_day": 1.503071,
+        "days_to_three_accepts": 9.719235,
+        "learnable": true,
+        "mean_weight": 0.638889,
+        "why_not": []
+      },
+      "support.phone_hours": {
+        "accept_rate": 0.365385,
+        "answers": 52,
+        "askers_per_day": 0.930472,
+        "days_to_three_accepts": 12.896677,
+        "learnable": false,
+        "mean_weight": 0.684211,
+        "why_not": [
+          "no independent item"
+        ]
+      },
+      "warranty.years": {
+        "accept_rate": 0.491228,
+        "answers": 57,
+        "askers_per_day": 1.019941,
+        "days_to_three_accepts": 9.580389,
+        "learnable": false,
+        "mean_weight": 0.625,
+        "why_not": [
+          "no independent item"
+        ]
+      }
+    },
+    "learnable_share": 0.939444
+  },
+  "outcomes_refused": 0,
+  "policy": "trust/1",
+  "promotions": {
+    "automatic": 36,
+    "automatic_share": 1.0,
+    "by_basis": {
+      "E2": 13,
+      "E2+E4": 23
+    },
+    "from_use": 23,
+    "from_use_share": 0.638889,
+    "total": 36
+  },
+  "source_reads": {
+    "refused": 0,
+    "taken": 135
+  },
+  "thresholds": {
+    "max_wrong_upper": 0.02,
+    "min_automatic_share": 0.5,
+    "min_labelled": 150
+  },
+  "trusted_hit_rate": {
+    "last_14_days": 0.864745,
+    "learned": 0.61,
+    "learned_last_14_days": 0.864745,
+    "overall": 0.61,
+    "seed": 0.0
+  },
+  "verdict": {
+    "reasons": [],
+    "result": "PASS"
+  },
+  "would_serve": {
+    "answers": 1098,
+    "differ_from_model": 32,
+    "high_risk_unverified": 0,
+    "labelled": 441,
+    "model_wrong_on_same": 10,
+    "wrong": 0,
+    "wrong_upper_95": 0.00677
+  }
+}

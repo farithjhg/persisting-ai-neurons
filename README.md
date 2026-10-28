@@ -2,7 +2,7 @@
 
 When you work on a project with an AI agent, you generate a tremendous amount of thinking — ideas, decisions, debates, and architectural choices. You save your code with Git, but you have never saved the context and thinking behind the code — the reasoning that created it in the first place.
 
-This repository explores *persisting neurons*: a brain made of a knowledge graph that grows with every interaction, is kept on disk, and wakes up after a restart knowing everything it learned. The use case is a **virtual waiter** that looks after a restaurant table from the moment guests scan the QR code until they pay, and gets better with every guest.
+This repository explores *persisting neurons*: a brain made of a knowledge graph that grows with every interaction, is kept on disk, and wakes up after a restart knowing everything it learned. The use case is a **virtual waiter** that looks after a restaurant table from the moment guests scan the QR code until they pay, and getsq1 better with every guest.
 
 It's a design-validation prototype: the aim is to prove the design covers everything a real waiter needs before building the product. The brain uses Python's standard library only. The command-line tools read the API key from a `.env` file with python-dotenv, and only the optional LLM layer needs the Anthropic SDK. 
 
@@ -18,6 +18,10 @@ It's a design-validation prototype: the aim is to prove the design covers everyt
 
 ## Quick start
 
+For the generic Brain Server, use the [Brain Console](apps/console/README.md): a local web client with all 29 native operations, JSON knowledge import, evidence inspection, and downloadable OpenAPI/JSON Schema contracts. Its **DEMO** contains returns and waiter reuse workflows with simulated sources, explicit approval, measured work and separate preserving-restart/reset controls; the primary flows need no model key.
+
+The additive [knowledge reuse pilot](docs/KNOWLEDGE_REUSE.md) exposes `KnowledgeBrain.observe/publish/revoke/resolve/feedback` through Python, HTTP, MCP and TypeScript. Current scoped evidence may answer without repeated model reasoning; otherwise the resolver returns `refresh`, `clarify` or `reason`. Feedback is not factual authority. Offline fixtures demonstrate call routing, not real dollar savings. The offline gate passes with documented baseline compatibility exceptions; production readiness is **NOT ESTABLISHED**.
+
 ```
 pip install -r requirements.txt                   # python-dotenv for .env; the Anthropic SDK for the LLM layer
 python3 -m unittest discover -s tests -t tests    # 540 tests
@@ -30,6 +34,7 @@ Run the waiter as a server:
 
 ```
 echo "ANTHROPIC_API_KEY=..." > .env               # or export it; .env is git-ignored, the real environment wins
+echo "ANTHROPIC_WORKSPACE_ID=..." >> .env         # only if the key is not scoped to a workspace
 python3 -m waiter_brain.server --brain ./brain --print-qr --admin-token "$TOKEN" --staff-token "$STAFF_TOKEN"
 python3 -m waiter_brain.server --brain ./brain --nlu rules   # offline: keyword matcher instead of Claude
 ```
@@ -623,6 +628,8 @@ See [docs/BRAIN_INDEPENDENCE.md](docs/BRAIN_INDEPENDENCE.md) for a review of whe
 
 See [docs/BRAIN_SERVER_DESIGN.md](docs/BRAIN_SERVER_DESIGN.md) for the design of the brain server: the episode API through which any use case, in-process or over HTTP, opens an episode, records what happens, asks for suggestions, commits and closes; and the resolution memory, what the brain learns from how a request was solved. The API contract is a one-way door recorded in [docs/adr/0001-episode-api-contract.md](docs/adr/0001-episode-api-contract.md) (status: accepted, with a library-first amendment).
 
+See [docs/DEPLOY_AWS.md](docs/DEPLOY_AWS.md) for deploying the brain server on AWS with Terraform (one container and one HTTPS host name per brain) and for sharing a brain with its consumers. The decision is recorded in [docs/adr/0002-aws-deployment.md](docs/adr/0002-aws-deployment.md) (status: proposed).
+
 See [docs/DESIGN_AUDIT.md](docs/DESIGN_AUDIT.md) for a requirement-by-requirement audit of the code against the original design proposal, and the prioritised list of changes it recommends. Changes 1 (masking personal data) and 2 (the staff channel with kitchen tickets) are implemented.
 
 ## Project layout
@@ -656,9 +663,27 @@ waiter_brain/       the virtual waiter: one use case of the brain
 simulate.py         seat customer agents and print a service report
 demo.py             five nights of service with restarts
 tests/              540 tests; tests/brain/ are the 179 brain-only ones on a fake domain
+Dockerfile          the brain server image: python -m neurons.server, one brain per container
+infra/terraform/    Terraform for AWS: bootstrap (state bucket) and root (ECS Fargate, EFS, ALB, WAF per brain)
 docs/DESIGN_VALIDATION.md
 docs/DESIGN_AUDIT.md
 docs/BRAIN_INDEPENDENCE.md
 docs/BRAIN_SERVER_DESIGN.md
+docs/DEPLOY_AWS.md
 docs/adr/0001-episode-api-contract.md
+docs/adr/0002-aws-deployment.md
+```
+
+
+## SSO Login and Terraform Deploy
+```bash
+# AWS SSO Login with local profile
+aws sso login --profile nextlane-eu-datamesh-dev
+export AWS_PROFILE=nextlane-eu-datamesh-dev
+# from repo root, PowerShell:
+.\scripts\build_lambda.ps1
+.\scripts\build_dashboard.ps1
+cd terraform
+terraform plan -var-file=environments/dev.tfvars
+terraform apply -var-file=environments/dev.tfvars -auto-approve
 ```
