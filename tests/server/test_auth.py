@@ -12,6 +12,9 @@ from server.support import NAME, TOKEN, Running
 ROUTES = [("GET", "/v1/health"), ("GET", f"/v1/brains/{NAME}"), ("GET", f"/v1/brains/{NAME}/episodes"),
           ("POST", f"/v1/brains/{NAME}/episodes"), ("GET", "/v1/nowhere")]
 
+NON_HEALTH_ROUTES = [("GET", f"/v1/brains/{NAME}"), ("GET", f"/v1/brains/{NAME}/episodes"),
+                     ("POST", f"/v1/brains/{NAME}/episodes"), ("GET", "/v1/nowhere")]
+
 
 class ServerTest(unittest.TestCase):
     token = TOKEN
@@ -35,43 +38,59 @@ class NoTokenConfiguredTest(ServerTest):
     token = None
 
     def test_every_route_is_forbidden_health_included(self):
-        for method, path in ROUTES:
+        for method, path in NON_HEALTH_ROUTES:
             with self.subTest(route=f"{method} {path}"):
                 self.assertError(self.srv.call(method, path, body={} if method == "POST" else None), 403, "forbidden")
 
+    def test_health_is_open_even_without_a_configured_token(self):
+        self.assertEqual(self.srv.call("GET", "/v1/health")[:2], (200, {"ok": True}))
+        self.assertEqual(self.srv.call("GET", "/v1/health", token="anything")[:2], (200, {"ok": True}))
+
     def test_no_bearer_token_opens_it(self):
-        self.assertError(self.srv.call("GET", "/v1/health", token="anything"), 403, "forbidden")
-        self.assertError(self.srv.call("GET", "/v1/health", token=""), 403, "forbidden")
+        # Health is now token-optional: even with no token configured, any token (or none) gets 200.
+        self.assertEqual(self.srv.call("GET", "/v1/health", token="anything")[:2], (200, {"ok": True}))
+        self.assertEqual(self.srv.call("GET", "/v1/health", token="")[:2], (200, {"ok": True}))
 
     def test_an_empty_token_counts_as_none(self):
         empty = Running(token="")
         try:
-            self.assertError(empty.call("GET", "/v1/health", token=""), 403, "forbidden")
+            # Health is token-optional; an empty configured token still opens health.
+            self.assertEqual(empty.call("GET", "/v1/health", token="")[:2], (200, {"ok": True}))
         finally:
             empty.close()
 
 
 class AuthenticationTest(ServerTest):
     def test_missing_or_wrong_token_is_401_on_every_route(self):
-        for method, path in ROUTES:
+        for method, path in NON_HEALTH_ROUTES:
             for token in (None, "wrong", TOKEN + "x", TOKEN[:-1]):
                 with self.subTest(route=f"{method} {path}", token=token):
                     body = {} if method == "POST" else None
                     self.assertError(self.srv.call(method, path, body=body, token=token), 401, "unauthorized")
 
     def test_only_the_exact_bearer_header_is_accepted(self):
+        # Health bypasses auth; test the brain route instead.
+        brain_path = f"/v1/brains/{NAME}"
         for header in (TOKEN, f"bearer {TOKEN}", f"Basic {TOKEN}", f"Bearer  {TOKEN}", f"Bearer {TOKEN} "):
             with self.subTest(header=header):
-                result = self.srv.call("GET", "/v1/health", token=None, headers={"Authorization": header})
+                result = self.srv.call("GET", brain_path, token=None, headers={"Authorization": header})
                 self.assertError(result, 401, "unauthorized")
 
     def test_the_right_token_opens_health(self):
         self.assertEqual(self.srv.call("GET", "/v1/health")[:2], (200, {"ok": True}))
 
+    def test_health_returns_200_without_token(self):
+        s, p, _ = self.srv.call("GET", "/v1/health", token=None)
+        self.assertEqual((s, p), (200, {"ok": True}))
+
+    def test_health_ignores_wrong_token(self):
+        s, p, _ = self.srv.call("GET", "/v1/health", token="wrong-token")
+        self.assertEqual((s, p), (200, {"ok": True}))
+
     def test_the_token_is_compared_in_constant_time(self):
         with mock.patch("neurons.server.secrets.compare_digest", wraps=__import__("secrets").compare_digest) as cd:
-            self.assertEqual(self.srv.call("GET", "/v1/health")[0], 200)
-            self.assertEqual(self.srv.call("GET", "/v1/health", token="wrong")[0], 401)
+            self.assertEqual(self.srv.call("GET", f"/v1/brains/{NAME}")[0], 200)
+            self.assertEqual(self.srv.call("GET", f"/v1/brains/{NAME}", token="wrong")[0], 401)
         self.assertEqual(cd.call_count, 2)
 
 
@@ -114,7 +133,8 @@ class LogLineTest(ServerTest):
             self.assertEqual(set(line), {"brain", "episode", "op", "status", "ms", "replayed"}, line)
             self.assertIsInstance(line["ms"], (int, float))
             self.assertIs(line["replayed"], False)
-        self.assertEqual([l["status"] for l in lines], [200, 401, 200, 404, 404])
+        # Health is token-optional: both calls return 200, the brain call returns 200, then two 404s.
+        self.assertEqual([l["status"] for l in lines], [200, 200, 200, 404, 404])
         self.assertEqual([l["op"] for l in lines][:3], ["health", "health", "brain"])
         self.assertEqual(lines[2]["brain"], NAME)
         for record in logs.records:

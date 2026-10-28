@@ -1,7 +1,7 @@
 """The HTTP episode API: a thin wrapper over ``EpisodeBrain`` for clients in other processes and languages.
 
 One brain per process, named at start. Every route lives under ``/v1`` and requires ``Authorization: Bearer
-<token>``, the health route included; the token comes from the ``NEURONS_BRAIN_TOKEN`` environment variable only, and
+<token>``; the token comes from the ``NEURONS_BRAIN_TOKEN`` environment variable only, and
 without one every route answers 403. The admin routes under ``/v1/brains/<name>/admin`` (facts and their synapses,
 constraints, signals) take their own token, from ``NEURONS_ADMIN_TOKEN``, and only it; the brain token opens no admin
 route and the admin token no other. Errors are ``{"error": "...", "code": "..."}``. Each request writes one JSON line
@@ -323,7 +323,8 @@ class Api:
                       "personal_data": 422}[exc.code]
             raise ApiError(status, exc.code, str(exc)) from None
         except Vetoed as exc:
-            raise ApiError(409, "vetoed", f"{exc.item} is vetoed", item=exc.item, reason=exc.reason) from None
+            raise ApiError(409, "vetoed", f"{exc.item} is vetoed", item=exc.item, reason=exc.reason,
+                           on_fail=exc.on_fail) from None
         except EpisodeClosed as exc:
             raise ApiError(409, "episode_closed", str(exc)) from None
         except AlreadySettled as exc:
@@ -974,10 +975,13 @@ def make_handler(api, token, request_timeout, admin_token=None, connector_token=
                 except ApiError as exc:
                     unrouted = exc
                 try:
-                    credential = "admin" if ADMIN_PATH.fullmatch(url.path) else next(
-                        (name for name, path in CREDENTIAL_PATHS.items() if path.fullmatch(url.path)), "brain")
-                    self._authorize(credential)
-                    denied = None
+                    if unrouted is None and op == "health":
+                        denied = None
+                    else:
+                        credential = "admin" if ADMIN_PATH.fullmatch(url.path) else next(
+                            (name for name, path in CREDENTIAL_PATHS.items() if path.fullmatch(url.path)), "brain")
+                        self._authorize(credential)
+                        denied = None
                 except ApiError as exc:
                     denied = exc
                 try:

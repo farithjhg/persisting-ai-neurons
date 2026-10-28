@@ -56,8 +56,12 @@ class DeclareV1Test(unittest.TestCase):
         legacy, v1 = memory_graph(), memory_graph()
         declare_constraint(legacy, "safe_air", paths=[["carries"]], record="sensitivity")
         declare_v1(v1)
-        self.assertEqual(violations(v1, "material:resin", sensitive()), violations(legacy, "material:resin", sensitive()))
-        self.assertEqual(len(violations(v1, "material:resin", sensitive())), 1)
+        # The veto logic is identical; on_fail differs (v1 has a moment-map, legacy defaults to 'refuse')
+        v1_viols = violations(v1, "material:resin", sensitive())
+        legacy_viols = violations(legacy, "material:resin", sensitive())
+        self.assertEqual([{k: v for k, v in viol.items() if k != "on_fail"} for viol in v1_viols],
+                         [{k: v for k, v in viol.items() if k != "on_fail"} for viol in legacy_viols])
+        self.assertEqual(len(v1_viols), 1)
         self.assertEqual(violations(v1, "material:oak", sensitive()), [])
         self.assertEqual(violations(v1, "material:resin", []), [])
 

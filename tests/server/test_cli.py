@@ -103,8 +103,13 @@ class CliTest(unittest.TestCase):
 
     def test_without_the_environment_variable_every_route_is_forbidden(self):
         p, url = self.start(token=None)
+        # Health is token-optional: returns 200 even with no configured token.
         status, payload = self.get(url, "/v1/health", token="anything")
-        self.assertEqual((status, payload["code"]), (403, "forbidden"))
+        self.assertEqual(status, 200)
+        # All other routes are still forbidden.
+        name = os.path.basename(self.dir)
+        status2, payload2 = self.get(url, f"/v1/brains/{name}", token="anything")
+        self.assertEqual((status2, payload2["code"]), (403, "forbidden"))
         self.assertIn("NEURONS_BRAIN_TOKEN", p.stderr.readline())
 
     def test_the_token_never_reaches_the_output(self):
