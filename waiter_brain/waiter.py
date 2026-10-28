@@ -63,6 +63,8 @@ class Waiter:
 
     def __init__(self, graph, understander=None):
         self.g = graph
+        self.g.protected_types = frozenset({'allergen'})
+        self.g.protected_relations = frozenset({'has_allergen'})
         seed(graph)
         self.nlu = understander or RuleBasedUnderstander(graph)
 

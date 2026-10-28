@@ -341,6 +341,51 @@ class ReadsTest(unittest.TestCase):
                                      LEARNED: {"nodes": 0, "edges": 1}})
 
 
+class ProtectedTypesTest(unittest.TestCase):
+    def _graph_with_allergen(self, **graph_kwargs):
+        g = Graph(**graph_kwargs)
+        g.add_node("allergen:peanut", "allergen", FACT)
+        g.add_node("dish:cake", "dish", FACT)
+        g.add_edge("dish:cake", "has_allergen", "allergen:peanut", FACT)
+        return g
+
+    def test_constructor_protection_blocks_delete(self):
+        g = self._graph_with_allergen(
+            protected_types=frozenset({"allergen"}),
+            protected_relations=frozenset({"has_allergen"}),
+        )
+        with self.assertRaises(ProtectedError) as ctx:
+            g.delete_node("allergen:peanut", cascade=True)
+        self.assertIn("allergen", str(ctx.exception))
+
+    def test_no_protection_by_default_raises_referenced_not_protected(self):
+        g = self._graph_with_allergen()
+        with self.assertRaises(ReferencedError):
+            g.delete_node("allergen:peanut", cascade=False)
+        # With cascade, no ProtectedError — the node is deleted
+        g.delete_node("allergen:peanut", cascade=True)
+        self.assertIsNone(g.node("allergen:peanut"))
+
+    def test_protection_requires_both_type_and_relation(self):
+        g = Graph(protected_types=frozenset({"allergen"}), protected_relations=frozenset({"has_allergen"}))
+        g.add_node("allergen:peanut", "allergen", FACT)
+        g.add_node("dish:cake", "dish", FACT)
+        # Edge uses a different relation — not in protected_relations
+        g.add_edge("dish:cake", "ingredient_of", "allergen:peanut", FACT)
+        with self.assertRaises(ReferencedError):
+            g.delete_node("allergen:peanut", cascade=False)
+        # cascade=True should succeed since no ProtectedError applies
+        g.delete_node("allergen:peanut", cascade=True)
+        self.assertIsNone(g.node("allergen:peanut"))
+
+    def test_empty_protected_sets_do_nothing(self):
+        g = self._graph_with_allergen(protected_types=frozenset(), protected_relations=frozenset())
+        with self.assertRaises(ReferencedError):
+            g.delete_node("allergen:peanut", cascade=False)
+        g.delete_node("allergen:peanut", cascade=True)
+        self.assertIsNone(g.node("allergen:peanut"))
+
+
 class ActivityTest(unittest.TestCase):
     def test_activate_counts_uses_and_remembers_the_last_time(self):
         clock = Clock()

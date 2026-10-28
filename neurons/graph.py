@@ -92,7 +92,8 @@ class Edge:
 
 
 class Graph:
-    def __init__(self, log=None, clock=time.time, half_life_days=30.0):
+    def __init__(self, log=None, clock=time.time, half_life_days=30.0,
+                 protected_types=frozenset(), protected_relations=frozenset()):
         self.nodes = {}
         self.edges = {}  # (src, rel, dst, layer) -> Edge
         self._out = defaultdict(set)
@@ -105,6 +106,8 @@ class Graph:
         self.seq = 0          # sequence number of the last applied event
         self.activity = {}    # neuron key -> [last_used, uses]
         self._dirty = set()   # activity not yet persisted
+        self.protected_types = frozenset(protected_types)
+        self.protected_relations = frozenset(protected_relations)
 
     # ------------------------------------------------------------------ writes
 
@@ -142,10 +145,10 @@ class Graph:
                 raise KeyError(id)
             incident = self.out(id) + self.inn(id)
             if node.layer == FACT and any(e.layer == EPISODIC for e in incident):
-                raise ProtectedError(f"{id} is referenced by visit history; retire it instead of deleting")
-            if node.type == "allergen" and any(e.rel == "has_allergen" for e in incident):
-                # cascading would silently make every dish containing it look safe
-                raise ProtectedError(f"{id} is still linked to food; remove those has_allergen links first")
+                raise ProtectedError(f"{id} is referenced by episodic memory; retire it instead of deleting")
+            if (self.protected_types and node.type in self.protected_types
+                    and self.protected_relations and any(e.rel in self.protected_relations for e in incident)):
+                raise ProtectedError(f"{id} (type {node.type!r}) is still linked by a protected relation; remove those links first")
             if incident and not cascade:
                 raise ReferencedError(f"{id} has {len(incident)} edges; delete them first or cascade")
             self._emit({"op": "delete_node", "id": id})
