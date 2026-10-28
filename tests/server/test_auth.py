@@ -37,7 +37,7 @@ class ServerTest(unittest.TestCase):
 class NoTokenConfiguredTest(ServerTest):
     token = None
 
-    def test_every_route_is_forbidden_health_included(self):
+    def test_every_non_health_route_is_forbidden(self):
         for method, path in NON_HEALTH_ROUTES:
             with self.subTest(route=f"{method} {path}"):
                 self.assertError(self.srv.call(method, path, body={} if method == "POST" else None), 403, "forbidden")

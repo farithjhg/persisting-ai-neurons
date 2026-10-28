@@ -6,9 +6,9 @@ A constraint and a signal are FACT neurons, so they are curated data, logged, sn
   along any of its declared relation sequences, ends at a neuron that a record of the declared kind in the same
   episode mentions. The evaluator follows FACT synapses only: learned or episodic weights can never decide, add or
   lift a veto.
-- The other kinds of ``constraint/v1`` (docs/CONSTRAINT_CONTRACT.md: ``path`` with ``present`` or ``all_in``,
-  ``membership``, ``compare``, ``count``, ``required``, ``scope``) are declared, stored and listed with their fields,
-  but this engine does not evaluate them: ``constraints`` says so with ``enforced: False``.
+- All seven kinds of ``constraint/v1`` are evaluated (docs/CONSTRAINT_CONTRACT.md): ``path`` (absent, present,
+  all_in), ``path_hits_record``, ``membership``, ``compare``, ``count``, ``required``, and ``scope``.
+  ``constraints`` reports ``enforced: True`` for each fully-specified rule.
 - Both are named by their neuron id: ``"constraint:<name>"`` / ``"signal:<name>"``; the prefix is added when the id
   given lacks it. Declaring again under the same id replaces the rule.
 - A signal says what an outcome teaches. ``accepted`` and ``rejected`` reinforce ``suggestion.for -relation->
