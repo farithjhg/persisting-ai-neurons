@@ -47,9 +47,9 @@ on-disk format changes.
 - `declare_constraint` takes the `constraint/v1` form (`docs/CONSTRAINT_CONTRACT.md`): `shape` (`path` with
   `expect` absent/present/all_in, `membership`, `compare`, `count`, `required`, `scope`, or 0.2.0's
   `path_hits_record`), `engine`, `owner` and `on_fail`, validated and stored, and any other field of a shape stored
-  as given. `path_hits_record` and `path`/`absent` are evaluated as before; the other kinds are stored and listed
-  with `enforced: False` and take part in no veto until a later release evaluates them. Redeclaring replaces the
-  whole rule, stale fields included.
+  as given. All seven constraint shapes (`path_hits_record`, `path`, `membership`, `compare`, `count`, `required`,
+  `scope`) are evaluated by the constraint engine; every constraint that is fully specified carries `enforced: true`.
+  Redeclaring replaces the whole rule, stale fields included.
 - `constraints(graph)` and `signals(graph)` are public (`neurons.__all__`). A constraint in the v1 form lists with
   every stored field plus `enforced`; a rule declared as 0.2.0 declared it keeps 0.2.0's listing shape (read
   `c.get("enforced", True)`).

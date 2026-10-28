@@ -192,8 +192,8 @@ implementation status. Product readiness is not established.
 - **A constraint** (`declare_constraint`) is a FACT neuron. A candidate or a commitment is vetoed when a path from the
   item, along any of the constraint's relation sequences, ends at a neuron that a record of the declared kind in the
   same episode mentions. Only FACT synapses are followed: a learned weight can never add, decide or lift a veto.
-  Since 0.3.0 a constraint can be declared in the `constraint/v1` form (`docs/CONSTRAINT_CONTRACT.md`): the kinds
-  beyond this one are stored and listed, with `enforced: False`, until the engine evaluates them.
+  Since 0.3.0 a constraint can be declared in the `constraint/v1` form (`docs/CONSTRAINT_CONTRACT.md`): all seven
+  shapes are enforced by the engine and every fully-specified constraint carries `enforced: true`.
 - **A signal** (`declare_signal`) is a FACT neuron that says what an outcome teaches. An `accepted` or `rejected`
   signal reinforces `suggestion.for -relation-> suggestion.item`. A `committed` signal reinforces
   `src -relation-> item` for every commitment that was not withdrawn.
@@ -230,8 +230,8 @@ Everything below is importable from `neurons`.
 nothing. Any other field of a shape (`against`, `values`, `allowed`, `left`, `op`, `right`, `set`, `min`, `max`,
 `ref`, `a`, `b`, `keys`, ...) is stored as given, in its JSON form, as long as JSON can hold it; a field that is None
 counts as absent; `enforced`, `type`, `layer`, `self` and the empty name are refused. This engine evaluates
-`path_hits_record` and `path`/`absent` exactly as 0.2.0 evaluates `path_hits_record`; every other kind is stored and
-listed with `enforced: False` and takes part in no veto or re-check until a later release evaluates it. These blocks
+all seven constraint shapes: `path_hits_record`, `path` (with `absent`, `present`, or `all_in`), `membership`,
+`compare`, `count`, `required`, and `scope`. Every fully-specified constraint carries `enforced: true`. These blocks
 run after the ones above:
 
 ```python
@@ -242,7 +242,7 @@ declare_constraint(g, "constraint:allergens", paths=[["contains", "has_allergen"
                    on_fail={"suggest": "drop", "act": "refuse_with_alternative", "recheck": "cancel"})
 declare_constraint(g, "constraint:categories", shape="count", set="episode.commitments",
                    owner="tenant:r1", on_fail="drop")
-print([(c["id"], c.get("enforced", True)) for c in constraints(g)])   # allergens True, categories False
+print([(c["id"], c.get("enforced", True)) for c in constraints(g)])   # allergens True, categories True
 print([x["id"] for x in signals(g)])
 ```
 
@@ -432,6 +432,7 @@ with 400, so nothing is silently dropped.
 | `POST .../episodes/{id}/commitments/{cid}/withdraw` | `{}` or none | `200` the episode |
 | `POST .../episodes/{id}/suggestions/{sid}` | `{"outcome"}` | `200 {"suggestion", "outcome"}` (settle) |
 | `POST .../episodes/{id}/close` | `{"outcome"}` | `200 {"episode", "learned"}` |
+| `POST` | `/v1/brains/{brain}/query` | Execute a deterministic graph query; returns `{"items": [...]}` |
 
 Only the methods in the table are routes: HEAD and OPTIONS answer 404 like any other unknown route (HEAD does not
 mirror GET). Ids contain `:`, which may be sent as is or as `%3A`. `qty` is an integer from 1 to 2^53 - 1, so a JavaScript client

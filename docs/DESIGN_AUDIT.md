@@ -22,10 +22,10 @@ Of the 33 requirements in the original proposal:
 
 | Verdict | Count | Requirements |
 |---|---|---|
-| IMPLEMENTED | 19 | R01–R09, R12–R14, R16, R17, R19–R22, R29 |
-| PARTIAL | 7 | R10, R15, R18, R23, R24, R27, R28 |
+| IMPLEMENTED | 21 | R01–R09, R12–R14, R16, R17, R19–R22, R24, R26, R29 |
+| PARTIAL | 6 | R10, R15, R18, R23, R27, R28 |
 | DIVERGES | 3 | R11, R25, R30 |
-| MISSING | 1 | R26 |
+| MISSING | 0 | |
 | DEFERRED | 3 | R31, R32, R33 |
 
 **What matches.** The core of the idea is built as proposed:

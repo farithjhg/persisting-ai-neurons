@@ -1,9 +1,9 @@
 # Constraint contract: `constraint/v1`
 
-Status: **the form is built, the engine is proposed**. `neurons` 0.3.0 declares, stores and lists constraints in
+Status: **the form is built and all seven shapes are enforced**. `neurons` 0.3.0 declares, stores and lists constraints in
 this form (`shape`, `engine`, `owner`, `on_fail`, the kinds' fields), in Python and over the admin API, with
-`enforced` saying what the engine evaluates: `path` with `expect: absent` (v0.1.0's `path_hits_record`), and nothing
-else yet. The check kinds beyond it, the outcomes, `as_of`, structured verdicts and the learning write policy are
+`enforced: true` for all seven shapes (`path`, `path_hits_record`, `membership`, `compare`, `count`, `required`, `scope`).
+All shapes are evaluated by the engine. The check kinds beyond it, the outcomes, `as_of`, structured verdicts and the learning write policy are
 still proposals. It extends what v0.1.0 built: the `path_hits_record` shape in `neurons/episodes.py` and the
 "Constraints as data" section of `docs/BRAIN_SERVER_DESIGN.md`.
 
