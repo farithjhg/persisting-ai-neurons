@@ -432,7 +432,7 @@ with 400, so nothing is silently dropped.
 | `POST .../episodes/{id}/commitments/{cid}/withdraw` | `{}` or none | `200` the episode |
 | `POST .../episodes/{id}/suggestions/{sid}` | `{"outcome"}` | `200 {"suggestion", "outcome"}` (settle) |
 | `POST .../episodes/{id}/close` | `{"outcome"}` | `200 {"episode", "learned"}` |
-| `POST` | `/v1/brains/{brain}/query` | Execute a deterministic graph query; returns `{"items": [...]}` |
+| `POST /v1/brains/{brain}/query` | | Execute a deterministic graph query; returns `{"items": [...]}` |
 
 Only the methods in the table are routes: HEAD and OPTIONS answer 404 like any other unknown route (HEAD does not
 mirror GET). Ids contain `:`, which may be sent as is or as `%3A`. `qty` is an integer from 1 to 2^53 - 1, so a JavaScript client
