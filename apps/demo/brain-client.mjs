@@ -86,10 +86,10 @@ export default class BrainClient {
     );
   }
 
-  putSynapse(src, rel, dst, { weightSrc = 1.0, weightDst = 1.0 } = {}) {
+  putSynapse(src, rel, dst, { weight = 1.0 } = {}) {
     return this.#request(
-      `${this.#brainUrl('/admin/facts')}/${encodeURIComponent(src)}/synapses/${encodeURIComponent(src)}/${encodeURIComponent(rel)}/${encodeURIComponent(dst)}`,
-      { method: 'PUT', body: { weight_src: weightSrc, weight_dst: weightDst }, admin: true },
+      `${this.#brainUrl('/admin/facts')}/${encodeURIComponent(src)}/synapses/${encodeURIComponent(rel)}/${encodeURIComponent(dst)}`,
+      { method: 'PUT', body: { weight }, admin: true },
     );
   }
 

@@ -31,7 +31,12 @@ function buildClaimKey(message) {
  * @param {{ connection: object, anthropicKey: string }} options
  */
 export function createChatHandler({ connection, anthropicKey }) {
-  const anthropic = new Anthropic({ apiKey: anthropicKey, maxRetries: 0 });
+  const workspaceId = process.env.ANTHROPIC_WORKSPACE_ID;
+  const anthropic = new Anthropic({
+    apiKey: anthropicKey,
+    maxRetries: 0,
+    ...(workspaceId ? { defaultHeaders: { 'anthropic-workspace-id': workspaceId } } : {}),
+  });
 
   // In-memory stats
   const stats = { total_turns: 0, brain_answered: 0, llm_answered: 0, llm_only: 0 };
@@ -51,15 +56,15 @@ export function createChatHandler({ connection, anthropicKey }) {
    * @param {{ message: string, episode_id?: string }} param0
    */
   async function handleChat({ message, episode_id }) {
-    const key = buildClaimKey(message);
+    // 1. Check trust — use `question` so the brain matches via declared key patterns
+    const trustResult = await brainClient.trustAnswer({ subject: 'demo-user', question: message });
+    // The brain returns the matched declared key (e.g. 'support.refund') in trustResult.key
+    const declaredKey = trustResult.key ?? null;
 
-    // 1. Check trust
-    const trustResult = await brainClient.trustAnswer({ subject: 'demo-user', key });
-
-    if (trustResult.decision === 'trusted') {
+    if (trustResult.decision === 'trusted' && declaredKey) {
       stats.brain_answered++;
       stats.total_turns++;
-      return { reply: trustResult.text, source: 'brain', claim_key: key };
+      return { reply: trustResult.text, source: 'brain', claim_key: declaredKey };
     }
 
     // 2. Query neurons for context
@@ -88,13 +93,13 @@ export function createChatHandler({ connection, anthropicKey }) {
       : 'You are a support assistant for Neurons Platform. Answer the user question as best you can based on general product support knowledge.';
 
     const response = await anthropic.messages.create({
-      model: 'claude-3-5-haiku-20241022',
+      model: 'claude-haiku-5-5',
       max_tokens: 500,
       system: systemPrompt,
       messages: [{ role: 'user', content: message }],
     });
 
-    const llmAnswer = response.content[0]?.text ?? '';
+    const llmAnswer = response.content.find(b => b.type === 'text')?.text ?? '';
 
     // 4. Record a support episode
     try {
@@ -112,20 +117,24 @@ export function createChatHandler({ connection, anthropicKey }) {
     }
 
     // 5. Capture into trust so the brain can answer next time
-    try {
-      const captureResult = await brainClient.trustCapture(key, {
-        conditions: {},
-        answer: llmAnswer,
-        origin: 'model',
-        subject: 'demo-seed',
-        event_id: randomUUID(),
-      });
-      const claimId = captureResult?.id ?? captureResult?.claim_id ?? captureResult?.claim?.id;
-      if (claimId) {
-        claimIndex.set(key, { id: claimId, state: 'captured', e4_weight: 0 });
+    // Only capture if the brain matched a declared key for this question
+    const captureKey = declaredKey;
+    if (captureKey) {
+      try {
+        const captureResult = await brainClient.trustCapture(captureKey, {
+          conditions: {},
+          answer: llmAnswer,
+          origin: 'model',
+          subject: 'demo-seed',
+          event_id: randomUUID(),
+        });
+        const claimId = captureResult?.id ?? captureResult?.claim_id ?? captureResult?.claim?.id;
+        if (claimId) {
+          claimIndex.set(captureKey, { id: claimId, state: 'captured', e4_weight: 0 });
+        }
+      } catch {
+        // Trust capture failure is non-fatal
       }
-    } catch {
-      // Trust capture failure is non-fatal
     }
 
     const source = neuronsCount > 0 ? 'llm+brain' : 'llm';
@@ -133,7 +142,7 @@ export function createChatHandler({ connection, anthropicKey }) {
     stats.llm_answered++;
     stats.total_turns++;
 
-    return { reply: llmAnswer, source, claim_key: key };
+    return { reply: llmAnswer, source, claim_key: captureKey ?? buildClaimKey(message) };
   }
 
   /**
@@ -173,6 +182,7 @@ export function createChatHandler({ connection, anthropicKey }) {
         claim_key,
         claim_id: entry.id,
         state: entry.state,
+        e4_weight: entry.e4_weight,
         evidence_weight: entry.e4_weight,
         progress,
       });

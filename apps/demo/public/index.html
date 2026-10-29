@@ -3,10 +3,83 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Neurons BaaS Demo</title>
+  <title>Brain as a Service Demo</title>
+  <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <h1>Neurons BaaS Demo</h1>
-  <p>Backend running. Frontend coming in FEAT-002.</p>
+  <div class="demo-shell">
+
+    <!-- Stats Bar -->
+    <header class="stats-bar">
+      <div class="stat-item">
+        <strong class="stat-value" id="stat-total">0</strong>
+        <span class="stat-label">Total Turns</span>
+      </div>
+      <div class="stat-item">
+        <strong class="stat-value" id="stat-brain">0</strong>
+        <span class="stat-label">Brain Answered</span>
+      </div>
+      <div class="stat-item">
+        <strong class="stat-value" id="stat-llm">0</strong>
+        <span class="stat-label">LLM Answered</span>
+      </div>
+      <div class="stat-item">
+        <strong class="stat-value" id="stat-llm-only">0</strong>
+        <span class="stat-label">LLM Only</span>
+      </div>
+    </header>
+
+    <!-- Panel 1: Brain Setup -->
+    <section class="panel panel-setup">
+      <div class="panel-header">
+        <h2>🧠 Brain Setup</h2>
+        <div class="toolbar">
+          <button id="btn-seed" class="primary">Seed Brain</button>
+          <button id="btn-reset">Reset</button>
+        </div>
+      </div>
+      <div class="panel-body">
+        <div id="brain-state">
+          <p class="muted">Brain not yet seeded.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Panel 2: Chat -->
+    <section class="panel panel-chat">
+      <div class="panel-header">
+        <h2>💬 Chat</h2>
+        <span class="badge muted" id="chat-status">Seed the brain first</span>
+      </div>
+      <div id="messages" class="panel-body messages"></div>
+      <div class="composer">
+        <textarea
+          id="msg-input"
+          placeholder="Ask a question…"
+          rows="3"
+        ></textarea>
+        <div class="composer-actions">
+          <small class="muted">Ctrl+Enter / Cmd+Enter to send</small>
+          <button id="btn-send" class="primary" disabled>Send</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Panel 3: Brain Learning -->
+    <section class="panel panel-trust">
+      <div class="panel-header">
+        <div>
+          <h2>📈 Brain Learning</h2>
+          <small class="muted">Trust claims build as the brain answers</small>
+        </div>
+      </div>
+      <div id="trust-feed" class="panel-body">
+        <p class="muted">No claims yet. Start chatting.</p>
+      </div>
+    </section>
+
+  </div>
+
+  <script type="module" src="app.js"></script>
 </body>
 </html>
