@@ -268,6 +268,7 @@ pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.
 .claim-state-withdrawn  { color: var(--red);    background: #faeeee; }
 
 .claim-trusted-msg { font-size: 12px; color: var(--green); margin-top: 4px; font-weight: 500; }
+.claim-demo-note   { font-size: 11px; color: var(--muted); margin-top: 2px; font-style: italic; }
 
 @keyframes celebrate {
   0%   { transform: scale(1); }

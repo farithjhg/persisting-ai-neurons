@@ -99,14 +99,14 @@ export const DEMO_TRUST_KEYS = [
   {
     key: 'support.refund',
     fields: [],
-    risk: 'low',
+    risk: 'high',
     patterns: ['can i get a refund', 'refund policy', 'money back'],
     template: 'Refund policy: {answer}',
   },
   {
     key: 'support.upgrade',
     fields: [],
-    risk: 'low',
+    risk: 'high',
     patterns: ['how do i upgrade', 'upgrade plan', 'change my plan'],
     template: 'Upgrade instructions: {answer}',
   },

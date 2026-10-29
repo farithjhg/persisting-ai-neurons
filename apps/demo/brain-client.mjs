@@ -162,6 +162,18 @@ export default class BrainClient {
     );
   }
 
+  /**
+   * Submit admin trust evidence (E5 approve/reject) — only admin token may do this.
+   * @param {string} id claim id
+   * @param {{ kind: 'E5', decision: 'approve'|'reject', event_id: string, subject: string }} evidence
+   */
+  adminTrustEvidence(id, evidence) {
+    return this.#request(
+      `${this.#brainUrl('/admin/trust/evidence')}`,
+      { method: 'POST', body: { id, ...evidence }, admin: true },
+    );
+  }
+
   // ── internal helper with idempotency key ─────────────────────────────────────
 
   async #requestWithIdempotency(url, { method = 'GET', body, idempotencyKey } = {}) {

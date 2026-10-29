@@ -91,10 +91,17 @@ async function loadBrainState() {
 }
 
 function renderBrainState(data) {
-  const facts = Array.isArray(data.facts) ? data.facts : [];
-  const constraints = Array.isArray(data.constraints) ? data.constraints : [];
+  // /api/brain/state returns { info, facts: { facts: [...], total: N }, constraints: N }
+  const factsArr = Array.isArray(data.facts)
+    ? data.facts
+    : Array.isArray(data.facts?.facts)
+      ? data.facts.facts
+      : [];
+  const constraintsCount = typeof data.constraints === 'number'
+    ? data.constraints
+    : Array.isArray(data.constraints) ? data.constraints.length : 0;
 
-  if (facts.length === 0 && constraints.length === 0) {
+  if (factsArr.length === 0 && constraintsCount === 0) {
     brainState.innerHTML = '<p class="muted">Brain not yet seeded.</p>';
     return;
   }
@@ -103,16 +110,16 @@ function renderBrainState(data) {
     <div class="brain-state-info">
       <div class="brain-fact-row">
         <span>Facts loaded</span>
-        <code>${facts.length}</code>
+        <code>${factsArr.length}</code>
       </div>
       <div class="brain-fact-row">
         <span>Constraints</span>
-        <code>${constraints.length}</code>
+        <code>${constraintsCount}</code>
       </div>`;
 
-  if (facts.length > 0) {
+  if (factsArr.length > 0) {
     html += '<div style="margin-top:12px"><h3>Facts</h3></div>';
-    for (const f of facts) {
+    for (const f of factsArr) {
       const id   = escHtml(f.id ?? f.fact_id ?? '?');
       const type = escHtml(f.type ?? f.kind ?? '');
       const name = escHtml(f.props?.name ?? f.name ?? '');
@@ -159,25 +166,27 @@ function renderTrustFeed(claims) {
 
   let html = '';
   for (const c of claims) {
-    const key      = escHtml(String(c.claim_key ?? '').slice(0, 60));
-    const state    = c.state ?? 'observed';
-    const weight   = typeof c.e4_weight === 'number' ? c.e4_weight : (typeof c.evidence_weight === 'number' ? c.evidence_weight : 0);
-    const progress = Math.min(weight / 3.0, 1.0);
-    const pct      = Math.round(progress * 100);
-    const stateCls = claimStateCls(state);
-    const isTrusted = state === 'trusted';
+    const key         = escHtml(String(c.claim_key ?? '').slice(0, 60));
+    const state       = c.state ?? 'observed';
+    const acceptCount = typeof c.accept_count === 'number' ? c.accept_count : 0;
+    const progress    = typeof c.progress === 'number' ? c.progress : Math.min(acceptCount / 3, 1.0);
+    const pct         = Math.round(progress * 100);
+    const stateCls    = claimStateCls(state);
+    const isTrusted   = state === 'trusted';
+    const demoApproved = c.demo_approved === true;
 
     html += `
       <div class="claim-row${isTrusted ? ' trusted' : ''}">
         <div class="claim-key">${key}</div>
         <div class="turn-meta">
           <span class="claim-state-badge ${stateCls}">${state}</span>
-          <small class="muted">${pct}% trusted</small>
+          <small class="muted">${acceptCount} accept${acceptCount !== 1 ? 's' : ''}</small>
         </div>
         <div class="progress-bar">
           <div class="progress-fill" style="width:${pct}%"></div>
         </div>
         ${isTrusted ? '<div class="claim-trusted-msg">✓ Brain can now answer this without LLM</div>' : ''}
+        ${isTrusted && demoApproved ? '<div class="claim-demo-note">Demo mode: admin-approved after 3 accepts</div>' : ''}
       </div>`;
   }
   trustFeed.innerHTML = html;
