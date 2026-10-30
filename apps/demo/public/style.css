@@ -235,6 +235,10 @@ pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.
 .type-badge-plan       { background: #fff2d9; color: var(--amber); }
 .type-badge-faq        { background: #f3f0ff; color: #5b4b8a; }
 .type-badge-constraint { background: #faeeee; color: var(--red); }
+/* Fallback for custom / user-defined types */
+.type-badge:not([class*="type-badge-product"]):not([class*="type-badge-feature"]):not([class*="type-badge-plan"]):not([class*="type-badge-faq"]):not([class*="type-badge-constraint"]) {
+  background: var(--ground); color: var(--muted);
+}
 
 /* Config status badge variants */
 .badge-configured   { background: var(--tint); color: var(--green); }

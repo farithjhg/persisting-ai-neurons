@@ -100,6 +100,13 @@ export default class BrainClient {
     );
   }
 
+  constraints() {
+    return this.#request(
+      this.#brainUrl('/admin/constraints'),
+      { admin: true },
+    );
+  }
+
   putSignal(id, rule) {
     return this.#request(
       `${this.#brainUrl('/admin/signals')}/${encodeURIComponent(id)}`,

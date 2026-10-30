@@ -229,20 +229,27 @@ async function loadConfigForm() {
 
 /**
  * POST form values to /api/config, refresh status on success.
+ * llm_api_key is omitted from the payload when the field is blank so the
+ * server preserves the previously-stored key.
  */
 async function saveConfigForm() {
   configStatusArea.innerHTML = '';
   btnSaveConfig.disabled = true;
   try {
+    const payload = {
+      name: cfgName.value.trim(),
+      domain: cfgDomain.value.trim(),
+      llm_provider: cfgProvider.value,
+      llm_model: cfgModel.value.trim(),
+    };
+    // Only include the API key if the user actually typed something
+    const keyValue = cfgApiKey.value.trim();
+    if (keyValue) {
+      payload.llm_api_key = keyValue;
+    }
     await apiFetch('/api/config', {
       method: 'POST',
-      body: JSON.stringify({
-        name: cfgName.value.trim(),
-        domain: cfgDomain.value.trim(),
-        llm_provider: cfgProvider.value,
-        llm_api_key: cfgApiKey.value,
-        llm_model: cfgModel.value.trim(),
-      }),
+      body: JSON.stringify(payload),
     });
     configStatusArea.innerHTML = '<div class="badge badge-configured" style="margin-bottom:8px">✓ Configuration saved</div>';
     cfgApiKey.value = '';  // clear the key field after save
@@ -284,12 +291,9 @@ function renderBrainState(data, constraintsData) {
     return;
   }
 
-  // Build a connection count map: count how many synapses reference each fact id
-  // The facts listing doesn't return synapses directly, so we count from DEMO_SEED
-  // equivalent: we count how many times each id appears as src or dst in synapses
-  // Since this runs on the client and we don't have DEMO_SEED, we infer from
-  // fact type groupings: products have the most connections (they reference features+plans)
-  // Instead, count synapse mentions by scanning facts for any 'synapses' field
+  // Build a connection count map: count how many synapses reference each fact id.
+  // When the brain returns synapses embedded on a fact object we count those;
+  // otherwise the count stays 0 (we don't assume DEMO_SEED structure for custom seeds).
   const connCount = new Map();
   for (const f of factsArr) {
     const id = f.id ?? f.fact_id ?? '';
@@ -305,20 +309,32 @@ function renderBrainState(data, constraintsData) {
   }
 
   // Group facts by type
-  const groups = {
+  const KNOWN_GROUPS = {
     product:    { label: 'Products',  badge: 'product',    facts: [] },
     feature:    { label: 'Features',  badge: 'feature',    facts: [] },
     plan:       { label: 'Plans',     badge: 'plan',       facts: [] },
     faq:        { label: 'FAQs',      badge: 'faq',        facts: [] },
   };
+  // Catch-all map for custom types not in KNOWN_GROUPS
+  const customGroups = new Map(); // type → { label, badge, facts[] }
 
   for (const f of factsArr) {
     const t = (f.type ?? f.kind ?? '').toLowerCase();
-    if (groups[t]) {
-      groups[t].facts.push(f);
-    } else {
-      // catch-all – skip, will be shown under Rules if it's a constraint
+    if (KNOWN_GROUPS[t]) {
+      KNOWN_GROUPS[t].facts.push(f);
+    } else if (t) {
+      if (!customGroups.has(t)) {
+        const label = t.charAt(0).toUpperCase() + t.slice(1) + 's';
+        customGroups.set(t, { label, badge: t, facts: [] });
+      }
+      customGroups.get(t).facts.push(f);
     }
+  }
+
+  // Merge into a single ordered list: known types first, then custom
+  const groups = { ...KNOWN_GROUPS };
+  for (const [k, v] of customGroups) {
+    groups[k] = v;
   }
 
   const onFailLabel = { refuse: 'Block action', confirm: 'Require confirmation', drop: 'Silently drop' };
@@ -333,7 +349,7 @@ function renderBrainState(data, constraintsData) {
     for (const f of group.facts) {
       const id    = f.id ?? f.fact_id ?? '';
       const name  = escHtml(f.name ?? f.props?.name ?? f.props?.question ?? id);
-      const rawDesc = f.props?.description ?? f.props?.answer ?? '';
+      const rawDesc = f.description ?? f.props?.description ?? f.props?.answer ?? '';
       const desc  = escHtml(rawDesc.length > 120 ? rawDesc.slice(0, 117) + '…' : rawDesc);
       const conns = connCount.get(id) ?? 0;
       html += `
@@ -555,6 +571,14 @@ btnSeed.addEventListener('click', async () => {
     seedMsg.textContent = `✓ Seeded: ${s.facts ?? 0} facts, ${s.relationships ?? 0} relationships, ${s.rules ?? 0} rules`;
     brainState.prepend(seedMsg);
     setTimeout(() => seedMsg.remove(), 6000);
+
+    // Warn about any partial failures
+    const errs = Array.isArray(result.errors) ? result.errors : [];
+    if (errs.length > 0) {
+      const panelBody = document.querySelector('.panel-setup .panel-body');
+      const errSummary = errs.map(e => `${e.item}: ${e.error}`).join('\n');
+      showError(panelBody, `⚠ ${errs.length} item${errs.length !== 1 ? 's' : ''} failed to seed:\n${errSummary}`);
+    }
 
     loadBrainState();
   } catch (err) {

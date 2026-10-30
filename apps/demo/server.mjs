@@ -238,15 +238,31 @@ app.post('/api/brain/reset', async (req, res) => {
 app.get('/api/brain/state', async (req, res) => {
   const info = await brainClient.brainInfo();
   const factsResult = await brainClient.facts({ limit: 100 });
-  res.json({ info, facts: factsResult, constraints: DEMO_SEED.constraints.length });
+  let constraintsCount = 0;
+  try {
+    const cData = await brainClient.constraints();
+    const list = Array.isArray(cData) ? cData : Array.isArray(cData?.constraints) ? cData.constraints : [];
+    constraintsCount = list.length;
+  } catch {
+    // non-fatal
+  }
+  res.json({ info, facts: factsResult, constraints: constraintsCount });
 });
 
 /**
  * GET /api/brain/constraints
- * Returns full constraints array from DEMO_SEED so the frontend can render rule cards.
+ * Returns the live constraints currently stored in the brain.
+ * Falls back to an empty array (not DEMO_SEED) if the brain call fails.
  */
-app.get('/api/brain/constraints', (req, res) => {
-  res.json({ constraints: DEMO_SEED.constraints });
+app.get('/api/brain/constraints', async (req, res) => {
+  try {
+    const data = await brainClient.constraints();
+    // Brain may return { constraints: [...] } or an array directly
+    const list = Array.isArray(data) ? data : Array.isArray(data?.constraints) ? data.constraints : [];
+    res.json({ constraints: list });
+  } catch {
+    res.json({ constraints: [] });
+  }
 });
 
 /**
@@ -287,6 +303,7 @@ app.get('/api/config', async (req, res) => {
  * POST /api/config
  * Upserts brain config and re-wires chatHandler with the new API key.
  * Body: { name, domain, llm_provider, llm_api_key?, llm_model? }
+ * If llm_api_key is absent or empty string, the stored key is preserved.
  */
 app.post('/api/config', async (req, res) => {
   if (!requireMongo(res)) return;
@@ -300,16 +317,26 @@ app.post('/api/config', async (req, res) => {
   if (typeof llm_provider !== 'string' || !llm_provider.trim()) {
     return res.status(400).json({ error: 'llm_provider is required.', code: 'validation' });
   }
-  await saveConfig(db, {
+
+  // Build the config update — only include llm_api_key when the caller provides a non-empty value
+  const incoming = {
     brain_id: 'default',
     name: name.trim(),
     domain: domain.trim(),
     llm_provider: llm_provider.trim(),
-    llm_api_key: typeof llm_api_key === 'string' ? llm_api_key : '',
     llm_model: typeof llm_model === 'string' ? llm_model : '',
-  });
-  // Re-wire chat handler with the new API key immediately
-  currentAnthropicKey = typeof llm_api_key === 'string' ? llm_api_key : currentAnthropicKey;
+  };
+  const newKey = typeof llm_api_key === 'string' ? llm_api_key.trim() : '';
+  if (newKey) {
+    incoming.llm_api_key = newKey;
+  }
+  // If no new key supplied, preserve whatever is already stored (pass no llm_api_key field)
+  await saveConfig(db, incoming);
+
+  // Re-wire chat handler: use new key if provided, else keep currentAnthropicKey
+  if (newKey) {
+    currentAnthropicKey = newKey;
+  }
   wireUp(runtime.connectionFor('support-demo'), currentAnthropicKey);
   return res.json({ saved: true });
 });
