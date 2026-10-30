@@ -1,0 +1,206 @@
+{
+  "domain": "brunch-restaurants",
+  "facts": [
+    {
+      "id": "product:brunchit",
+      "type": "product",
+      "name": "Brunchit",
+      "description": "Cadena de restauración enfocada en comida real, pan artesano de masa madre y café de especialidad.",
+      "props": {
+        "category": "restaurant-chain",
+        "url": "https://brunchit.es/"
+      }
+    },
+    {
+      "id": "product:zenith",
+      "type": "product",
+      "name": "Zenith Brunch & Cocktails",
+      "description": "Concepto de estilo industrial y vanguardista con brunch ininterrumpido y coctelería.",
+      "props": {
+        "category": "restaurant-chain",
+        "url": "https://www.zenithcaffe.es/"
+      }
+    },
+    {
+      "id": "product:eatmytrip",
+      "type": "product",
+      "name": "EatMyTrip",
+      "description": "Restaurante especializado en brunch creativo internacional, obrador propio y café de especialidad.",
+      "props": {
+        "category": "restaurant-chain",
+        "url": "https://eatmytrip.com/"
+      }
+    },
+    {
+      "id": "product:brunch-and-cake",
+      "type": "product",
+      "name": "Brunch & Cake",
+      "description": "Propuesta gastronómica enfocada en ingredientes frescos, repostería casera y platos saludables.",
+      "props": {
+        "category": "restaurant-chain",
+        "url": "https://brunchandcake.com/"
+      }
+    },
+    {
+      "id": "feature:brunchit-chueca",
+      "type": "feature",
+      "name": "Brunchit Chueca",
+      "description": "Sucursal en Madrid frente al Mercado de San Antón con fachada floral icónica.",
+      "props": {
+        "address": "Calle Augusto Figueroa, 33, Madrid",
+        "phone": "+34 911 08 94 46",
+        "hours": "L-D: 09:00 - 16:00 (Cocina hasta 15:30)"
+      }
+    },
+    {
+      "id": "feature:brunchit-maria-de-molina",
+      "type": "feature",
+      "name": "Brunchit María de Molina",
+      "description": "Sucursal en el Barrio de Salamanca en un entorno corporativo y residencial.",
+      "props": {
+        "address": "Calle de María de Molina, 44, Madrid",
+        "hours": "L-D: 09:00 - 16:00"
+      }
+    },
+    {
+      "id": "feature:zenith-madrid-valverde",
+      "type": "feature",
+      "name": "Zenith Madrid – Valverde",
+      "description": "Sucursal en Malasaña con alta concentración de público joven y creativo.",
+      "props": {
+        "address": "Calle Valverde, 28, 28004 Madrid",
+        "phone": "+34 912 124 299",
+        "email": "madrid@zenithcaffe.es"
+      }
+    },
+    {
+      "id": "feature:eatmytrip-malasana",
+      "type": "feature",
+      "name": "EatMyTrip Malasaña",
+      "description": "Sucursal centrada en brunch y café de especialidad continuo.",
+      "props": {
+        "address": "Calle de Manuela Malasaña, 17, Madrid",
+        "hours": "09:00 - 16:30"
+      }
+    },
+    {
+      "id": "plan:menu-ejecutivo",
+      "type": "plan",
+      "name": "Menú Ejecutivo Semanal (Brunch & Cake)",
+      "description": "Entrada, plato principal y bebida disponible de lunes a viernes.",
+      "props": {
+        "price_eur": 14.90,
+        "availability": "weekdays"
+      }
+    },
+    {
+      "id": "plan:croque-madame",
+      "type": "plan",
+      "name": "Croque Madame (Brunch & Cake)",
+      "description": "Pan Challah artesanal, bacon, queso mozzarella, cheddar, crema de trufa y huevos al horno.",
+      "props": {
+        "price_eur": 14.50,
+        "category": "Plato Salado"
+      }
+    },
+    {
+      "id": "plan:next-level-avo-toast",
+      "type": "plan",
+      "name": "Next Level Avo Toast (Brunch & Cake)",
+      "description": "Pan de aceituna Kalamata, tomate, guacafeta, rosa de aguacate, coliflor encurtida y pipas.",
+      "props": {
+        "price_eur": 12.90,
+        "category": "Plato Salado"
+      }
+    },
+    {
+      "id": "plan:zumo-green-detox",
+      "type": "plan",
+      "name": "Zumo Green Detox (Brunch & Cake)",
+      "description": "Zumo verde funcional de kale, menta, jengibre, piña y manzana orgánica.",
+      "props": {
+        "price_eur": 7.90,
+        "category": "Bebidas y Zumos"
+      }
+    },
+    {
+      "id": "plan:shakshuka",
+      "type": "plan",
+      "name": "Shakshuka (Zenith)",
+      "description": "Guiso de pimientos y tomate con harissa, huevos al horno, coñac, yogur griego y tosta.",
+      "props": {
+        "price_eur": 11.00,
+        "vegan_price_eur": 12.00,
+        "category": "Plato Principal"
+      }
+    },
+    {
+      "id": "support:faq-reservas",
+      "type": "faq",
+      "name": "Política de reservas y tiempo de espera",
+      "description": "Información sobre el acceso a los locales en horas punta.",
+      "props": {
+        "question": "¿Se puede reservar mesa para el brunch en hora punta?",
+        "answer": "La mayoría de las cadenas operan bajo el formato walk-in (sin reserva previa). Durante fines de semana de 11:30 a 14:00 puede haber tiempos de espera de 30 a 45 minutos, aunque con alta rotación de mesas."
+      }
+    },
+    {
+      "id": "support:faq-dietas",
+      "type": "faq",
+      "name": "Opciones para necesidades dietéticas",
+      "description": "Disponibilidad de platos para dietas especiales.",
+      "props": {
+        "question": "¿Ofrecen opciones veganas, vegetarianas o sin gluten?",
+        "answer": "Sí, cuentan con opciones adaptadas como panes libres de gluten, proteínas veganas (tofu ahumado, chili jackfruit) y alternativas lácteas vegetales."
+      }
+    }
+  ],
+  "relationships": [
+    {
+      "from": "product:brunchit",
+      "rel": "includes",
+      "to": "feature:brunchit-chueca"
+    },
+    {
+      "from": "product:brunchit",
+      "rel": "includes",
+      "to": "feature:brunchit-maria-de-molina"
+    },
+    {
+      "from": "product:zenith",
+      "rel": "includes",
+      "to": "feature:zenith-madrid-valverde"
+    },
+    {
+      "from": "product:eatmytrip",
+      "rel": "includes",
+      "to": "feature:eatmytrip-malasana"
+    },
+    {
+      "from": "product:brunch-and-cake",
+      "rel": "offers",
+      "to": "plan:menu-ejecutivo"
+    },
+    {
+      "from": "product:brunch-and-cake",
+      "rel": "offers",
+      "to": "plan:croque-madame"
+    },
+    {
+      "from": "product:brunch-and-cake",
+      "rel": "offers",
+      "to": "plan:next-level-avo-toast"
+    },
+    {
+      "from": "product:brunch-and-cake",
+      "rel": "offers",
+      "to": "plan:zumo-green-detox"
+    },
+    {
+      "from": "product:zenith",
+      "rel": "offers",
+      "to": "plan:shakshuka"
+    }
+  ],
+  "rules": []
+}

@@ -138,13 +138,29 @@ export const KNOWLEDGE_TEMPLATE = {
     { from: 'product:example', rel: 'includes', to: 'feature:example' },
     { from: 'product:example', rel: 'offers', to: 'plan:example' },
   ],
+  // Rules are OPTIONAL. A rule is a hard gate (constraint), not descriptive text —
+  // put descriptive policy in an faq fact instead. Every rule needs a `check` plus
+  // the operands that check requires; a `check` with no operands will be rejected.
+  //
+  // Supported checks and their required operands:
+  //   membership: { values, allowed, expect: "in" | "not_in" }
+  //   compare:    { left, op: "=" | "!=" | "<" | "<=" | ">" | ">=", right }
+  //   count:      { set, min?, max? }
+  //   required:   { ref }
+  //   path:       { paths: [[rel,...],...], against, expect: "absent" | "present" | "all_in" }
+  //   scope:      { a, b, keys: [...] }
+  //
+  // Example below: an enterprise plan may only be offered after a contract is signed.
   rules: [
     {
-      id: 'constraint:example-rule',
-      name: 'Example Rule',
-      description: 'Describe when this rule applies.',
-      check: 'path_hits_record',
-      on_fail: 'refuse',
+      id: 'constraint:enterprise-requires-contract',
+      name: 'Enterprise requires a signed contract',
+      description: 'Only offer the enterprise plan when a signed contract is on record.',
+      check: 'membership',
+      values: 'subject.props.requires_contract',
+      allowed: [false],
+      expect: 'in',
+      on_fail: 'confirm',
     },
   ],
 };

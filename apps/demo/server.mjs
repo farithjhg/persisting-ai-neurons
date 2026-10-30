@@ -187,8 +187,17 @@ app.post('/api/brain/seed', async (req, res) => {
 
     // Seed rules
     if (Array.isArray(body.rules)) {
+      // Forward the check-kind operands the brain's constraint engine requires.
+      // A `check` with no operands (e.g. a bare `path_hits_record`) is rejected by
+      // the brain with HTTP 400 — descriptive policy belongs in an faq fact, not a rule.
+      const RULE_META = new Set(['id', 'check', 'on_fail', 'name', 'description']);
       for (const rule of body.rules) {
         try {
+          // Everything that isn't rule metadata is a check operand (paths, against,
+          // values, allowed, expect, left, op, right, set, min, max, ref, a, b, keys, record).
+          const operands = Object.fromEntries(
+            Object.entries(rule).filter(([k]) => !RULE_META.has(k)),
+          );
           await brainClient.putConstraint(rule.id, {
             shape: rule.check,
             on_fail: rule.on_fail ?? 'refuse',
@@ -196,6 +205,7 @@ app.post('/api/brain/seed', async (req, res) => {
             engine: 'constraint/v1',
             ...(rule.name ? { name: rule.name } : {}),
             ...(rule.description ? { description: rule.description } : {}),
+            ...operands,
           });
           seeded.rules++;
         } catch (err) {
