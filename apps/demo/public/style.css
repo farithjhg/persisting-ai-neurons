@@ -345,6 +345,47 @@ pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.
 }
 .claim-row.trusted { animation: celebrate 600ms ease; }
 
+/* ── Knowledge JSON Section ────────────────────────────────── */
+#knowledge-section {
+  margin-bottom: 16px;
+}
+
+.knowledge-actions {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.btn-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--paper);
+  font-weight: 500;
+  font-size: 14px;
+  font-family: inherit;
+  color: inherit;
+  text-decoration: none;
+  transition: background 120ms;
+  cursor: pointer;
+}
+.btn-link:hover { background: var(--tint); border-color: #aac4b2; text-decoration: none; }
+
+.validation-msg {
+  font-size: 12px;
+  padding: 4px 0;
+  min-height: 20px;
+}
+.validation-msg.valid   { color: var(--green); }
+.validation-msg.invalid { color: var(--red); }
+
 /* ── Error Notice ──────────────────────────────────────────── */
 .error-notice {
   color: var(--red);

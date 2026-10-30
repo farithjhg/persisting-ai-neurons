@@ -95,6 +95,60 @@ export const DEMO_SEED = {
   signals: [],
 };
 
+/**
+ * KNOWLEDGE_TEMPLATE — empty knowledge document users can fill in.
+ * Served at GET /api/brain/template.
+ */
+export const KNOWLEDGE_TEMPLATE = {
+  domain: 'your-domain',
+  facts: [
+    {
+      id: 'product:example',
+      type: 'product',
+      name: 'Example Product',
+      description: 'A short description of your product.',
+      props: { category: 'software' },
+    },
+    {
+      id: 'feature:example',
+      type: 'feature',
+      name: 'Example Feature',
+      description: 'A key feature of your product.',
+      props: { status: 'stable' },
+    },
+    {
+      id: 'plan:example',
+      type: 'plan',
+      name: 'Example Plan',
+      description: 'A pricing or service tier.',
+      props: { price_usd: 0, max_brains: 1 },
+    },
+    {
+      id: 'support:faq-example',
+      type: 'faq',
+      name: 'Example FAQ',
+      description: 'A frequently asked question.',
+      props: {
+        question: 'How do I get started?',
+        answer: 'Sign up at our website and follow the onboarding guide.',
+      },
+    },
+  ],
+  relationships: [
+    { from: 'product:example', rel: 'includes', to: 'feature:example' },
+    { from: 'product:example', rel: 'offers', to: 'plan:example' },
+  ],
+  rules: [
+    {
+      id: 'constraint:example-rule',
+      name: 'Example Rule',
+      description: 'Describe when this rule applies.',
+      check: 'path_hits_record',
+      on_fail: 'refuse',
+    },
+  ],
+};
+
 export const DEMO_TRUST_KEYS = [
   {
     key: 'support.refund',

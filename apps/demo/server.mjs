@@ -13,7 +13,7 @@ import { config as dotenv } from 'dotenv';
 import { createDemoRuntime } from '../console/demo-runtime.mjs';
 import BrainClient from './brain-client.mjs';
 import { createChatHandler } from './chat-handler.mjs';
-import { DEMO_SEED, DEMO_TRUST_KEYS } from './seed-data.mjs';
+import { DEMO_SEED, DEMO_TRUST_KEYS, KNOWLEDGE_TEMPLATE } from './seed-data.mjs';
 import { connectMongo, getConfig, saveConfig } from './mongo-config.mjs';
 
 // ── Load environment ──────────────────────────────────────────────────────────
@@ -71,28 +71,140 @@ app.use(express.json({ limit: '1mb' }));
 // ── Routes ────────────────────────────────────────────────────────────────────
 
 /**
+ * validateKnowledgeDoc(doc) — returns { valid: true } or { valid: false, message: string }.
+ */
+function validateKnowledgeDoc(doc) {
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) {
+    return { valid: false, message: 'Knowledge document must be a JSON object.' };
+  }
+  if (!Array.isArray(doc.facts) || doc.facts.length === 0) {
+    return { valid: false, message: '`facts` must be a non-empty array.' };
+  }
+  for (const fact of doc.facts) {
+    if (typeof fact.id !== 'string' || !fact.id.trim()) {
+      return { valid: false, message: 'Each fact must have a string `id`.' };
+    }
+    if (typeof fact.type !== 'string' || !fact.type.trim()) {
+      return { valid: false, message: `Fact "${fact.id}" must have a string \`type\`.` };
+    }
+  }
+  if (Array.isArray(doc.relationships)) {
+    for (const rel of doc.relationships) {
+      if (typeof rel.from !== 'string' || typeof rel.rel !== 'string' || typeof rel.to !== 'string') {
+        return { valid: false, message: 'Each relationship must have string `from`, `rel`, and `to` fields.' };
+      }
+    }
+  }
+  if (Array.isArray(doc.rules)) {
+    for (const rule of doc.rules) {
+      if (typeof rule.id !== 'string' || !rule.id.trim()) {
+        return { valid: false, message: 'Each rule must have a string `id`.' };
+      }
+      if (typeof rule.check !== 'string' || !rule.check.trim()) {
+        return { valid: false, message: `Rule "${rule.id}" must have a string \`check\`.` };
+      }
+    }
+  }
+  return { valid: true };
+}
+
+/**
+ * GET /api/brain/template
+ * Returns a template knowledge document the user can fill in and POST to /api/brain/seed.
+ */
+app.get('/api/brain/template', (req, res) => {
+  res.json(KNOWLEDGE_TEMPLATE);
+});
+
+/**
  * POST /api/brain/seed
- * Seeds facts, synapses, constraints, and trust keys into the brain.
+ * Seeds facts, synapses/relationships, constraints/rules, and trust keys into the brain.
+ * Accepts an optional JSON body with a knowledge document ({ facts, relationships, rules }).
+ * Falls back to DEMO_SEED when no facts array is provided.
  */
 app.post('/api/brain/seed', async (req, res) => {
-  let factsCount = 0;
-  let constraintsCount = 0;
+  const body = req.body ?? {};
+  const useKnowledgeDoc = Array.isArray(body.facts);
 
-  for (const fact of DEMO_SEED.facts) {
-    await brainClient.putFact(fact.id, fact.type, fact.props);
-    factsCount++;
+  const seeded = { facts: 0, relationships: 0, rules: 0 };
+  const errors = [];
+
+  if (useKnowledgeDoc) {
+    const validation = validateKnowledgeDoc(body);
+    if (!validation.valid) {
+      return res.status(400).json({ error: validation.message, code: 'validation' });
+    }
+
+    // Seed facts
+    for (const fact of body.facts) {
+      try {
+        await brainClient.putFact(fact.id, fact.type, fact.props ?? {});
+        seeded.facts++;
+      } catch (err) {
+        errors.push({ item: fact.id, error: err.message ?? String(err) });
+      }
+    }
+
+    // Seed relationships
+    if (Array.isArray(body.relationships)) {
+      for (const rel of body.relationships) {
+        try {
+          await brainClient.putSynapse(rel.from, rel.rel, rel.to);
+          seeded.relationships++;
+        } catch (err) {
+          errors.push({ item: `${rel.from} → ${rel.to}`, error: err.message ?? String(err) });
+        }
+      }
+    }
+
+    // Seed rules
+    if (Array.isArray(body.rules)) {
+      for (const rule of body.rules) {
+        try {
+          await brainClient.putConstraint(rule.id, {
+            shape: rule.check,
+            on_fail: rule.on_fail ?? 'refuse',
+            owner: 'usecase:support-demo',
+            engine: 'constraint/v1',
+            ...(rule.name ? { name: rule.name } : {}),
+            ...(rule.description ? { description: rule.description } : {}),
+          });
+          seeded.rules++;
+        } catch (err) {
+          errors.push({ item: rule.id, error: err.message ?? String(err) });
+        }
+      }
+    }
+  } else {
+    // Fallback: DEMO_SEED (backwards compat)
+    for (const fact of DEMO_SEED.facts) {
+      try {
+        await brainClient.putFact(fact.id, fact.type, fact.props);
+        seeded.facts++;
+      } catch (err) {
+        errors.push({ item: fact.id, error: err.message ?? String(err) });
+      }
+    }
+    for (const syn of DEMO_SEED.synapses) {
+      try {
+        await brainClient.putSynapse(syn.src, syn.rel, syn.dst);
+        seeded.relationships++;
+      } catch (err) {
+        errors.push({ item: `${syn.src} → ${syn.dst}`, error: err.message ?? String(err) });
+      }
+    }
+    for (const constraint of DEMO_SEED.constraints) {
+      const { id, ...rule } = constraint;
+      try {
+        await brainClient.putConstraint(id, rule);
+        seeded.rules++;
+      } catch (err) {
+        errors.push({ item: id, error: err.message ?? String(err) });
+      }
+    }
   }
 
-  for (const syn of DEMO_SEED.synapses) {
-    await brainClient.putSynapse(syn.src, syn.rel, syn.dst);
-  }
-
-  for (const constraint of DEMO_SEED.constraints) {
-    const { id, ...rule } = constraint;
-    await brainClient.putConstraint(id, rule);
-    constraintsCount++;
-  }
-
+  // Always seed DEMO_TRUST_KEYS regardless of mode
   for (const trustKey of DEMO_TRUST_KEYS) {
     try {
       await brainClient.declareTrustKey(trustKey.key, {
@@ -106,7 +218,7 @@ app.post('/api/brain/seed', async (req, res) => {
     }
   }
 
-  res.json({ seeded: true, facts_count: factsCount, constraints_count: constraintsCount });
+  res.json({ seeded, errors });
 });
 
 /**

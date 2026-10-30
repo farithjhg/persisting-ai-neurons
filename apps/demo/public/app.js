@@ -22,6 +22,12 @@ const configPanel = document.getElementById('config-panel');
 const configBadge = document.getElementById('config-badge');
 const configStatusArea = document.getElementById('config-status-area');
 
+// Knowledge JSON refs
+const knowledgeJson     = document.getElementById('knowledge-json');
+const jsonValidationMsg = document.getElementById('json-validation-msg');
+const btnUploadJson     = document.getElementById('btn-upload-json');
+const fileInput         = document.getElementById('file-input');
+
 // Config form fields
 const cfgName    = document.getElementById('cfg-name');
 const cfgDomain  = document.getElementById('cfg-domain');
@@ -92,6 +98,73 @@ function showError(container, message) {
   setTimeout(() => el.remove(), 8000);
 }
 
+// ── Knowledge JSON Validation & Upload ───────────────────────
+
+/**
+ * Parse and validate a knowledge JSON string.
+ * Returns { valid: boolean, message: string }.
+ */
+function validateJson(text) {
+  if (!text || !text.trim()) return { valid: false, message: '' };
+  let doc;
+  try {
+    doc = JSON.parse(text);
+  } catch (e) {
+    return { valid: false, message: `Invalid JSON: ${e.message}` };
+  }
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) {
+    return { valid: false, message: 'Document must be a JSON object.' };
+  }
+  if (!Array.isArray(doc.facts) || doc.facts.length === 0) {
+    return { valid: false, message: 'Document must have a non-empty `facts` array.' };
+  }
+  for (const fact of doc.facts) {
+    if (typeof fact.id !== 'string' || !fact.id.trim()) {
+      return { valid: false, message: 'Each fact must have a string `id`.' };
+    }
+    if (typeof fact.type !== 'string' || !fact.type.trim()) {
+      return { valid: false, message: `Fact "${fact.id}" must have a string \`type\`.` };
+    }
+  }
+  return { valid: true, message: `Valid knowledge document — ${doc.facts.length} fact${doc.facts.length !== 1 ? 's' : ''}` };
+}
+
+function applyValidationResult({ valid, message }) {
+  if (!message) {
+    jsonValidationMsg.textContent = '';
+    jsonValidationMsg.className = 'validation-msg';
+    return;
+  }
+  jsonValidationMsg.textContent = message;
+  jsonValidationMsg.className = `validation-msg ${valid ? 'valid' : 'invalid'}`;
+}
+
+// Debounced validation on textarea input
+let _validationTimer = null;
+knowledgeJson.addEventListener('input', () => {
+  clearTimeout(_validationTimer);
+  _validationTimer = setTimeout(() => {
+    applyValidationResult(validateJson(knowledgeJson.value));
+  }, 500);
+});
+
+// File upload: button click opens file picker
+btnUploadJson.addEventListener('click', () => fileInput.click());
+
+// File upload: read file, populate textarea, validate immediately
+fileInput.addEventListener('change', () => {
+  const file = fileInput.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = (e) => {
+    knowledgeJson.value = e.target.result;
+    applyValidationResult(validateJson(knowledgeJson.value));
+  };
+  reader.readAsText(file);
+  // Reset so the same file can be re-uploaded
+  fileInput.value = '';
+});
+
 // ── Config (Panel 1) ─────────────────────────────────────────
 
 /**
@@ -127,6 +200,8 @@ function toggleConfigPanel(show) {
   const showConfig = show !== undefined ? show : configPanel.style.display === 'none';
   configPanel.style.display = showConfig ? '' : 'none';
   brainState.style.display  = showConfig ? 'none' : '';
+  const knowledgeSection = document.getElementById('knowledge-section');
+  if (knowledgeSection) knowledgeSection.style.display = showConfig ? 'none' : '';
   btnConfigTab.textContent  = showConfig ? '✕ Close' : '⚙️ Configure';
   if (showConfig) {
     loadConfigForm();
@@ -257,7 +332,7 @@ function renderBrainState(data, constraintsData) {
     html += `<h3 class="fact-group-header">${escHtml(group.label)}</h3>`;
     for (const f of group.facts) {
       const id    = f.id ?? f.fact_id ?? '';
-      const name  = escHtml(f.props?.name ?? f.props?.question ?? id);
+      const name  = escHtml(f.name ?? f.props?.name ?? f.props?.question ?? id);
       const rawDesc = f.props?.description ?? f.props?.answer ?? '';
       const desc  = escHtml(rawDesc.length > 120 ? rawDesc.slice(0, 117) + '…' : rawDesc);
       const conns = connCount.get(id) ?? 0;
@@ -449,12 +524,38 @@ btnSeed.addEventListener('click', async () => {
     return;
   }
   btnSeed.disabled = true;
+
+  // Determine body: if the user has typed/uploaded a valid knowledge doc, send it;
+  // otherwise send empty {} to fall back to DEMO_SEED
+  const jsonText = knowledgeJson.value.trim();
+  let bodyPayload = '{}';
+  if (jsonText) {
+    const validation = validateJson(jsonText);
+    if (!validation.valid) {
+      applyValidationResult(validation);
+      showError(document.querySelector('.panel-setup .panel-body'), 'Fix JSON errors before seeding.');
+      btnSeed.disabled = !configured;
+      return;
+    }
+    bodyPayload = jsonText;
+  }
+
   try {
-    const result = await apiFetch('/api/brain/seed', { method: 'POST', body: '{}' });
+    const result = await apiFetch('/api/brain/seed', { method: 'POST', body: bodyPayload });
     seeded = true;
     btnSend.disabled = false;
     chatStatus.textContent = '✓ Brain seeded';
     chatStatus.className   = 'badge';
+
+    // Show seeded counts in a success message
+    const s = result.seeded ?? {};
+    const seedMsg = document.createElement('div');
+    seedMsg.className = 'badge badge-configured';
+    seedMsg.style.cssText = 'margin-bottom:8px; display:block;';
+    seedMsg.textContent = `✓ Seeded: ${s.facts ?? 0} facts, ${s.relationships ?? 0} relationships, ${s.rules ?? 0} rules`;
+    brainState.prepend(seedMsg);
+    setTimeout(() => seedMsg.remove(), 6000);
+
     loadBrainState();
   } catch (err) {
     showError(document.querySelector('.panel-setup .panel-body'), `Seed error: ${err.message}`);

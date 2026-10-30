@@ -47,6 +47,19 @@
           <p class="muted">Brain not yet seeded.</p>
         </div>
 
+        <!-- Knowledge JSON section (above seed toolbar, inside brain-state view) -->
+        <div id="knowledge-section">
+          <h3>Knowledge JSON</h3>
+          <p class="muted" style="font-size:12px; margin:4px 0 8px;">Paste or upload a JSON knowledge document to seed the brain with your own data. Download the template to get started.</p>
+          <div class="knowledge-actions">
+            <button id="btn-upload-json">📂 Upload JSON file</button>
+            <a id="link-download-template" class="btn-link" href="/api/brain/template" download="knowledge-template.json">⬇ Download template</a>
+          </div>
+          <input type="file" id="file-input" accept=".json" style="display:none" />
+          <textarea id="knowledge-json" rows="10" placeholder="Paste your knowledge JSON here, or upload a file…"></textarea>
+          <div id="json-validation-msg" class="validation-msg"></div>
+        </div>
+
         <!-- Config form (hidden until ⚙️ Configure is clicked) -->
         <div id="config-panel" style="display:none">
           <div id="config-status-area"></div>
