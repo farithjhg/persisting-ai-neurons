@@ -3,7 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "start": "tsx server.mjs"
   },
@@ -15,5 +17,9 @@
     "lucide": "^0.468.0",
     "@fontsource/ibm-plex-sans": "^5.2.7",
     "@fontsource/ibm-plex-mono": "^5.2.7"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true,
+    "fsevents@2.3.3": true
   }
 }

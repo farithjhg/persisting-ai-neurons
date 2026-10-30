@@ -111,6 +111,14 @@ app.get('/api/brain/state', async (req, res) => {
 });
 
 /**
+ * GET /api/brain/constraints
+ * Returns full constraints array from DEMO_SEED so the frontend can render rule cards.
+ */
+app.get('/api/brain/constraints', (req, res) => {
+  res.json({ constraints: DEMO_SEED.constraints });
+});
+
+/**
  * POST /api/chat
  * Main chat endpoint. Body: { message, episode_id? }
  */

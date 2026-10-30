@@ -82,15 +82,18 @@ function showError(container, message) {
 // ── Brain State (Panel 1) ────────────────────────────────────
 async function loadBrainState() {
   try {
-    const data = await apiFetch('/api/brain/state');
-    renderBrainState(data);
+    const [data, constraintsData] = await Promise.all([
+      apiFetch('/api/brain/state'),
+      apiFetch('/api/brain/constraints'),
+    ]);
+    renderBrainState(data, constraintsData);
   } catch (err) {
     // Non-fatal – brain may not be seeded yet
     brainState.innerHTML = '<p class="muted">Brain not yet seeded.</p>';
   }
 }
 
-function renderBrainState(data) {
+function renderBrainState(data, constraintsData) {
   // /api/brain/state returns { info, facts: { facts: [...], total: N }, constraints: N }
   const factsArr = Array.isArray(data.facts)
     ? data.facts
@@ -106,32 +109,98 @@ function renderBrainState(data) {
     return;
   }
 
-  let html = `
-    <div class="brain-state-info">
-      <div class="brain-fact-row">
-        <span>Facts loaded</span>
-        <code>${factsArr.length}</code>
-      </div>
-      <div class="brain-fact-row">
-        <span>Constraints</span>
-        <code>${constraintsCount}</code>
-      </div>`;
-
-  if (factsArr.length > 0) {
-    html += '<div style="margin-top:12px"><h3>Facts</h3></div>';
-    for (const f of factsArr) {
-      const id   = escHtml(f.id ?? f.fact_id ?? '?');
-      const type = escHtml(f.type ?? f.kind ?? '');
-      const name = escHtml(f.props?.name ?? f.name ?? '');
-      html += `
-        <div class="brain-fact-row">
-          <code>${id}</code>
-          <span style="color:var(--muted);font-size:11px">${type}${name ? ' · ' + name : ''}</span>
-        </div>`;
+  // Build a connection count map: count how many synapses reference each fact id
+  // The facts listing doesn't return synapses directly, so we count from DEMO_SEED
+  // equivalent: we count how many times each id appears as src or dst in synapses
+  // Since this runs on the client and we don't have DEMO_SEED, we infer from
+  // fact type groupings: products have the most connections (they reference features+plans)
+  // Instead, count synapse mentions by scanning facts for any 'synapses' field
+  const connCount = new Map();
+  for (const f of factsArr) {
+    const id = f.id ?? f.fact_id ?? '';
+    if (!connCount.has(id)) connCount.set(id, 0);
+    // If the brain returns synapses on the fact itself
+    if (Array.isArray(f.synapses)) {
+      for (const syn of f.synapses) {
+        const dst = syn.dst ?? syn.target ?? syn.to ?? '';
+        if (dst) connCount.set(dst, (connCount.get(dst) ?? 0) + 1);
+        connCount.set(id, (connCount.get(id) ?? 0) + 1);
+      }
     }
   }
 
-  html += '</div>';
+  // Group facts by type
+  const groups = {
+    product:    { label: 'Products',  badge: 'product',    facts: [] },
+    feature:    { label: 'Features',  badge: 'feature',    facts: [] },
+    plan:       { label: 'Plans',     badge: 'plan',       facts: [] },
+    faq:        { label: 'FAQs',      badge: 'faq',        facts: [] },
+  };
+
+  for (const f of factsArr) {
+    const t = (f.type ?? f.kind ?? '').toLowerCase();
+    if (groups[t]) {
+      groups[t].facts.push(f);
+    } else {
+      // catch-all – skip, will be shown under Rules if it's a constraint
+    }
+  }
+
+  const onFailLabel = { refuse: 'Block action', confirm: 'Require confirmation', drop: 'Silently drop' };
+
+  let html = '';
+
+  // Render each type group
+  for (const [, group] of Object.entries(groups)) {
+    if (group.facts.length === 0) continue;
+    html += `<div class="fact-group">`;
+    html += `<h3 class="fact-group-header">${escHtml(group.label)}</h3>`;
+    for (const f of group.facts) {
+      const id    = f.id ?? f.fact_id ?? '';
+      const name  = escHtml(f.props?.name ?? f.props?.question ?? id);
+      const rawDesc = f.props?.description ?? f.props?.answer ?? '';
+      const desc  = escHtml(rawDesc.length > 120 ? rawDesc.slice(0, 117) + '…' : rawDesc);
+      const conns = connCount.get(id) ?? 0;
+      html += `
+        <div class="fact-card">
+          <div class="fact-card-header">
+            <span class="fact-card-name">${name}</span>
+            <span class="type-badge type-badge-${escHtml(group.badge)}">${escHtml(group.badge)}</span>
+          </div>
+          <div class="fact-card-meta">${conns} connection${conns !== 1 ? 's' : ''}</div>
+          ${desc ? `<div class="fact-card-desc">${desc}</div>` : ''}
+        </div>`;
+    }
+    html += `</div>`;
+  }
+
+  // Rules section from constraintsData
+  const constraintsList = Array.isArray(constraintsData?.constraints) ? constraintsData.constraints : [];
+  if (constraintsList.length > 0) {
+    html += `<div class="fact-group">`;
+    html += `<h3 class="fact-group-header">Rules</h3>`;
+    for (const c of constraintsList) {
+      const rawId  = c.id ?? '';
+      const name   = escHtml(rawId.replace(/^constraint:/, '').replace(/-/g, ' '));
+      const action = escHtml(onFailLabel[c.on_fail] ?? c.on_fail ?? '');
+      html += `
+        <div class="fact-card">
+          <div class="fact-card-header">
+            <span class="fact-card-name">${name}</span>
+            <span class="type-badge type-badge-constraint">rule</span>
+          </div>
+          ${action ? `<div class="fact-card-meta">${action}</div>` : ''}
+        </div>`;
+    }
+    html += `</div>`;
+  } else if (constraintsCount > 0) {
+    // Fallback: just show count if no full list available
+    html += `<div class="fact-group">`;
+    html += `<h3 class="fact-group-header">Rules</h3>`;
+    html += `<div class="fact-card"><div class="fact-card-header"><span class="fact-card-name">${constraintsCount} constraint${constraintsCount !== 1 ? 's' : ''} active</span><span class="type-badge type-badge-constraint">rule</span></div></div>`;
+    html += `</div>`;
+  }
+
   brainState.innerHTML = html;
 }
 
