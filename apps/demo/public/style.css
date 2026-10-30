@@ -240,6 +240,8 @@ pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.
 .badge-configured   { background: var(--tint); color: var(--green); }
 .badge-unconfigured { background: #fff2d9; color: var(--amber); }
 
+#config-badge { margin-bottom: 10px; min-height: 24px; }
+
 /* ── Chat Panel ────────────────────────────────────────────── */
 .panel-chat {
   display: flex;

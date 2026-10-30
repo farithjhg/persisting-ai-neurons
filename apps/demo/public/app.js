@@ -6,16 +6,29 @@
 // ── State ────────────────────────────────────────────────────
 let seeded = false;
 let sending = false;
+let configured = false;
 
 // ── DOM refs ─────────────────────────────────────────────────
 const btnSeed   = document.getElementById('btn-seed');
 const btnReset  = document.getElementById('btn-reset');
 const btnSend   = document.getElementById('btn-send');
+const btnConfigTab = document.getElementById('btn-config-tab');
 const msgInput  = document.getElementById('msg-input');
 const messagesEl = document.getElementById('messages');
 const brainState = document.getElementById('brain-state');
 const trustFeed  = document.getElementById('trust-feed');
 const chatStatus = document.getElementById('chat-status');
+const configPanel = document.getElementById('config-panel');
+const configBadge = document.getElementById('config-badge');
+const configStatusArea = document.getElementById('config-status-area');
+
+// Config form fields
+const cfgName    = document.getElementById('cfg-name');
+const cfgDomain  = document.getElementById('cfg-domain');
+const cfgProvider = document.getElementById('cfg-provider');
+const cfgApiKey  = document.getElementById('cfg-api-key');
+const cfgModel   = document.getElementById('cfg-model');
+const btnSaveConfig = document.getElementById('btn-save-config');
 
 const statTotal   = document.getElementById('stat-total');
 const statBrain   = document.getElementById('stat-brain');
@@ -77,6 +90,93 @@ function showError(container, message) {
   container.appendChild(el);
   // auto-remove after 8s
   setTimeout(() => el.remove(), 8000);
+}
+
+// ── Config (Panel 1) ─────────────────────────────────────────
+
+/**
+ * Fetch /api/config/status, update the config badge and seed button state.
+ */
+async function loadConfigStatus() {
+  try {
+    const status = await apiFetch('/api/config/status');
+    if (status.status === 'configured' && status.has_api_key) {
+      configured = true;
+      configBadge.innerHTML = '<span class="badge badge-configured">⚙️ Configured ✓</span>';
+    } else if (status.status === 'unavailable') {
+      configured = false;
+      configBadge.innerHTML = '<span class="badge muted">⚠️ MongoDB not connected</span>';
+    } else {
+      configured = false;
+      configBadge.innerHTML = '<span class="badge badge-unconfigured">⚠️ Setup required</span>';
+    }
+    // Disable seed button until configured
+    btnSeed.disabled = !configured;
+  } catch {
+    configured = false;
+    configBadge.innerHTML = '<span class="badge muted">Config unavailable</span>';
+    btnSeed.disabled = true;
+  }
+}
+
+/**
+ * Toggle between brain-state view and config-panel.
+ * @param {boolean} [show]  — true = show config; false = show brain state; omit = toggle
+ */
+function toggleConfigPanel(show) {
+  const showConfig = show !== undefined ? show : configPanel.style.display === 'none';
+  configPanel.style.display = showConfig ? '' : 'none';
+  brainState.style.display  = showConfig ? 'none' : '';
+  btnConfigTab.textContent  = showConfig ? '✕ Close' : '⚙️ Configure';
+  if (showConfig) {
+    loadConfigForm();
+  }
+}
+
+/**
+ * Fetch /api/config and pre-populate form fields (never populates API key field).
+ */
+async function loadConfigForm() {
+  try {
+    const config = await apiFetch('/api/config');
+    cfgName.value     = config.name ?? '';
+    cfgDomain.value   = config.domain ?? '';
+    cfgProvider.value = config.llm_provider ?? 'anthropic';
+    cfgModel.value    = config.llm_model ?? '';
+    // cfgApiKey intentionally left blank for security
+  } catch (err) {
+    // 404 is expected when no config saved yet — silently ignore
+    if (!err.message.startsWith('404')) {
+      configStatusArea.innerHTML = `<div class="error-notice">Could not load config: ${escHtml(err.message)}</div>`;
+    }
+  }
+}
+
+/**
+ * POST form values to /api/config, refresh status on success.
+ */
+async function saveConfigForm() {
+  configStatusArea.innerHTML = '';
+  btnSaveConfig.disabled = true;
+  try {
+    await apiFetch('/api/config', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: cfgName.value.trim(),
+        domain: cfgDomain.value.trim(),
+        llm_provider: cfgProvider.value,
+        llm_api_key: cfgApiKey.value,
+        llm_model: cfgModel.value.trim(),
+      }),
+    });
+    configStatusArea.innerHTML = '<div class="badge badge-configured" style="margin-bottom:8px">✓ Configuration saved</div>';
+    cfgApiKey.value = '';  // clear the key field after save
+    await loadConfigStatus();
+  } catch (err) {
+    configStatusArea.innerHTML = `<div class="error-notice">Save failed: ${escHtml(err.message)}</div>`;
+  } finally {
+    btnSaveConfig.disabled = false;
+  }
 }
 
 // ── Brain State (Panel 1) ────────────────────────────────────
@@ -340,7 +440,14 @@ async function handleFeedback(btn) {
 
 // ── Event Listeners ──────────────────────────────────────────
 
+btnConfigTab.addEventListener('click', () => toggleConfigPanel());
+btnSaveConfig.addEventListener('click', saveConfigForm);
+
 btnSeed.addEventListener('click', async () => {
+  if (!configured) {
+    showError(document.querySelector('.panel-setup .panel-body'), 'Save your configuration before seeding');
+    return;
+  }
   btnSeed.disabled = true;
   try {
     const result = await apiFetch('/api/brain/seed', { method: 'POST', body: '{}' });
@@ -352,7 +459,7 @@ btnSeed.addEventListener('click', async () => {
   } catch (err) {
     showError(document.querySelector('.panel-setup .panel-body'), `Seed error: ${err.message}`);
   } finally {
-    btnSeed.disabled = false;
+    btnSeed.disabled = !configured;
   }
 });
 
@@ -393,6 +500,7 @@ messagesEl.addEventListener('click', (e) => {
 
 // ── Init ─────────────────────────────────────────────────────
 document.addEventListener('DOMContentLoaded', () => {
+  loadConfigStatus();
   loadBrainState();
   loadStats();
   loadTrust();

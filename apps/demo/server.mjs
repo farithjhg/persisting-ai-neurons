@@ -14,6 +14,7 @@ import { createDemoRuntime } from '../console/demo-runtime.mjs';
 import BrainClient from './brain-client.mjs';
 import { createChatHandler } from './chat-handler.mjs';
 import { DEMO_SEED, DEMO_TRUST_KEYS } from './seed-data.mjs';
+import { connectMongo, getConfig, saveConfig } from './mongo-config.mjs';
 
 // ── Load environment ──────────────────────────────────────────────────────────
 
@@ -27,18 +28,36 @@ const port = Number(process.env.DEMO_PORT ?? 5174);
 let runtime = null;
 let brainClient = null;
 let chatHandler = null;
+let currentAnthropicKey = process.env.ANTHROPIC_API_KEY;
 
 /**
  * Wire up BrainClient and ChatHandler from a connection object.
  * @param {{ base_url: string, brain: string, token: string, adminToken: string }} conn
+ * @param {string} [anthropicKey]  — optional override; falls back to currentAnthropicKey
  */
-function wireUp(conn) {
+function wireUp(conn, anthropicKey) {
+  if (anthropicKey !== undefined) currentAnthropicKey = anthropicKey;
   brainClient = new BrainClient(conn.base_url, conn.brain, conn.token, conn.adminToken);
-  chatHandler = createChatHandler({ connection: conn, anthropicKey: process.env.ANTHROPIC_API_KEY });
+  chatHandler = createChatHandler({ connection: conn, anthropicKey: currentAnthropicKey });
   chatHandler.setBrainClient(brainClient);
 }
 
+/**
+ * Return false and send a 503 response when MongoDB is unavailable.
+ * @param {import('express').Response} res
+ * @returns {boolean}
+ */
+function requireMongo(res) {
+  if (!mongoConnected || !db) {
+    res.status(503).json({ error: 'MongoDB not configured.', code: 'mongo_unavailable' });
+    return false;
+  }
+  return true;
+}
+
 // ── Bootstrap ─────────────────────────────────────────────────────────────────
+
+const { db, connected: mongoConnected } = await connectMongo();
 
 runtime = await createDemoRuntime();
 wireUp(runtime.connectionFor('support-demo'));
@@ -116,6 +135,71 @@ app.get('/api/brain/state', async (req, res) => {
  */
 app.get('/api/brain/constraints', (req, res) => {
   res.json({ constraints: DEMO_SEED.constraints });
+});
+
+/**
+ * GET /api/config/status
+ * Returns MongoDB + brain config status. Never includes llm_api_key.
+ */
+app.get('/api/config/status', async (req, res) => {
+  if (!mongoConnected) {
+    return res.json({ status: 'unavailable', message: 'MongoDB not connected' });
+  }
+  const config = await getConfig(db);
+  return res.json({
+    status: config ? 'configured' : 'unconfigured',
+    has_api_key: !!(config?.llm_api_key),
+    name: config?.name ?? null,
+    domain: config?.domain ?? null,
+    llm_provider: config?.llm_provider ?? null,
+    llm_model: config?.llm_model ?? null,
+  });
+});
+
+/**
+ * GET /api/config
+ * Returns the full brain config (minus llm_api_key).
+ */
+app.get('/api/config', async (req, res) => {
+  if (!requireMongo(res)) return;
+  const config = await getConfig(db);
+  if (!config) {
+    return res.status(404).json({ error: 'No config found.', code: 'not_found' });
+  }
+  // Omit llm_api_key and MongoDB _id from the response
+  const { llm_api_key: _key, _id, ...safeConfig } = config;
+  return res.json(safeConfig);
+});
+
+/**
+ * POST /api/config
+ * Upserts brain config and re-wires chatHandler with the new API key.
+ * Body: { name, domain, llm_provider, llm_api_key?, llm_model? }
+ */
+app.post('/api/config', async (req, res) => {
+  if (!requireMongo(res)) return;
+  const { name, domain, llm_provider, llm_api_key, llm_model } = req.body ?? {};
+  if (typeof name !== 'string' || !name.trim()) {
+    return res.status(400).json({ error: 'name is required.', code: 'validation' });
+  }
+  if (typeof domain !== 'string' || !domain.trim()) {
+    return res.status(400).json({ error: 'domain is required.', code: 'validation' });
+  }
+  if (typeof llm_provider !== 'string' || !llm_provider.trim()) {
+    return res.status(400).json({ error: 'llm_provider is required.', code: 'validation' });
+  }
+  await saveConfig(db, {
+    brain_id: 'default',
+    name: name.trim(),
+    domain: domain.trim(),
+    llm_provider: llm_provider.trim(),
+    llm_api_key: typeof llm_api_key === 'string' ? llm_api_key : '',
+    llm_model: typeof llm_model === 'string' ? llm_model : '',
+  });
+  // Re-wire chat handler with the new API key immediately
+  currentAnthropicKey = typeof llm_api_key === 'string' ? llm_api_key : currentAnthropicKey;
+  wireUp(runtime.connectionFor('support-demo'), currentAnthropicKey);
+  return res.json({ saved: true });
 });
 
 /**

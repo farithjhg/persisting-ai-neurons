@@ -34,13 +34,50 @@
       <div class="panel-header">
         <h2>🧠 Brain Setup</h2>
         <div class="toolbar">
+          <button id="btn-config-tab">⚙️ Configure</button>
           <button id="btn-seed" class="primary">Seed Brain</button>
           <button id="btn-reset">Reset</button>
         </div>
       </div>
       <div class="panel-body">
+        <div id="config-badge"></div>
+
+        <!-- Brain state view (default) -->
         <div id="brain-state">
           <p class="muted">Brain not yet seeded.</p>
+        </div>
+
+        <!-- Config form (hidden until ⚙️ Configure is clicked) -->
+        <div id="config-panel" style="display:none">
+          <div id="config-status-area"></div>
+          <form id="config-form" style="margin-top:12px; display:grid; gap:12px;">
+            <div>
+              <label for="cfg-name">Brain Name</label>
+              <input id="cfg-name" type="text" placeholder="My Support Brain" />
+            </div>
+            <div>
+              <label for="cfg-domain">Domain</label>
+              <input id="cfg-domain" type="text" placeholder="support" />
+            </div>
+            <div>
+              <label for="cfg-provider">LLM Provider</label>
+              <select id="cfg-provider">
+                <option value="anthropic">Anthropic</option>
+                <option value="openai">OpenAI</option>
+              </select>
+            </div>
+            <div>
+              <label for="cfg-api-key">LLM API Key</label>
+              <input id="cfg-api-key" type="password" placeholder="sk-ant-…" autocomplete="off" />
+            </div>
+            <div>
+              <label for="cfg-model">Model</label>
+              <input id="cfg-model" type="text" placeholder="claude-haiku-5-5" />
+            </div>
+            <div>
+              <button id="btn-save-config" type="button" class="primary">Save Configuration</button>
+            </div>
+          </form>
         </div>
       </div>
     </section>
