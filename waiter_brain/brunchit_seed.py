@@ -8,7 +8,7 @@ against it unchanged. Standard library only; no model is ever called.
 
 import json
 
-from .graph import FACT
+from .graph import EPISODIC, FACT
 from .restaurant import _seed_tables
 
 # Bump when this loader's emitted shape changes; a brain already seeded at this
@@ -90,3 +90,74 @@ def seed_from_json(graph, path_or_dict, *, restaurant_id="restaurant:main"):
         _seed_tables(graph)
 
     return True
+
+
+def reseed_from_json(graph, path_or_dict, *, restaurant_id="restaurant:main"):
+    """Apply an updated menu to a brain that is already seeded, in place.
+
+    The restaurant can change its menu between shifts. Re-seeding:
+
+    * updates changed FACT props on dishes that still exist (price, description, ...),
+      via :meth:`Graph.set_props`, so a price question reflects the new figure at once;
+    * leaves the LEARNED layer alone, so pairings guests taught the Brain for surviving
+      dishes are preserved (only the FACT priors are touched);
+    * retires dishes that are no longer on the menu: a dish with no visit history is
+      deleted outright, one referenced by past visits is retired (unlinked from the menu
+      and flagged ``retired``) so it no longer produces answers but episodic memory stays
+      intact.
+
+    Protected allergen relations are never undone. Returns the set of retired item ids.
+    """
+    data = _load(path_or_dict)
+    items = data.get("items", {})
+    pairings = data.get("pairings", {})
+    new_ids = {item_id(key) for key in items}
+    retired = set()
+
+    with graph.lock:
+        # Update / add items (FACT props and FACT pairing priors only).
+        for key, spec in items.items():
+            iid = item_id(key)
+            props = dict(name=spec["name"], category=spec["category"], kind=spec.get("kind"),
+                         price=spec["price_eur"], description=spec.get("description", ""),
+                         aliases=list(spec.get("aliases", [])))
+            if graph.node(iid) is None:
+                graph.add_node(iid, "item", FACT, **props)
+                graph.add_edge(restaurant_id, "serves", iid, FACT)
+                for ing in spec.get("ingredients", []):
+                    graph.add_edge(iid, "contains", f"ingredient:{ing}", FACT)
+                for a in spec.get("direct_allergens", []):
+                    graph.add_edge(iid, "has_allergen", f"allergen:{a}", FACT)
+            else:
+                graph.set_props(iid, **props)  # changed facts (e.g. a new price) land now
+
+        # Refresh FACT pairing priors for surviving dishes (LEARNED edges are untouched).
+        for dish, drinks in pairings.items():
+            if dish.startswith("_"):
+                continue
+            for drink, weight in drinks.items():
+                src, dst = item_id(dish), item_id(drink)
+                if graph.node(src) is not None and graph.node(dst) is not None:
+                    graph.add_edge(src, "pairs_with", dst, FACT, weight=weight)
+
+        # Retire dishes that left the menu.
+        for node in list(graph.find(type="item", layer=FACT)):
+            if node.id in new_ids:
+                continue
+            _retire_item(graph, node.id, restaurant_id)
+            retired.add(node.id)
+
+    return retired
+
+
+def _retire_item(graph, iid, restaurant_id):
+    """Remove a dish from the menu. Delete it when nothing episodic depends on it;
+    otherwise unlink it from the menu and flag it ``retired`` (its history is kept)."""
+    incident = graph.out(iid) + graph.inn(iid)
+    has_history = any(e.layer == EPISODIC for e in incident)
+    if has_history:
+        graph.set_props(iid, retired=True)
+        if graph.edge(restaurant_id, "serves", iid, FACT) is not None:
+            graph.delete_edge(restaurant_id, "serves", iid, FACT)
+    else:
+        graph.delete_node(iid, cascade=True)

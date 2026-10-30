@@ -24,7 +24,9 @@ from neurons.graph import FACT, LEARNED, Graph
 from . import safety
 from .brunchit_seed import seed_from_json
 from .graph import EPISODIC
+from .nlu import _any, normalize
 from .privacy import mask
+from .recommender import rank
 from .restaurant import KNOWLEDGE_VERSION, RESTAURANT_ID
 from .waiter import Waiter
 
@@ -38,6 +40,18 @@ CONFIDENCE = 1.0
 _SAFETY_INTENTS = frozenset({"ask_allergens", "declare_allergy", "no_allergies", "confirm_allergies"})
 _FLOW_INTENTS = frozenset({"greet", "order", "accept", "reject", "skip", "pay", "ask_bill",
                            "feedback", "call_staff", "ask_menu", "recommend"})
+
+# A live-state question asks about something only the running business knows right now
+# (is my order ready, how long, where is my table in the queue). No amount of learning
+# can answer it from static neurons, so it is always handed off to the host's live data
+# -- a MISS with ``live_state_required`` -- never served from FACT or LEARNED. The match
+# is on words a guest uses about their in-flight order, in English and Spanish.
+_LIVE_STATE_PHRASES = (
+    "ready", "how long", "how much longer", "still coming", "on its way", "where is",
+    "status of my order", "my order yet", "coming yet",
+    "lista", "listo", "esta lista", "cuanto falta", "cuanto tarda", "cuanto queda",
+    "ya viene", "ya esta", "en camino", "mi comida", "mi pedido", "mi plato",
+)
 
 
 @dataclass
@@ -59,6 +73,8 @@ class Consult:
     llm_calls: int = 0
     context_slice: dict = None
     live_state_required: bool = False
+    vetoed: dict = None             # allergen-guard: {item_id: {allergen_id: [source names]}}
+    safe_alternatives: list = None  # allergen-guard: item ids safe for this table, best first
 
 
 def brunchit_consult(seed_path_or_dict, *, resolver=None, understander=None, clock=None):
@@ -105,13 +121,24 @@ class ConsultSession:
         self._turns[vid] = self._turns.get(vid, 0) + 1
         masked = mask(text)
         intent = self.waiter.nlu.understand(masked, context=self.waiter._context(vid))
-        plan = self._classify(vid, intent)
+        plan = self._classify(vid, masked, intent)
+
+        # A live-state question is a structural hand-off to the host's live data, not an
+        # LLM text guess and never a stored/learned answer: the Waiter does not act on it
+        # (that would advance the visit), and the resolver is not called.
+        if plan["reason"] == "live-state":
+            return Consult("MISS", None, "live-state", vid, llm_calls=0,
+                           context_slice=self._context_slice(vid, plan["items"]),
+                           live_state_required=True)
+
         reply = self.waiter.handle(vid, text)
 
         if plan["outcome"] == "HIT":
             self._hits[vid] = self._hits.get(vid, 0) + 1
-            return Consult("HIT", reply.text, plan["reason"], vid, llm_calls=0,
-                           context_slice=None, live_state_required=False)
+            answer = plan.get("answer", reply.text)
+            return Consult("HIT", answer, plan["reason"], vid, llm_calls=0,
+                           context_slice=None, live_state_required=False,
+                           vetoed=plan.get("vetoed"), safe_alternatives=plan.get("safe_alternatives"))
 
         # MISS: build the compressed context slice and ask the host resolver.
         slice_ = self._context_slice(vid, plan["items"])
@@ -126,14 +153,18 @@ class ConsultSession:
 
     # -------------------------------------------------------------- classify
 
-    def _classify(self, vid, intent):
+    def _classify(self, vid, text, intent):
         """Decide HIT vs MISS for a turn from its understood intent, deterministically."""
+        # A live-state question is time-sensitive business state, never a learned fact.
+        if self._is_live_state(text):
+            return {"outcome": "MISS", "reason": "live-state",
+                    "items": [i for i, _ in intent.items]}
         name = intent.name
         if name in _SAFETY_INTENTS:
             # The allergen guard answers from FACT only; never the LLM.
-            return {"outcome": "HIT", "reason": "allergen-guard"}
+            return self._classify_allergen(vid, intent)
         if name == "describe":
-            return self._classify_describe(vid, intent)
+            return self._classify_describe(vid, text, intent)
         if name == "unknown":
             return {"outcome": "MISS", "reason": "ungrounded",
                     "question": intent.text, "items": [i for i, _ in intent.items]}
@@ -142,10 +173,44 @@ class ConsultSession:
         return {"outcome": "MISS", "reason": "ungrounded",
                 "question": intent.text, "items": [i for i, _ in intent.items]}
 
-    def _classify_describe(self, vid, intent):
-        """A dish question. If it names a main and a drink it is a pairing question,
-        a HIT once the Brain has learned that pairing above the confidence line; any
-        other dish question is a free-text attribute the static menu cannot ground."""
+    def _classify_allergen(self, vid, intent):
+        """An allergen decision, always served from the FACT-only guard (0 LLM). When a
+        dish is named, attach the veto path (allergen -> sources) and the safe
+        alternatives in that dish's category, so the host can see the decision is grounded."""
+        plan = {"outcome": "HIT", "reason": "allergen-guard"}
+        allergies = self._allergies(vid)
+        if not intent.items or not allergies:
+            return plan
+        vetoed = {}
+        categories = []
+        for iid, _ in intent.items:
+            bad = safety.conflicts(self.g, iid, allergies)
+            if bad:
+                vetoed[iid] = {a: list(src) for a, src in bad.items()}
+            cat = self._category(iid)
+            if cat and cat not in categories:
+                categories.append(cat)
+        if vetoed:
+            plan["vetoed"] = vetoed
+            # Safe, offerable items for this table in the categories the guest asked about.
+            alts = []
+            for cat in categories:
+                alts += [s.item for s in rank(self.g, None, cat, allergens=allergies)]
+            # If nothing in those categories is safe (e.g. no gluten-free main exists),
+            # fall back to what the table *can* be served: safe drinks.
+            if not alts:
+                alts = [s.item for s in rank(self.g, None, "drink", allergens=allergies)]
+            plan["safe_alternatives"] = alts
+        return plan
+
+    def _classify_describe(self, vid, text, intent):
+        """A dish question. A price question is a menu FACT (a HIT). If it names a main
+        and a drink it is a pairing question, a HIT once the Brain has learned that
+        pairing above the confidence line; any other dish question is a free-text
+        attribute the static menu cannot ground."""
+        if self._is_price_question(text) and len(intent.items) == 1:
+            return {"outcome": "HIT", "reason": "menu-fact",
+                    "answer": self._price_answer(intent.items[0][0])}
         mains = [i for i, _ in intent.items if self._category(i) in ("main", "starter")]
         drinks = [i for i, _ in intent.items if self._category(i) == "drink"]
         if len(mains) == 1 and len(drinks) == 1:
@@ -157,6 +222,22 @@ class ConsultSession:
                     "learn_pairing": (main, drink)}
         return {"outcome": "MISS", "reason": "ungrounded",
                 "question": intent.text, "items": [i for i, _ in intent.items]}
+
+    @staticmethod
+    def _is_live_state(text):
+        return _any(normalize(text), _LIVE_STATE_PHRASES)
+
+    @staticmethod
+    def _is_price_question(text):
+        return _any(normalize(text), ("how much", "price", "cost", "costs", "cuesta",
+                                      "cuestan", "precio", "vale", "cuanto es"))
+
+    def _price_answer(self, item_id):
+        p = self.g.node(item_id).props
+        return f"The {p['name']} is \u20ac{p['price']:.2f}."
+
+    def _allergies(self, vid):
+        return [e.dst for e in self.g.out(vid, "declares_allergy")]
 
     def _pairing_score(self, main, drink):
         return (self.g.effective_weight(main, "pairs_with", drink, FACT)
