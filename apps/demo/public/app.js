@@ -291,21 +291,20 @@ function renderBrainState(data, constraintsData) {
     return;
   }
 
-  // Build a connection count map: count how many synapses reference each fact id.
-  // When the brain returns synapses embedded on a fact object we count those;
-  // otherwise the count stays 0 (we don't assume DEMO_SEED structure for custom seeds).
+  // Build a connection count map from the edge list returned by /api/brain/state.
+  // A fact counts as connected when it is the source OR the target of an edge,
+  // so increment both endpoints. Initialise every known fact id to 0.
   const connCount = new Map();
   for (const f of factsArr) {
     const id = f.id ?? f.fact_id ?? '';
-    if (!connCount.has(id)) connCount.set(id, 0);
-    // If the brain returns synapses on the fact itself
-    if (Array.isArray(f.synapses)) {
-      for (const syn of f.synapses) {
-        const dst = syn.dst ?? syn.target ?? syn.to ?? '';
-        if (dst) connCount.set(dst, (connCount.get(dst) ?? 0) + 1);
-        connCount.set(id, (connCount.get(id) ?? 0) + 1);
-      }
-    }
+    if (id && !connCount.has(id)) connCount.set(id, 0);
+  }
+  const synapses = Array.isArray(data.synapses) ? data.synapses : [];
+  for (const syn of synapses) {
+    const src = syn.src ?? syn.source ?? syn.from ?? '';
+    const dst = syn.dst ?? syn.target ?? syn.to ?? '';
+    if (src) connCount.set(src, (connCount.get(src) ?? 0) + 1);
+    if (dst) connCount.set(dst, (connCount.get(dst) ?? 0) + 1);
   }
 
   // Group facts by type

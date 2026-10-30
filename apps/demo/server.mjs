@@ -33,13 +33,34 @@ let currentAnthropicKey = process.env.ANTHROPIC_API_KEY;
 /**
  * Wire up BrainClient and ChatHandler from a connection object.
  * @param {{ base_url: string, brain: string, token: string, adminToken: string }} conn
- * @param {string} [anthropicKey]  — optional override; falls back to currentAnthropicKey
+ * @param {{ anthropicKey?: string, llmModel?: string, brainName?: string, brainDomain?: string }} [cfg]
  */
-function wireUp(conn, anthropicKey) {
+function wireUp(conn, cfg = {}) {
+  const { anthropicKey, llmModel, brainName, brainDomain } = cfg;
   if (anthropicKey !== undefined) currentAnthropicKey = anthropicKey;
   brainClient = new BrainClient(conn.base_url, conn.brain, conn.token, conn.adminToken);
-  chatHandler = createChatHandler({ connection: conn, anthropicKey: currentAnthropicKey });
+  chatHandler = createChatHandler({
+    connection: conn,
+    anthropicKey: currentAnthropicKey,
+    llmModel,
+    brainName,
+    brainDomain,
+  });
   chatHandler.setBrainClient(brainClient);
+}
+
+/**
+ * Read the stored brain config from MongoDB (name, domain, llm_model, llm_api_key)
+ * and (re)wire the brain client + chat handler with those values. When no config
+ * exists, defaults apply: default model literal and a generic system prompt.
+ */
+async function rewireFromConfig() {
+  const config = mongoConnected && db ? await getConfig(db) : null;
+  const llmModel = config?.llm_model || '';
+  const brainName = config?.name || '';
+  const brainDomain = config?.domain || '';
+  const anthropicKey = config?.llm_api_key || currentAnthropicKey;
+  wireUp(runtime.connectionFor('support-demo'), { anthropicKey, llmModel, brainName, brainDomain });
 }
 
 /**
@@ -60,7 +81,7 @@ function requireMongo(res) {
 const { db, connected: mongoConnected } = await connectMongo();
 
 runtime = await createDemoRuntime();
-wireUp(runtime.connectionFor('support-demo'));
+await rewireFromConfig();
 
 // ── Express app ───────────────────────────────────────────────────────────────
 
@@ -138,7 +159,14 @@ app.post('/api/brain/seed', async (req, res) => {
     // Seed facts
     for (const fact of body.facts) {
       try {
-        await brainClient.putFact(fact.id, fact.type, fact.props ?? {});
+        // Fold top-level name/description into props so they persist in the
+        // brain (which stores type+props only). Explicit props win on collision.
+        const props = {
+          ...(fact.name ? { name: fact.name } : {}),
+          ...(fact.description ? { description: fact.description } : {}),
+          ...(fact.props ?? {}),
+        };
+        await brainClient.putFact(fact.id, fact.type, props);
         seeded.facts++;
       } catch (err) {
         errors.push({ item: fact.id, error: err.message ?? String(err) });
@@ -226,8 +254,8 @@ app.post('/api/brain/seed', async (req, res) => {
  * Resets the support-demo brain (new empty brain, fresh tokens).
  */
 app.post('/api/brain/reset', async (req, res) => {
-  const conn = await runtime.reset('support-demo');
-  wireUp(conn);
+  await runtime.reset('support-demo');
+  await rewireFromConfig();
   res.json({ reset: true });
 });
 
@@ -246,7 +274,46 @@ app.get('/api/brain/state', async (req, res) => {
   } catch {
     // non-fatal
   }
-  res.json({ info, facts: factsResult, constraints: constraintsCount });
+
+  // Build the synapse/edge list so the UI can count connections per fact.
+  // facts() carries no embedded synapses, so read each fact's FACT edges via
+  // GET /admin/facts/{id} ({ out:[{rel,dst}], in:[{src,rel}] }) and flatten
+  // them into { src, rel, dst } entries (deduped). Non-fatal: on failure we
+  // return an empty list and the UI simply shows 0 connections.
+  const synapses = [];
+  try {
+    const factList = Array.isArray(factsResult?.facts)
+      ? factsResult.facts
+      : Array.isArray(factsResult)
+        ? factsResult
+        : [];
+    const seenEdges = new Set();
+    const details = await Promise.all(
+      factList.map(f => {
+        const id = f.id ?? f.fact_id;
+        return id ? brainClient.fact(id).catch(() => null) : null;
+      }),
+    );
+    for (let i = 0; i < factList.length; i++) {
+      const id = factList[i].id ?? factList[i].fact_id;
+      const detail = details[i];
+      if (!id || !detail) continue;
+      for (const edge of (detail.out ?? [])) {
+        const dst = edge.dst;
+        const rel = edge.rel;
+        if (!dst) continue;
+        const key = `${id}|${rel}|${dst}`;
+        if (!seenEdges.has(key)) {
+          seenEdges.add(key);
+          synapses.push({ src: id, rel, dst });
+        }
+      }
+    }
+  } catch {
+    // non-fatal — leave synapses empty
+  }
+
+  res.json({ info, facts: factsResult, constraints: constraintsCount, synapses });
 });
 
 /**
@@ -337,7 +404,8 @@ app.post('/api/config', async (req, res) => {
   if (newKey) {
     currentAnthropicKey = newKey;
   }
-  wireUp(runtime.connectionFor('support-demo'), currentAnthropicKey);
+  // Re-read the stored config (name/domain/model/key) and rewire from it.
+  await rewireFromConfig();
   return res.json({ saved: true });
 });
 
