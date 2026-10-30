@@ -1,0 +1,38 @@
+{
+  "id": "FEAT-003",
+  "type": "docs",
+  "description": "Fix documentation drift across five files: stale test counts in README.md, constraint enforcement status in docs/CONSTRAINT_CONTRACT.md and neurons/CHANGELOG.md and neurons/README.md, missing /query route in neurons/README.md, and R24/R26 table rows in docs/DESIGN_AUDIT.md. Independent of FEAT-001 and FEAT-002; must run after them only to confirm the final test count.",
+  "status": "completed",
+  "steps": [
+    "1. Run `python -m pytest tests/ --co -q 2>/dev/null | tail -1` from the worktree to confirm test count (should be 762 or higher after FEATs 001 and 002 added tests).",
+
+    "2. Read README.md in full. Make exactly these four substitutions (search for the exact current text): (a) `python3 -m unittest discover -s tests -t tests    # 540 tests` → replace '540 tests' with the actual collected count from step 1 (e.g. '762 tests'). (b) `python3 -m unittest discover -s tests/brain -t tests  # the 179 brain-only tests` → replace '179 brain-only tests' with the actual count from `python -m pytest tests/brain/ --co -q 2>/dev/null | tail -1` (should be 349 or higher). (c) Line starting 'Every scenario below is checked by an automated test' with '390 tests' → replace '390 tests' with the same total count as (a). (d) Line in the project layout section: `540 tests; tests/brain/ are the 179 brain-only ones` → replace both numbers with the current counts.",
+
+    "3. Read docs/CONSTRAINT_CONTRACT.md in full. Find the Status paragraph at the top (lines 3-8). Replace the sentence 'with `enforced` saying what the engine evaluates: `path` with `expect: absent` (v0.1.0's `path_hits_record`), and nothing else yet.' with 'with `enforced: true` for all seven shapes (`path`, `path_hits_record`, `membership`, `compare`, `count`, `required`, `scope`). All shapes are evaluated by the engine.' Also replace the overall status label 'the form is built, the engine is proposed' with 'the form is built and all seven shapes are enforced'.",
+
+    "4. Read neurons/CHANGELOG.md in full. Find the 0.3.0 entry text: '`path_hits_record` and `path`/`absent` are evaluated as before; the other kinds are stored and listed with `enforced: False` and take part in no veto until a later release evaluates them.' Replace with: 'All seven constraint shapes (`path_hits_record`, `path`, `membership`, `compare`, `count`, `required`, `scope`) are evaluated by the constraint engine; every constraint that is fully specified carries `enforced: true`.'",
+
+    "5. Read neurons/README.md in full. Find the paragraph around line 232-234: 'This engine evaluates `path_hits_record` and `path`/`absent` exactly as 0.2.0 evaluates `path_hits_record`; every other kind is stored and listed with `enforced: False` and takes part in no veto or re-check until a later release evaluates it.' Replace with: 'This engine evaluates all seven constraint shapes: `path_hits_record`, `path` (with `absent`, `present`, or `all_in`), `membership`, `compare`, `count`, `required`, and `scope`. Every fully-specified constraint carries `enforced: true`.'",
+
+    "6. In neurons/README.md, find the example print comment: `# allergens True, categories False`. Update to: `# allergens True, categories True`.",
+
+    "7. In neurons/README.md, find the routes table. Locate the row for `POST /v1/brains/{brain}/episodes/{id}/close` (the last episode operation row) or the row just before the admin routes. Add a new row for the query route between the episode routes and the admin routes: | `POST` | `/v1/brains/{brain}/query` | Execute a deterministic graph query; returns `{\"items\": [...]}` |",
+
+    "8. Read docs/DESIGN_AUDIT.md in full. Locate the summary table. Find the exact rows with PARTIAL (count 7, listing R24) and MISSING (count 1, listing R26). Update: move R24 out of PARTIAL into IMPLEMENTED; move R26 out of MISSING into IMPLEMENTED. Adjust the counts (IMPLEMENTED count goes up by 2, PARTIAL count goes down by 1, MISSING count goes to 0). Keep every other row and number exactly as-is."
+  ],
+  "acceptance_criteria": [
+    "README.md test counts match the actual pytest --co -q output: no stale 540/179/390 numbers remain",
+    "docs/CONSTRAINT_CONTRACT.md status says all seven shapes are enforced",
+    "neurons/CHANGELOG.md 0.3.0 entry no longer says other kinds are stored with enforced: False",
+    "neurons/README.md no longer says other kinds are stored with enforced: False; example comment updated",
+    "neurons/README.md routes table includes POST /v1/brains/{brain}/query",
+    "docs/DESIGN_AUDIT.md summary table shows R24 and R26 as IMPLEMENTED with updated counts",
+    "All 762+ tests still pass (no accidental code change)"
+  ],
+  "verification": [
+    "python -m pytest tests/ -x -q",
+    "grep -r '540 tests\\|179 brain\\|390 tests\\|enforced: False\\|visit history' /Volumes/SSD_FARITH/actual-developments/dev-testing/agentic-ai-projects/persisting-ai-neurons/.worktrees/priority-fixes/README.md /Volumes/SSD_FARITH/actual-developments/dev-testing/agentic-ai-projects/persisting-ai-neurons/.worktrees/priority-fixes/neurons/README.md /Volumes/SSD_FARITH/actual-developments/dev-testing/agentic-ai-projects/persisting-ai-neurons/.worktrees/priority-fixes/neurons/CHANGELOG.md /Volumes/SSD_FARITH/actual-developments/dev-testing/agentic-ai-projects/persisting-ai-neurons/.worktrees/priority-fixes/docs/CONSTRAINT_CONTRACT.md || echo 'Clean: no stale strings'"
+  ],
+  "blocked_reason": null,
+  "findings": ""
+}

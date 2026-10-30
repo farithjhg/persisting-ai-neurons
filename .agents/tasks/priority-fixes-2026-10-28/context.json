@@ -1,0 +1,33 @@
+{
+  "project_type": "Python brain library (neurons/) + waiter_brain use case + HTTP/MCP servers + tests",
+  "language": "Python (standard library only for the neurons/ package; no external runtime deps)",
+  "build_system": "No build step. pip install -r requirements.txt for dev tools (python-dotenv, anthropic). Tests run directly with pytest.",
+  "test_framework": "pytest (also works with python -m unittest discover -s tests -t tests)",
+  "build_command": "n/a (no compilation)",
+  "test_command": "python -m pytest tests/ -x -q",
+  "verification_instructions": "Run `python -m pytest tests/ -x -q` from the worktree root at /Volumes/SSD_FARITH/actual-developments/dev-testing/agentic-ai-projects/persisting-ai-neurons/.worktrees/priority-fixes. All 762+ tests must pass after each FEAT. The worktree is on a branch; commit locally after each FEAT, never push.",
+  "snapshot_or_generated_files": null,
+  "environment_constraints": "Work ONLY in the worktree at /Volumes/SSD_FARITH/actual-developments/dev-testing/agentic-ai-projects/persisting-ai-neurons/.worktrees/priority-fixes — never in the main checkout. Commit locally; never push.",
+  "contribution_requirements": "Standard library only in neurons/. No new external dependencies. Tests live in tests/brain/ for pure library tests, tests/server/ for HTTP tests, tests/ root for waiter integration tests.",
+  "key_patterns": "neurons/episodes.py: violations() returns list of {constraint, reason} dicts; Vetoed exception has item+reason; EpisodeBrain.suggest/commit/record call violations(). neurons/graph.py: Graph.__init__ takes log/clock/half_life_days; delete_node raises ProtectedError or ReferencedError. neurons/trust.py: _accepts() sums per-subject E4 weights; pure functions replayed by evaluate(). neurons/server.py: Api._library() maps exceptions to HTTP codes; _respond() in make_handler() selects credential and calls _authorize(). Tests import from neurons.* directly; waiter tests import from waiter_brain.*.",
+  "relevant_files": [
+    "neurons/episodes.py",
+    "neurons/graph.py",
+    "neurons/trust.py",
+    "neurons/server.py",
+    "waiter_brain/waiter.py",
+    "tests/brain/test_episodes.py",
+    "tests/brain/test_graph.py",
+    "tests/brain/test_trust.py",
+    "tests/server/test_auth.py",
+    "tests/server/test_routes.py",
+    "tests/server/support.py",
+    "tests/test_crud.py",
+    "README.md",
+    "docs/CONSTRAINT_CONTRACT.md",
+    "neurons/CHANGELOG.md",
+    "neurons/README.md",
+    "docs/DESIGN_AUDIT.md"
+  ],
+  "directory_structure": "neurons/ (library: graph.py, episodes.py, trust.py, server.py, store.py, mcp.py, knowledge.py, query.py, privacy.py, CHANGELOG.md, README.md); waiter_brain/ (use case: waiter.py, safety.py, restaurant.py, consolidation.py, orchestrator.py, server.py, graph.py re-exports); tests/brain/ (349 generic brain tests); tests/server/ (185 HTTP/trust tests); tests/ root (waiter integration, 762 total); docs/ (CONSTRAINT_CONTRACT.md, DESIGN_AUDIT.md, BRAIN_SERVER_DESIGN.md, ...); README.md (root)"
+}

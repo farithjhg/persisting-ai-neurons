@@ -1,0 +1,34 @@
+{
+  "verdict": "CHANGES_REQUESTED",
+  "summary": "All five FEAT requirements are implemented and 782 tests pass, but FEAT-003 missed one file: the neurons/episodes.py module docstring still says the non-path constraint shapes 'are declared, stored and listed with their fields, but this engine does not evaluate them: constraints says so with enforced: False'. This directly contradicts _enforced_by (added in FEAT-001) which returns True for fully-specified rules of all seven shapes, and contradicts every external doc that FEAT-003 updated. Two minor issues: the NoTokenConfiguredTest method name 'test_every_route_is_forbidden_health_included' iterates NON_HEALTH_ROUTES (not ROUTES), making its name a false statement; and the new query route row in neurons/README.md uses an inconsistent table format (full path, blank body column).",
+  "findings": [
+    {
+      "id": "stale-episodes-docstring",
+      "severity": "blocking",
+      "confidence": "confirmed",
+      "file": "neurons/episodes.py",
+      "lines": "7-10",
+      "description": "Module docstring says the non-path constraint shapes 'are declared, stored and listed with their fields, but this engine does not evaluate them: constraints says so with enforced: False'. After FEAT-001, _enforced_by returns True for fully-specified membership/compare/count/required/scope rules. The docstring contradicts the implementation and all external documentation updated by FEAT-003.",
+      "action": "Update the docstring bullet to match: all seven shapes are evaluated when fully specified; enforced: True for qualifying rules."
+    },
+    {
+      "id": "stale-test-name",
+      "severity": "minor",
+      "confidence": "confirmed",
+      "file": "tests/server/test_auth.py",
+      "lines": "40-42",
+      "description": "test_every_route_is_forbidden_health_included iterates NON_HEALTH_ROUTES which excludes health. The test behavior is correct but the name misleads readers into thinking health is covered as forbidden.",
+      "action": "Rename to test_every_non_health_route_is_forbidden."
+    },
+    {
+      "id": "query-route-table-format",
+      "severity": "minor",
+      "confidence": "confirmed",
+      "file": "neurons/README.md",
+      "lines": "435",
+      "description": "New query route row uses a full path in the method column and leaves the body column blank, inconsistent with every other row in the routes table.",
+      "action": "Normalize to match the abbreviated path style and document the accepted body fields (or '{}' if no required fields)."
+    }
+  ],
+  "reviewDoc": ".agents/tasks/priority-fixes-2026-10-28/2026-10-28-120000-review.md"
+}

@@ -1,0 +1,24 @@
+{
+  "project_type": "Node.js/Express 5 standalone web app (BaaS Demo), living inside a monorepo alongside apps/console/",
+  "language": "JavaScript/ESM (Node 22+), with tsx for direct TypeScript imports from clients/typescript/",
+  "build_system": "npm workspaces NOT used — the demo is an independent package. No compile step: tsx runs .mjs directly. npm install + npm start suffices.",
+  "test_framework": "None declared for the demo app. Manual curl smoke-tests only (see verification checklist in plan.md).",
+  "build_command": "cd /Volumes/SSD_FARITH/actual-developments/dev-testing/agentic-ai-projects/persisting-ai-neurons/.worktrees/baas-demo/apps/demo && npm install",
+  "test_command": "npm start — then run the curl checklist from plan.md",
+  "verification_instructions": "1) npm install from apps/demo/. 2) npm start — must print {\"listening\":\"http://127.0.0.1:5174\"} within 15s. 3) curl smoke tests in plan.md §Verification Checklist.",
+  "snapshot_or_generated_files": null,
+  "environment_constraints": "ANTHROPIC_API_KEY is in /Volumes/SSD_FARITH/actual-developments/dev-testing/agentic-ai-projects/persisting-ai-neurons/.env — server.mjs must load it with dotenv absolute path. The demo spawns a Python brain subprocess via demo-runtime.mjs; Python venv must be at repo root .venv/bin/python. Do NOT import from apps/console/node_modules/ — apps/demo/ has its own node_modules after npm install. The console app (apps/console/) uses port 5173; the demo must use 5174 (or DEMO_PORT env var) to avoid collision.",
+  "contribution_requirements": "All files must be written into /Volumes/SSD_FARITH/actual-developments/dev-testing/agentic-ai-projects/persisting-ai-neurons/.worktrees/baas-demo/apps/demo/ — never the main worktree at /Volumes/SSD_FARITH/actual-developments/dev-testing/agentic-ai-projects/persisting-ai-neurons/apps/. Commit on the baas-demo branch; never push.",
+  "key_patterns": "1) demo-runtime.mjs is imported as '../../console/demo-runtime.mjs' from apps/demo/server.mjs — the relative path resolves to apps/console/demo-runtime.mjs in the worktree. 2) The brain HTTP API is accessed via Authorization: Bearer <token> on every route including /v1/health. 3) Trust answer uses POST /v1/brains/{brain}/trust/answer with body {subject, key} — returns {decision, text}; 'trusted' = serve from brain, 'miss'/'unknown' = call LLM. 4) Trust capture uses POST .../trust/capture with {key, conditions:{}, answer, origin:'model', subject, event_id}. 5) E4 feedback uses POST .../trust/evidence with {id: claim_id, kind:'E4', outcome:'accept'|'reject', event_id, subject}. 6) Brain query uses POST .../query with QuerySpec {start:{text}, select:'nodes', limit:10}. 7) Admin routes use adminToken; brain routes use token. 8) Express 5 handles async errors from async handlers automatically. 9) Font/icon assets served from node_modules via express.static.",
+  "relevant_files": [
+    "/Volumes/SSD_FARITH/actual-developments/dev-testing/agentic-ai-projects/persisting-ai-neurons/.worktrees/baas-demo/apps/console/demo-runtime.mjs",
+    "/Volumes/SSD_FARITH/actual-developments/dev-testing/agentic-ai-projects/persisting-ai-neurons/.worktrees/baas-demo/apps/console/server.mjs",
+    "/Volumes/SSD_FARITH/actual-developments/dev-testing/agentic-ai-projects/persisting-ai-neurons/.worktrees/baas-demo/apps/console/live-chat.mjs",
+    "/Volumes/SSD_FARITH/actual-developments/dev-testing/agentic-ai-projects/persisting-ai-neurons/.worktrees/baas-demo/apps/console/public/style.css",
+    "/Volumes/SSD_FARITH/actual-developments/dev-testing/agentic-ai-projects/persisting-ai-neurons/.worktrees/baas-demo/clients/typescript/src/index.ts",
+    "/Volumes/SSD_FARITH/actual-developments/dev-testing/agentic-ai-projects/persisting-ai-neurons/.worktrees/baas-demo/neurons/server.py",
+    "/Volumes/SSD_FARITH/actual-developments/dev-testing/agentic-ai-projects/persisting-ai-neurons/.worktrees/baas-demo/neurons/trust.py",
+    "/Volumes/SSD_FARITH/actual-developments/dev-testing/agentic-ai-projects/persisting-ai-neurons/.agents/tasks/baas-demo-2026-10-28/plan.md"
+  ],
+  "directory_structure": "worktree root: /Volumes/SSD_FARITH/actual-developments/dev-testing/agentic-ai-projects/persisting-ai-neurons/.worktrees/baas-demo/ | apps/console/ = reference implementation (DO NOT modify) | apps/demo/ = NEW demo app (all writes go here) | clients/typescript/src/index.ts = TypeScript BrainClient (used by console; demo uses its own brain-client.mjs) | neurons/ = Python brain library + HTTP server | .env = repo root env file with ANTHROPIC_API_KEY"
+}

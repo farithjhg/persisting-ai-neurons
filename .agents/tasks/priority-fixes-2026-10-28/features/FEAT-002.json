@@ -1,0 +1,45 @@
+{
+  "id": "FEAT-002",
+  "type": "refactor",
+  "description": "Remove waiter-domain hardcoding from neurons/graph.py (Fix 2) and add total unverified E4 weight cap to neurons/trust.py (Fix 3). These are independent changes to different files within the generic neurons library; grouping them into one FEAT keeps the library changes together and avoids two separate commit/verify cycles on non-overlapping files.",
+  "status": "completed",
+  "steps": [
+    "1. Read neurons/graph.py in full. Locate Graph.__init__ signature and body, and delete_node() method (lines ~139-155).",
+
+    "2. Add protected_types=frozenset() and protected_relations=frozenset() parameters to Graph.__init__. Store: self.protected_types = frozenset(protected_types) and self.protected_relations = frozenset(protected_relations). Place after half_life_days parameter.",
+
+    "3. In delete_node(): change the first ProtectedError message from 'referenced by visit history; retire it instead of deleting' to 'referenced by episodic memory; retire it instead of deleting'.",
+
+    "4. In delete_node(): remove the second guard entirely (the one checking node.type == 'allergen' and any(e.rel == 'has_allergen' for e in incident)). Replace it with the generic guard: if self.protected_types and node.type in self.protected_types and self.protected_relations and any(e.rel in self.protected_relations for e in incident): raise ProtectedError(f'{id} (type {node.type!r}) is still linked by a protected relation; remove those links first')",
+
+    "5. Read waiter_brain/waiter.py in full. Locate Waiter.__init__ (the constructor). After self.g = g (the first assignment), add: self.g.protected_types = frozenset({'allergen'}) and self.g.protected_relations = frozenset({'has_allergen'}). This restores the allergen protection that was previously hardcoded in graph.py.",
+
+    "6. Read tests/brain/test_graph.py. Find test_a_fact_referenced_by_an_episode_can_only_be_retired. If the test asserts the ProtectedError message text contains 'visit history', update the assertion to check for 'episodic memory' instead.",
+
+    "7. Add new tests to tests/brain/test_graph.py in a new class ProtectedTypesTest: (a) test_constructor_protection_blocks_delete: Graph(protected_types=frozenset({'allergen'}), protected_relations=frozenset({'has_allergen'})), add allergen:peanut node (type='allergen', layer=FACT), add dish:cake node, add edge dish:cake -has_allergen-> allergen:peanut (FACT), call delete_node('allergen:peanut', cascade=True), assert ProtectedError raised, assert 'allergen' in str(exception). (b) test_no_protection_by_default_raises_referenced_not_protected: same setup but Graph() with no protected sets; assert ReferencedError is raised (not ProtectedError) — still referenced, but not protected. (c) test_protection_requires_both_type_and_relation: allergen node with protected_types={'allergen'} but edge rel='ingredient_of' (not in protected_relations={'has_allergen'}) — assert ReferencedError, not ProtectedError. (d) test_empty_protected_sets_do_nothing: Graph(protected_types=frozenset(), protected_relations=frozenset()) behaves like plain Graph().",
+
+    "8. Read neurons/trust.py in full. Locate the ACCEPTS_NEEDED = 3.0 constant and the _accepts() function.",
+
+    "9. After ACCEPTS_NEEDED = 3.0, add: MAX_TOTAL_UNSIGNED_WEIGHT = 3.0  # total E4 weight across all subjects; equal to the promotion threshold",
+
+    "10. In _accepts(): change the final `return sum(weights.values())` to `return min(sum(weights.values()), MAX_TOTAL_UNSIGNED_WEIGHT)`.",
+
+    "11. Add new tests to tests/brain/test_trust.py in a new class TotalUnsignedCapTest (using the existing TrustTest setUp with its self.brain, self.key, self.capture, self.evidence, self.accepts, self.state helpers): (a) test_total_cap_constant_is_three: from neurons.trust import MAX_TOTAL_UNSIGNED_WEIGHT; assert MAX_TOTAL_UNSIGNED_WEIGHT == 3.0. (b) test_many_subjects_capped_does_not_exceed_max: declare key (low risk, no connector), capture a claim. Add E0 pass. Add 13 E4 accepts from distinct subjects at weight 0.25 each (total naive sum = 3.25). Without any E1/E2/E3/E5, verify claim state is NOT 'trusted' (E0+E4 never trusts alone; the cap prevents inflating past 3.0 anyway). (c) test_few_real_subjects_with_independent_item_still_reaches_trusted: declare key (low risk), capture, ground document, add E1 grounding, add 3 E4 accepts from distinct subjects at weight 1.0 each (total exactly 3.0 = cap); verify claim reaches 'trusted'. (d) test_cap_is_per_claim_not_global: two separate claims on the same key; each gets 7 E4 accepts at weight 0.25; verify both are capped independently at 3.0 (neither exceeds the threshold or affects the other)."
+  ],
+  "acceptance_criteria": [
+    "Graph.__init__ accepts protected_types and protected_relations frozenset parameters",
+    "delete_node first ProtectedError message says 'episodic memory' not 'visit history'",
+    "delete_node second guard is generic: fires when node.type in protected_types and an incident edge rel is in protected_relations",
+    "Waiter.__init__ sets self.g.protected_types = frozenset({'allergen'}) and self.g.protected_relations = frozenset({'has_allergen'})",
+    "Existing allergen-guard tests in tests/test_crud.py pass unchanged",
+    "neurons/trust.py has MAX_TOTAL_UNSIGNED_WEIGHT = 3.0 constant",
+    "_accepts() return value is clamped to MAX_TOTAL_UNSIGNED_WEIGHT",
+    "All 762+ tests pass"
+  ],
+  "verification": [
+    "python -m pytest tests/brain/test_graph.py tests/test_crud.py tests/brain/test_trust.py -x -q",
+    "python -m pytest tests/ -x -q"
+  ],
+  "blocked_reason": null,
+  "findings": "One pre-existing test needed updating: tests/server/test_admin_facts.py::DeleteFactTest::test_what_the_library_protects_is_protected relied on the hardcoded allergen guard in graph.py. With the guard now generic (requires protected_types/protected_relations to be set), the server test fixture's seed() function in tests/server/support.py needed two lines added: g.protected_types = frozenset({'allergen'}) and g.protected_relations = frozenset({'has_allergen'}). This restores the same protection for the test café that Waiter.__init__ now sets for waiter_brain. The test itself was unchanged; only the fixture setup was updated. All 782 tests pass."
+}
