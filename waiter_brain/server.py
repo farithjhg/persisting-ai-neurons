@@ -27,8 +27,9 @@ import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import admin, staff
+from . import admin, consult_api, staff
 from .consolidation import learned_synapses
+from .consult_api import consult_metrics, consult_turn
 from .orchestrator import Orchestrator
 from .proactive import tick_all
 from .restaurant import TABLES, qr_payload
@@ -36,7 +37,8 @@ from .store import open_brain
 from .waiter import UnknownTable, VisitClosed, Waiter
 
 
-def make_handler(waiter, admin_token=None, orchestrator=None, staff_token=None):
+def make_handler(waiter, admin_token=None, orchestrator=None, staff_token=None, consult=None,
+                 consult_token=None):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
@@ -75,6 +77,28 @@ def make_handler(waiter, admin_token=None, orchestrator=None, staff_token=None):
                 code, payload = exc.code, {"error": str(exc)}
             return self._send(code, payload)
 
+        def _consult(self, method):
+            # Consult is the Brain-as-a-service integration edge: its OWN scoped token,
+            # not the staff (kitchen) or admin credential. The resolver is injected.
+            try:
+                consult_api.authorized(self.headers, consult_token)
+                if consult is None:
+                    return self._send(404, {"error": "consult disabled: no session configured"})
+                if method == "GET":
+                    return self._send(200, consult_metrics(consult))
+                body = self._body()
+                code, payload = 200, consult_turn(consult, body.get("message"), body.get("visit_id"),
+                                                  body.get("table", "consult"))
+            except admin.ApiError as exc:          # staff auth: 403 disabled, 401 wrong
+                code, payload = exc.code, {"error": str(exc)}
+            except KeyError:                        # unknown visit id
+                code, payload = 404, {"error": "unknown visit"}
+            except VisitClosed:
+                code, payload = 409, {"error": "visit already closed"}
+            except ValueError as exc:               # blank message or malformed JSON body
+                code, payload = 400, {"error": str(exc)}
+            return self._send(code, payload)
+
         def do_PATCH(self):
             if self.path.startswith("/admin/"):
                 return self._admin("PATCH")
@@ -90,6 +114,8 @@ def make_handler(waiter, admin_token=None, orchestrator=None, staff_token=None):
                 return self._admin("GET")
             if self.path.startswith("/staff/"):
                 return self._staff("GET")
+            if self.path == "/consult/metrics":
+                return self._consult("GET")
             url = urllib.parse.urlparse(self.path)
             m = re.fullmatch(r"/t/([\w-]+)", url.path)
             if m:
@@ -126,6 +152,8 @@ def make_handler(waiter, admin_token=None, orchestrator=None, staff_token=None):
                 return self._admin("POST")
             if self.path.startswith("/staff/"):
                 return self._staff("POST")
+            if self.path == "/consult":
+                return self._consult("POST")
             try:
                 body = self._body()
             except ValueError as exc:  # JSONDecodeError is a ValueError
@@ -149,8 +177,11 @@ def make_handler(waiter, admin_token=None, orchestrator=None, staff_token=None):
     return Handler
 
 
-def serve(waiter, host="127.0.0.1", port=8000, admin_token=None, orchestrator=None, staff_token=None):
-    return ThreadingHTTPServer((host, port), make_handler(waiter, admin_token, orchestrator, staff_token))
+def serve(waiter, host="127.0.0.1", port=8000, admin_token=None, orchestrator=None, staff_token=None,
+          consult=None, consult_token=None):
+    return ThreadingHTTPServer((host, port),
+                               make_handler(waiter, admin_token, orchestrator, staff_token, consult,
+                                            consult_token))
 
 
 def start_orchestrator_loop(orchestrator, every=600.0):
@@ -205,10 +236,49 @@ def parse_args(argv=None):
                     help="enables the admin API (or set WAITER_ADMIN_TOKEN)")
     ap.add_argument("--staff-token", default=os.environ.get("WAITER_STAFF_TOKEN"),
                     help="enables the staff API: kitchen tickets and alerts (or set WAITER_STAFF_TOKEN)")
+    ap.add_argument("--consult-token", default=os.environ.get(consult_api.CONSULT_TOKEN_ENV),
+                    help="enables the consult edge (POST /consult, GET /consult/metrics) with its own scoped "
+                         f"token, separate from the staff and admin tokens (or set {consult_api.CONSULT_TOKEN_ENV})")
     ap.add_argument("--cycle-every", type=float, default=600.0, help="seconds between orchestrator cycles")
     ap.add_argument("--nlu", choices=["llm", "rules"], default="llm",
                     help="llm: Claude understands customers (falls back to rules on errors); rules: offline only")
+    ap.add_argument("--consult-model", default=os.environ.get("WAITER_CONSULT_MODEL", "claude-haiku-5-5"),
+                    help="model id the consult resolver asks on a MISS (or set WAITER_CONSULT_MODEL)")
+    ap.add_argument("--menu", default=os.environ.get("WAITER_MENU"),
+                    help="Brunchit menu JSON for the consult session (default: docs/brunchit-waiter-menu.json)")
     return ap.parse_args(argv)
+
+
+def _default_menu_path():
+    here = os.path.dirname(os.path.abspath(__file__))
+    return os.path.join(os.path.dirname(here), "docs", "brunchit-waiter-menu.json")
+
+
+def make_anthropic_resolver(model):
+    """Wrap an Anthropic Messages call as the host resolver the consult layer asks on a MISS.
+
+    Receives ``{"question", "context_slice"}`` and returns the answer text. The client
+    sends the ANTHROPIC_WORKSPACE_ID header via ``llm.make_client`` as the rest of the
+    LLM layer does. Importing the SDK here keeps the model-free core untouched.
+    """
+    import json as _json
+
+    from .llm import make_client
+
+    client = make_client()
+    system = ("You are a restaurant's virtual waiter answering one guest question from the "
+              "compact menu context you are given. Answer briefly and only from that context; "
+              "never guess an allergen. Reply with the answer text only.")
+
+    def resolver(request):
+        content = (f"Question: {request['question']}\n\n"
+                   f"Menu context (JSON):\n{_json.dumps(request['context_slice'], ensure_ascii=False)}")
+        response = client.messages.create(
+            model=model, max_tokens=512,
+            system=system, messages=[{"role": "user", "content": content}])
+        return next((b.text for b in response.content if getattr(b, "type", None) == "text"), "")
+
+    return resolver
 
 
 def main():
@@ -227,8 +297,13 @@ def main():
             raise SystemExit("The LLM layer needs the Anthropic SDK: pip install -r requirements.txt "
                              "(or run with --nlu rules)")
     orchestrator = Orchestrator(waiter)
+    consult = None
+    if args.nlu == "llm":
+        from .consult import brunchit_consult
+        consult = brunchit_consult(args.menu or _default_menu_path(),
+                                   resolver=make_anthropic_resolver(args.consult_model))
     server = serve(waiter, args.host, args.port, admin_token=args.admin_token, orchestrator=orchestrator,
-                   staff_token=args.staff_token)
+                   staff_token=args.staff_token, consult=consult, consult_token=args.consult_token)
     start_service_loop(waiter)
     start_orchestrator_loop(orchestrator, args.cycle_every)
     if args.print_qr:
