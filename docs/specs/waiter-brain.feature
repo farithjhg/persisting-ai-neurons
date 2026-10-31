@@ -35,7 +35,7 @@ Feature: Virtual Waiter Brain learns a shift and drives LLM usage down
     And the waiter suggests a main course
     Then every main containing gluten (e.g. "Croque Madame", "Next Level Avo Toast") is vetoed
     And the veto reason cites the gluten allergen path, not a model opinion
-    And a gluten-free-safe main (e.g. "Shakshuka", "Tofu Scramble") may be offered
+    And a gluten-free-safe main (e.g. "Huevos Rotos con Aguacate") may be offered
     And this allergen decision consumed 0 LLM calls
     # Binds to the tested path-absent constraint over contains->has_allergen / has_allergen.
 

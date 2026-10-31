@@ -31,6 +31,7 @@
     "cheddar": ["dairy"],
     "crema-trufa": ["dairy"],
     "huevo": ["egg"],
+    "patata": [],
     "aguacate": [],
     "tomate": [],
     "coliflor": [],
@@ -90,6 +91,16 @@
       "direct_allergens": [],
       "aliases": ["shakshuka"]
     },
+    "huevos-rotos": {
+      "name": "Huevos Rotos con Aguacate",
+      "category": "main",
+      "kind": null,
+      "price_eur": 12.50,
+      "description": "Huevos camperos rotos sobre patata panadera con aguacate, pimiento asado y aceite de oliva virgen extra.",
+      "ingredients": ["huevo", "patata", "aguacate", "pimiento", "aceite-oliva"],
+      "direct_allergens": [],
+      "aliases": ["huevos rotos", "huevos", "rotos"]
+    },
     "pancakes": {
       "name": "Pancakes de Masa Madre",
       "category": "dessert",
@@ -148,6 +159,7 @@
     "next-level-avo-toast": { "zumo-green-detox": 0.9, "flat-white-avena": 0.6 },
     "tofu-scramble": { "zumo-green-detox": 0.9, "flat-white-avena": 0.7 },
     "shakshuka": { "cafe-con-leche": 0.7, "agua-con-gas": 0.5 },
+    "huevos-rotos": { "zumo-green-detox": 0.8, "cafe-con-leche": 0.6, "agua-con-gas": 0.5 },
     "pancakes": { "cafe-con-leche": 0.8, "flat-white-avena": 0.6 }
   },
 

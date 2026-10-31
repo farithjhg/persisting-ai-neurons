@@ -88,7 +88,7 @@ class BrunchitSeedShapeTest(unittest.TestCase):
         served = {e.dst for e in self.graph.out("restaurant:main", "serves")}
         self.assertIn("item:croque-madame", served)
         self.assertIn("item:agua-con-gas", served)
-        self.assertEqual(len(served), 9)  # all items in the JSON
+        self.assertEqual(len(served), 10)  # all items in the JSON
 
     def test_item_contains_ingredient_edge(self):
         contains = {e.dst for e in self.graph.out("item:croque-madame", "contains")}
@@ -160,14 +160,33 @@ class BrunchitSafetyTest(unittest.TestCase):
         self.assertFalse(safety.is_safe(self.graph, "item:shakshuka", ["allergen:gluten"]))
         self.assertFalse(safety.is_safe(self.graph, "item:tofu-scramble", ["allergen:gluten"]))
 
-    def test_no_main_is_gluten_free(self):
+    def test_exactly_one_main_is_gluten_free(self):
         mains = [n.id for n in self.graph.find(type="item") if n.props.get("category") == "main"]
         self.assertTrue(mains)
+        gluten_safe = [mid for mid in mains
+                       if safety.is_safe(self.graph, mid, ["allergen:gluten"])]
+        # FEAT-001: exactly one gluten-free main exists; it is Huevos Rotos con Aguacate.
+        self.assertEqual(gluten_safe, ["item:huevos-rotos"])
+        # Every other main still carries gluten (via its bread).
         for mid in mains:
+            if mid == "item:huevos-rotos":
+                continue
             self.assertFalse(
                 safety.is_safe(self.graph, mid, ["allergen:gluten"]),
                 f"{mid} unexpectedly gluten-free",
             )
+
+    def test_huevos_rotos_is_a_gluten_free_main_with_egg(self):
+        item = self.graph.node("item:huevos-rotos")
+        self.assertIsNotNone(item)
+        self.assertEqual(item.props["category"], "main")
+        self.assertEqual(item.props["price"], 12.5)
+        contains = {e.dst for e in self.graph.out("item:huevos-rotos", "contains")}
+        self.assertIn("ingredient:huevo", contains)
+        self.assertIn("ingredient:patata", contains)
+        # Safe for a celiac, but honestly carries egg (via the huevo ingredient).
+        self.assertTrue(safety.is_safe(self.graph, "item:huevos-rotos", ["allergen:gluten"]))
+        self.assertFalse(safety.is_safe(self.graph, "item:huevos-rotos", ["allergen:egg"]))
 
     def test_cafe_con_leche_has_dairy_flat_white_avena_safe(self):
         self.assertFalse(safety.is_safe(self.graph, "item:cafe-con-leche", ["allergen:dairy"]))

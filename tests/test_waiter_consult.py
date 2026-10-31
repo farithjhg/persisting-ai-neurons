@@ -251,8 +251,9 @@ class AllergenVetoTest(unittest.TestCase):
             self.assertIn(dish, c.vetoed)
             self.assertIn("allergen:gluten", c.vetoed[dish])
             self.assertTrue(c.vetoed[dish]["allergen:gluten"])  # non-empty source list
-        # A gluten-safe item is offerable (no gluten-free MAIN exists, so it is a drink).
+        # FEAT-001: a real gluten-free MAIN (Huevos Rotos) is now offerable, not just drinks.
         self.assertTrue(c.safe_alternatives)
+        self.assertIn("item:huevos-rotos", c.safe_alternatives)
         for alt in c.safe_alternatives:
             self.assertNotIn("allergen:gluten", c.vetoed.get(alt, {}))
         self.assertEqual(self.session.allergen_llm_calls(), 0)
