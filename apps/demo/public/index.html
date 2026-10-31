@@ -3,74 +3,63 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Brain as a Service Demo</title>
+  <title>Virtual Waiter — Brain Consult Demo</title>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
   <div class="demo-shell">
 
-    <!-- Stats Bar -->
+    <!-- Stats Bar: the consult hero story -->
     <header class="stats-bar">
       <div class="stat-item">
-        <strong class="stat-value" id="stat-total">0</strong>
-        <span class="stat-label">Total Turns</span>
+        <strong class="stat-value" id="stat-hit-rate">0%</strong>
+        <span class="stat-label">HIT rate (🧠 Brain)</span>
       </div>
       <div class="stat-item">
-        <strong class="stat-value" id="stat-brain">0</strong>
-        <span class="stat-label">Brain Answered</span>
+        <strong class="stat-value" id="stat-llm-per-visit">0.00</strong>
+        <span class="stat-label">LLM calls / visit</span>
       </div>
       <div class="stat-item">
-        <strong class="stat-value" id="stat-llm">0</strong>
-        <span class="stat-label">LLM Answered</span>
+        <strong class="stat-value" id="stat-total-llm">0</strong>
+        <span class="stat-label">Total 🤖 LLM calls</span>
       </div>
       <div class="stat-item">
-        <strong class="stat-value" id="stat-llm-only">0</strong>
-        <span class="stat-label">LLM Only</span>
+        <strong class="stat-value" id="stat-visits">0</strong>
+        <span class="stat-label">Visits seen</span>
       </div>
     </header>
 
-    <!-- Panel 1: Brain Setup -->
+    <!-- Panel 1: Brain Setup (seeded from the Brunchit menu) -->
     <section class="panel panel-setup">
       <div class="panel-header">
         <h2>🧠 Brain Setup</h2>
         <div class="toolbar">
           <button id="btn-config-tab">⚙️ Configure</button>
-          <button id="btn-seed" class="primary">Seed Brain</button>
-          <button id="btn-reset">Reset</button>
         </div>
       </div>
       <div class="panel-body">
         <div id="config-badge"></div>
 
-        <!-- Brain state view (default) -->
+        <!-- Menu view (default): the Brunchit Chueca menu the Brain boots seeded with -->
         <div id="brain-state">
-          <p class="muted">Brain not yet seeded.</p>
-        </div>
-
-        <!-- Knowledge JSON section (above seed toolbar, inside brain-state view) -->
-        <div id="knowledge-section">
-          <h3>Knowledge JSON</h3>
-          <p class="muted" style="font-size:12px; margin:4px 0 8px;">Paste or upload a JSON knowledge document to seed the brain with your own data. Download the template to get started.</p>
-          <div class="knowledge-actions">
-            <button id="btn-upload-json">📂 Upload JSON file</button>
-            <a id="link-download-template" class="btn-link" href="/api/brain/template" download="knowledge-template.json">⬇ Download template</a>
-          </div>
-          <input type="file" id="file-input" accept=".json" style="display:none" />
-          <textarea id="knowledge-json" rows="10" placeholder="Paste your knowledge JSON here, or upload a file…"></textarea>
-          <div id="json-validation-msg" class="validation-msg"></div>
+          <p class="muted">Loading the Brunchit Chueca menu…</p>
         </div>
 
         <!-- Config form (hidden until ⚙️ Configure is clicked) -->
         <div id="config-panel" style="display:none">
           <div id="config-status-area"></div>
+          <p class="muted" style="font-size:12px; margin:0 0 8px;">
+            The API key and workspace come from the server's <code>.env</code>. Setting a
+            model id here overrides the consult resolver's default on the next server start.
+          </p>
           <form id="config-form" style="margin-top:12px; display:grid; gap:12px;">
             <div>
               <label for="cfg-name">Brain Name</label>
-              <input id="cfg-name" type="text" placeholder="My Support Brain" />
+              <input id="cfg-name" type="text" placeholder="Brunchit Chueca" />
             </div>
             <div>
               <label for="cfg-domain">Domain</label>
-              <input id="cfg-domain" type="text" placeholder="support" />
+              <input id="cfg-domain" type="text" placeholder="restaurant" />
             </div>
             <div>
               <label for="cfg-provider">LLM Provider</label>
@@ -80,7 +69,7 @@
               </select>
             </div>
             <div>
-              <label for="cfg-api-key">LLM API Key</label>
+              <label for="cfg-api-key">LLM API Key (optional override)</label>
               <input id="cfg-api-key" type="password" placeholder="sk-ant-…" autocomplete="off" />
             </div>
             <div>
@@ -98,33 +87,39 @@
     <!-- Panel 2: Chat -->
     <section class="panel panel-chat">
       <div class="panel-header">
-        <h2>💬 Chat</h2>
-        <span class="badge muted" id="chat-status">Seed the brain first</span>
+        <h2>💬 Guest Chat</h2>
+        <div class="toolbar">
+          <span class="badge" id="visit-badge">New visit</span>
+          <button id="btn-new-visit">New guest</button>
+        </div>
       </div>
       <div id="messages" class="panel-body messages"></div>
       <div class="composer">
         <textarea
           id="msg-input"
-          placeholder="Ask a question…"
+          placeholder="Ask the waiter a question… (try: I am allergic to gluten → Is the croque madame safe for me?)"
           rows="3"
         ></textarea>
         <div class="composer-actions">
           <small class="muted">Ctrl+Enter / Cmd+Enter to send</small>
-          <button id="btn-send" class="primary" disabled>Send</button>
+          <button id="btn-send" class="primary">Send</button>
         </div>
       </div>
     </section>
 
-    <!-- Panel 3: Brain Learning -->
+    <!-- Panel 3: Live Metrics -->
     <section class="panel panel-trust">
       <div class="panel-header">
         <div>
-          <h2>📈 Brain Learning</h2>
-          <small class="muted">Trust claims build as the brain answers</small>
+          <h2>📉 Live Metrics</h2>
+          <small class="muted">LLM calls per visit fall as the Brain learns</small>
+        </div>
+        <div class="toolbar">
+          <button id="btn-run-shift" class="primary">▶ Run a shift</button>
         </div>
       </div>
-      <div id="trust-feed" class="panel-body">
-        <p class="muted">No claims yet. Start chatting.</p>
+      <div id="metrics-feed" class="panel-body">
+        <p class="muted">No visits yet. Chat with a guest or run a shift.</p>
       </div>
     </section>
 

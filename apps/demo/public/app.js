@@ -1,52 +1,47 @@
-/* ── BaaS Demo – app.js ─────────────────────────────────────
+/* ── Virtual Waiter Consult Demo – app.js ───────────────────
    Plain ES module, no bundler.
-   Polls /api/trust every 3s, /api/stats every 5s.
+   Chat rides POST /api/chat (the waiter /consult edge); each reply shows a
+   HIT (🧠 Brain, 0 LLM) or MISS (🤖 LLM, +1) badge. The live metrics panel polls
+   GET /api/metrics and charts LLM calls per visit + running HIT rate. "Run a shift"
+   drives scripted guest visits so repeated questions visibly drive LLM calls to 0.
 ──────────────────────────────────────────────────────────── */
 
 // ── State ────────────────────────────────────────────────────
-let seeded = false;
 let sending = false;
-let configured = false;
+let shiftRunning = false;
+let currentVisitId = null;   // the active guest's visit id (null = open a new visit)
 
 // ── DOM refs ─────────────────────────────────────────────────
-const btnSeed   = document.getElementById('btn-seed');
-const btnReset  = document.getElementById('btn-reset');
-const btnSend   = document.getElementById('btn-send');
+const btnSend      = document.getElementById('btn-send');
+const btnNewVisit  = document.getElementById('btn-new-visit');
+const btnRunShift  = document.getElementById('btn-run-shift');
 const btnConfigTab = document.getElementById('btn-config-tab');
-const msgInput  = document.getElementById('msg-input');
-const messagesEl = document.getElementById('messages');
-const brainState = document.getElementById('brain-state');
-const trustFeed  = document.getElementById('trust-feed');
-const chatStatus = document.getElementById('chat-status');
-const configPanel = document.getElementById('config-panel');
-const configBadge = document.getElementById('config-badge');
+const msgInput     = document.getElementById('msg-input');
+const messagesEl   = document.getElementById('messages');
+const brainState   = document.getElementById('brain-state');
+const metricsFeed  = document.getElementById('metrics-feed');
+const visitBadge   = document.getElementById('visit-badge');
+const configPanel  = document.getElementById('config-panel');
+const configBadge  = document.getElementById('config-badge');
 const configStatusArea = document.getElementById('config-status-area');
 
-// Knowledge JSON refs
-const knowledgeJson     = document.getElementById('knowledge-json');
-const jsonValidationMsg = document.getElementById('json-validation-msg');
-const btnUploadJson     = document.getElementById('btn-upload-json');
-const fileInput         = document.getElementById('file-input');
-
 // Config form fields
-const cfgName    = document.getElementById('cfg-name');
-const cfgDomain  = document.getElementById('cfg-domain');
+const cfgName     = document.getElementById('cfg-name');
+const cfgDomain   = document.getElementById('cfg-domain');
 const cfgProvider = document.getElementById('cfg-provider');
-const cfgApiKey  = document.getElementById('cfg-api-key');
-const cfgModel   = document.getElementById('cfg-model');
+const cfgApiKey   = document.getElementById('cfg-api-key');
+const cfgModel    = document.getElementById('cfg-model');
 const btnSaveConfig = document.getElementById('btn-save-config');
 
-const statTotal   = document.getElementById('stat-total');
-const statBrain   = document.getElementById('stat-brain');
-const statLlm     = document.getElementById('stat-llm');
-const statLlmOnly = document.getElementById('stat-llm-only');
+// Stats bar
+const statHitRate     = document.getElementById('stat-hit-rate');
+const statLlmPerVisit = document.getElementById('stat-llm-per-visit');
+const statTotalLlm    = document.getElementById('stat-total-llm');
+const statVisits      = document.getElementById('stat-visits');
 
 // ── Helpers ──────────────────────────────────────────────────
 
-/**
- * POST/GET with JSON, returns parsed body.
- * Throws an Error with a user-readable message on non-2xx.
- */
+/** GET/POST with JSON. Throws an Error with a readable message on non-2xx. */
 async function apiFetch(path, opts = {}) {
   const res = await fetch(path, {
     headers: { 'Content-Type': 'application/json', ...opts.headers },
@@ -61,26 +56,6 @@ async function apiFetch(path, opts = {}) {
   return body;
 }
 
-function sourceBadgeHtml(source) {
-  if (source === 'brain') {
-    return '<span class="badge-brain">🧠 Brain</span>';
-  }
-  if (source === 'llm+brain') {
-    return '<span class="badge-llm-brain">🤖+🧠 LLM+Brain</span>';
-  }
-  return '<span class="badge-llm">🤖 LLM</span>';
-}
-
-function claimStateCls(state) {
-  const map = {
-    observed:    'claim-state-observed',
-    provisional: 'claim-state-provisional',
-    trusted:     'claim-state-trusted',
-    withdrawn:   'claim-state-withdrawn',
-  };
-  return map[state] ?? 'claim-state-observed';
-}
-
 function escHtml(str) {
   return String(str)
     .replace(/&/g, '&amp;')
@@ -89,128 +64,142 @@ function escHtml(str) {
     .replace(/"/g, '&quot;');
 }
 
+/** Badge markup for a consult outcome. */
+function outcomeBadgeHtml(outcome, llmCalls) {
+  if (outcome === 'HIT') {
+    return '<span class="badge-hit">🧠 Brain · 0 LLM</span>';
+  }
+  return `<span class="badge-miss">🤖 LLM · +${llmCalls ?? 1}</span>`;
+}
+
+/** Turn a reason code into a short human label. */
+function reasonLabel(reason) {
+  const map = {
+    'allergen-guard': 'allergen guard',
+    'service-flow': 'service flow',
+    'menu-fact': 'menu fact',
+    'learned-pairing': 'learned pairing',
+    'cold-pairing': 'new pairing',
+    'ungrounded': 'novel question',
+    'live-state': 'live kitchen state',
+  };
+  return map[reason] ?? reason;
+}
+
+/** Pretty item id → readable name (fallback when no menu lookup). */
+function itemLabel(id) {
+  const name = menuNames.get(id);
+  if (name) return name;
+  return String(id).replace(/^item:/, '').replace(/-/g, ' ');
+}
+
 function showError(container, message) {
   const el = document.createElement('div');
   el.className = 'error-notice';
   el.textContent = message;
   container.appendChild(el);
-  // auto-remove after 8s
   setTimeout(() => el.remove(), 8000);
 }
 
-// ── Knowledge JSON Validation & Upload ───────────────────────
+function setVisitBadge() {
+  if (currentVisitId) {
+    visitBadge.textContent = currentVisitId.replace(/^visit:/, 'visit ');
+    visitBadge.className = 'badge';
+  } else {
+    visitBadge.textContent = 'New visit';
+    visitBadge.className = 'badge muted';
+  }
+}
 
-/**
- * Parse and validate a knowledge JSON string.
- * Returns { valid: boolean, message: string }.
- */
-function validateJson(text) {
-  if (!text || !text.trim()) return { valid: false, message: '' };
-  let doc;
+// ── Menu (Panel 1) ───────────────────────────────────────────
+const menuNames = new Map(); // item id → name
+
+async function loadMenu() {
   try {
-    doc = JSON.parse(text);
-  } catch (e) {
-    return { valid: false, message: `Invalid JSON: ${e.message}` };
+    const menu = await apiFetch('/api/menu');
+    renderMenu(menu);
+  } catch (err) {
+    brainState.innerHTML = `<p class="muted">Could not load the menu: ${escHtml(err.message)}</p>`;
   }
-  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) {
-    return { valid: false, message: 'Document must be a JSON object.' };
-  }
-  if (!Array.isArray(doc.facts) || doc.facts.length === 0) {
-    return { valid: false, message: 'Document must have a non-empty `facts` array.' };
-  }
-  for (const fact of doc.facts) {
-    if (typeof fact.id !== 'string' || !fact.id.trim()) {
-      return { valid: false, message: 'Each fact must have a string `id`.' };
-    }
-    if (typeof fact.type !== 'string' || !fact.type.trim()) {
-      return { valid: false, message: `Fact "${fact.id}" must have a string \`type\`.` };
-    }
-  }
-  return { valid: true, message: `Valid knowledge document — ${doc.facts.length} fact${doc.facts.length !== 1 ? 's' : ''}` };
 }
 
-function applyValidationResult({ valid, message }) {
-  if (!message) {
-    jsonValidationMsg.textContent = '';
-    jsonValidationMsg.className = 'validation-msg';
-    return;
+function renderMenu(menu) {
+  const items = Array.isArray(menu.items) ? menu.items : [];
+  menuNames.clear();
+  for (const it of items) menuNames.set(`item:${it.id}`, it.name);
+
+  // Group items by category in a stable order.
+  const ORDER = ['main', 'starter', 'dessert', 'drink'];
+  const LABELS = { main: 'Mains', starter: 'Starters', dessert: 'Desserts', drink: 'Drinks' };
+  const groups = new Map();
+  for (const it of items) {
+    const cat = it.category || 'other';
+    if (!groups.has(cat)) groups.set(cat, []);
+    groups.get(cat).push(it);
   }
-  jsonValidationMsg.textContent = message;
-  jsonValidationMsg.className = `validation-msg ${valid ? 'valid' : 'invalid'}`;
+  const cats = [...groups.keys()].sort((a, b) => {
+    const ia = ORDER.indexOf(a), ib = ORDER.indexOf(b);
+    return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+  });
+
+  let html = `<div class="seeded-note badge badge-configured">✓ Seeded from ${escHtml(menu.restaurant ?? 'Brunchit Chueca')}</div>`;
+
+  for (const cat of cats) {
+    const label = LABELS[cat] ?? (cat.charAt(0).toUpperCase() + cat.slice(1));
+    html += `<div class="fact-group"><h3 class="fact-group-header">${escHtml(label)}</h3>`;
+    for (const it of groups.get(cat)) {
+      const price = typeof it.price_eur === 'number' ? `€${it.price_eur.toFixed(2)}` : '';
+      const desc = it.description
+        ? escHtml(it.description.length > 120 ? it.description.slice(0, 117) + '…' : it.description)
+        : '';
+      html += `
+        <div class="fact-card">
+          <div class="fact-card-header">
+            <span class="fact-card-name">${escHtml(it.name ?? it.id)}</span>
+            ${price ? `<span class="type-badge type-badge-plan">${price}</span>` : ''}
+          </div>
+          ${desc ? `<div class="fact-card-desc">${desc}</div>` : ''}
+        </div>`;
+    }
+    html += `</div>`;
+  }
+
+  // Allergens the Brain guards deterministically (0 LLM).
+  const allergens = Array.isArray(menu.allergens) ? menu.allergens : [];
+  if (allergens.length) {
+    html += `<div class="fact-group"><h3 class="fact-group-header">Allergens guarded (0 LLM)</h3>`;
+    html += `<div class="allergen-tags">`;
+    for (const a of allergens) html += `<span class="type-badge type-badge-constraint">${escHtml(a)}</span>`;
+    html += `</div></div>`;
+  }
+
+  brainState.innerHTML = html;
 }
-
-// Debounced validation on textarea input
-let _validationTimer = null;
-knowledgeJson.addEventListener('input', () => {
-  clearTimeout(_validationTimer);
-  _validationTimer = setTimeout(() => {
-    applyValidationResult(validateJson(knowledgeJson.value));
-  }, 500);
-});
-
-// File upload: button click opens file picker
-btnUploadJson.addEventListener('click', () => fileInput.click());
-
-// File upload: read file, populate textarea, validate immediately
-fileInput.addEventListener('change', () => {
-  const file = fileInput.files[0];
-  if (!file) return;
-  const reader = new FileReader();
-  reader.onload = (e) => {
-    knowledgeJson.value = e.target.result;
-    applyValidationResult(validateJson(knowledgeJson.value));
-  };
-  reader.readAsText(file);
-  // Reset so the same file can be re-uploaded
-  fileInput.value = '';
-});
 
 // ── Config (Panel 1) ─────────────────────────────────────────
-
-/**
- * Fetch /api/config/status, update the config badge and seed button state.
- */
 async function loadConfigStatus() {
   try {
     const status = await apiFetch('/api/config/status');
-    if (status.status === 'configured' && status.has_api_key) {
-      configured = true;
-      configBadge.innerHTML = '<span class="badge badge-configured">⚙️ Configured ✓</span>';
+    if (status.status === 'configured') {
+      configBadge.innerHTML = '<span class="badge badge-configured">⚙️ Config stored ✓</span>';
     } else if (status.status === 'unavailable') {
-      configured = false;
-      configBadge.innerHTML = '<span class="badge muted">⚠️ MongoDB not connected</span>';
+      configBadge.innerHTML = '<span class="badge muted">MongoDB not connected (using .env defaults)</span>';
     } else {
-      configured = false;
-      configBadge.innerHTML = '<span class="badge badge-unconfigured">⚠️ Setup required</span>';
+      configBadge.innerHTML = '<span class="badge muted">Using .env defaults</span>';
     }
-    // Disable seed button until configured
-    btnSeed.disabled = !configured;
   } catch {
-    configured = false;
     configBadge.innerHTML = '<span class="badge muted">Config unavailable</span>';
-    btnSeed.disabled = true;
   }
 }
 
-/**
- * Toggle between brain-state view and config-panel.
- * @param {boolean} [show]  — true = show config; false = show brain state; omit = toggle
- */
 function toggleConfigPanel(show) {
   const showConfig = show !== undefined ? show : configPanel.style.display === 'none';
   configPanel.style.display = showConfig ? '' : 'none';
   brainState.style.display  = showConfig ? 'none' : '';
-  const knowledgeSection = document.getElementById('knowledge-section');
-  if (knowledgeSection) knowledgeSection.style.display = showConfig ? 'none' : '';
   btnConfigTab.textContent  = showConfig ? '✕ Close' : '⚙️ Configure';
-  if (showConfig) {
-    loadConfigForm();
-  }
+  if (showConfig) loadConfigForm();
 }
 
-/**
- * Fetch /api/config and pre-populate form fields (never populates API key field).
- */
 async function loadConfigForm() {
   try {
     const config = await apiFetch('/api/config');
@@ -218,20 +207,13 @@ async function loadConfigForm() {
     cfgDomain.value   = config.domain ?? '';
     cfgProvider.value = config.llm_provider ?? 'anthropic';
     cfgModel.value    = config.llm_model ?? '';
-    // cfgApiKey intentionally left blank for security
   } catch (err) {
-    // 404 is expected when no config saved yet — silently ignore
-    if (!err.message.startsWith('404')) {
+    if (!err.message.startsWith('404') && !err.message.startsWith('503')) {
       configStatusArea.innerHTML = `<div class="error-notice">Could not load config: ${escHtml(err.message)}</div>`;
     }
   }
 }
 
-/**
- * POST form values to /api/config, refresh status on success.
- * llm_api_key is omitted from the payload when the field is blank so the
- * server preserves the previously-stored key.
- */
 async function saveConfigForm() {
   configStatusArea.innerHTML = '';
   btnSaveConfig.disabled = true;
@@ -242,17 +224,12 @@ async function saveConfigForm() {
       llm_provider: cfgProvider.value,
       llm_model: cfgModel.value.trim(),
     };
-    // Only include the API key if the user actually typed something
     const keyValue = cfgApiKey.value.trim();
-    if (keyValue) {
-      payload.llm_api_key = keyValue;
-    }
-    await apiFetch('/api/config', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-    configStatusArea.innerHTML = '<div class="badge badge-configured" style="margin-bottom:8px">✓ Configuration saved</div>';
-    cfgApiKey.value = '';  // clear the key field after save
+    if (keyValue) payload.llm_api_key = keyValue;
+    const result = await apiFetch('/api/config', { method: 'POST', body: JSON.stringify(payload) });
+    const note = result.note ? ` ${escHtml(result.note)}` : '';
+    configStatusArea.innerHTML = `<div class="badge badge-configured" style="margin-bottom:8px">✓ Saved.${note}</div>`;
+    cfgApiKey.value = '';
     await loadConfigStatus();
   } catch (err) {
     configStatusArea.innerHTML = `<div class="error-notice">Save failed: ${escHtml(err.message)}</div>`;
@@ -261,353 +238,259 @@ async function saveConfigForm() {
   }
 }
 
-// ── Brain State (Panel 1) ────────────────────────────────────
-async function loadBrainState() {
+// ── Metrics (Panel 3 + Stats bar) ────────────────────────────
+async function loadMetrics() {
   try {
-    const [data, constraintsData] = await Promise.all([
-      apiFetch('/api/brain/state'),
-      apiFetch('/api/brain/constraints'),
-    ]);
-    renderBrainState(data, constraintsData);
-  } catch (err) {
-    // Non-fatal – brain may not be seeded yet
-    brainState.innerHTML = '<p class="muted">Brain not yet seeded.</p>';
-  }
-}
-
-function renderBrainState(data, constraintsData) {
-  // /api/brain/state returns { info, facts: { facts: [...], total: N }, constraints: N }
-  const factsArr = Array.isArray(data.facts)
-    ? data.facts
-    : Array.isArray(data.facts?.facts)
-      ? data.facts.facts
-      : [];
-  const constraintsCount = typeof data.constraints === 'number'
-    ? data.constraints
-    : Array.isArray(data.constraints) ? data.constraints.length : 0;
-
-  if (factsArr.length === 0 && constraintsCount === 0) {
-    brainState.innerHTML = '<p class="muted">Brain not yet seeded.</p>';
-    return;
-  }
-
-  // Build a connection count map from the edge list returned by /api/brain/state.
-  // A fact counts as connected when it is the source OR the target of an edge,
-  // so increment both endpoints. Initialise every known fact id to 0.
-  const connCount = new Map();
-  for (const f of factsArr) {
-    const id = f.id ?? f.fact_id ?? '';
-    if (id && !connCount.has(id)) connCount.set(id, 0);
-  }
-  const synapses = Array.isArray(data.synapses) ? data.synapses : [];
-  for (const syn of synapses) {
-    const src = syn.src ?? syn.source ?? syn.from ?? '';
-    const dst = syn.dst ?? syn.target ?? syn.to ?? '';
-    if (src) connCount.set(src, (connCount.get(src) ?? 0) + 1);
-    if (dst) connCount.set(dst, (connCount.get(dst) ?? 0) + 1);
-  }
-
-  // Group facts by type
-  const KNOWN_GROUPS = {
-    product:    { label: 'Products',  badge: 'product',    facts: [] },
-    feature:    { label: 'Features',  badge: 'feature',    facts: [] },
-    plan:       { label: 'Plans',     badge: 'plan',       facts: [] },
-    faq:        { label: 'FAQs',      badge: 'faq',        facts: [] },
-  };
-  // Catch-all map for custom types not in KNOWN_GROUPS
-  const customGroups = new Map(); // type → { label, badge, facts[] }
-
-  for (const f of factsArr) {
-    const t = (f.type ?? f.kind ?? '').toLowerCase();
-    if (KNOWN_GROUPS[t]) {
-      KNOWN_GROUPS[t].facts.push(f);
-    } else if (t) {
-      if (!customGroups.has(t)) {
-        const label = t.charAt(0).toUpperCase() + t.slice(1) + 's';
-        customGroups.set(t, { label, badge: t, facts: [] });
-      }
-      customGroups.get(t).facts.push(f);
-    }
-  }
-
-  // Merge into a single ordered list: known types first, then custom
-  const groups = { ...KNOWN_GROUPS };
-  for (const [k, v] of customGroups) {
-    groups[k] = v;
-  }
-
-  const onFailLabel = { refuse: 'Block action', confirm: 'Require confirmation', drop: 'Silently drop' };
-
-  let html = '';
-
-  // Render each type group
-  for (const [, group] of Object.entries(groups)) {
-    if (group.facts.length === 0) continue;
-    html += `<div class="fact-group">`;
-    html += `<h3 class="fact-group-header">${escHtml(group.label)}</h3>`;
-    for (const f of group.facts) {
-      const id    = f.id ?? f.fact_id ?? '';
-      const name  = escHtml(f.name ?? f.props?.name ?? f.props?.question ?? id);
-      const rawDesc = f.description ?? f.props?.description ?? f.props?.answer ?? '';
-      const desc  = escHtml(rawDesc.length > 120 ? rawDesc.slice(0, 117) + '…' : rawDesc);
-      const conns = connCount.get(id) ?? 0;
-      html += `
-        <div class="fact-card">
-          <div class="fact-card-header">
-            <span class="fact-card-name">${name}</span>
-            <span class="type-badge type-badge-${escHtml(group.badge)}">${escHtml(group.badge)}</span>
-          </div>
-          <div class="fact-card-meta">${conns} connection${conns !== 1 ? 's' : ''}</div>
-          ${desc ? `<div class="fact-card-desc">${desc}</div>` : ''}
-        </div>`;
-    }
-    html += `</div>`;
-  }
-
-  // Rules section from constraintsData
-  const constraintsList = Array.isArray(constraintsData?.constraints) ? constraintsData.constraints : [];
-  if (constraintsList.length > 0) {
-    html += `<div class="fact-group">`;
-    html += `<h3 class="fact-group-header">Rules</h3>`;
-    for (const c of constraintsList) {
-      const rawId  = c.id ?? '';
-      const name   = escHtml(rawId.replace(/^constraint:/, '').replace(/-/g, ' '));
-      const action = escHtml(onFailLabel[c.on_fail] ?? c.on_fail ?? '');
-      html += `
-        <div class="fact-card">
-          <div class="fact-card-header">
-            <span class="fact-card-name">${name}</span>
-            <span class="type-badge type-badge-constraint">rule</span>
-          </div>
-          ${action ? `<div class="fact-card-meta">${action}</div>` : ''}
-        </div>`;
-    }
-    html += `</div>`;
-  } else if (constraintsCount > 0) {
-    // Fallback: just show count if no full list available
-    html += `<div class="fact-group">`;
-    html += `<h3 class="fact-group-header">Rules</h3>`;
-    html += `<div class="fact-card"><div class="fact-card-header"><span class="fact-card-name">${constraintsCount} constraint${constraintsCount !== 1 ? 's' : ''} active</span><span class="type-badge type-badge-constraint">rule</span></div></div>`;
-    html += `</div>`;
-  }
-
-  brainState.innerHTML = html;
-}
-
-// ── Stats (Stats Bar) ────────────────────────────────────────
-async function loadStats() {
-  try {
-    const s = await apiFetch('/api/stats');
-    statTotal.textContent   = s.total_turns     ?? 0;
-    statBrain.textContent   = s.brain_answered  ?? 0;
-    statLlm.textContent     = s.llm_answered    ?? 0;
-    statLlmOnly.textContent = s.llm_only        ?? 0;
+    const m = await apiFetch('/api/metrics');
+    renderMetrics(m);
   } catch {
     // non-fatal
   }
 }
 
-// ── Trust Feed (Panel 3) ─────────────────────────────────────
-async function loadTrust() {
-  try {
-    const data = await apiFetch('/api/trust');
-    renderTrustFeed(Array.isArray(data) ? data : []);
-  } catch {
-    // non-fatal
-  }
-}
+function renderMetrics(m) {
+  const hitRate = typeof m.hit_rate === 'number' ? m.hit_rate : 0;
+  const avgLlm  = typeof m.avg_llm_calls_per_visit === 'number' ? m.avg_llm_calls_per_visit : 0;
+  const totLlm  = typeof m.total_llm_calls === 'number' ? m.total_llm_calls : 0;
+  const visits  = typeof m.visits_seen === 'number' ? m.visits_seen : 0;
 
-function renderTrustFeed(claims) {
-  if (claims.length === 0) {
-    trustFeed.innerHTML = '<p class="muted">No claims yet. Start chatting.</p>';
+  statHitRate.textContent     = `${Math.round(hitRate * 100)}%`;
+  statLlmPerVisit.textContent = avgLlm.toFixed(2);
+  statTotalLlm.textContent    = totLlm;
+  statVisits.textContent      = visits;
+
+  const perVisit = m.per_visit && typeof m.per_visit === 'object' ? m.per_visit : {};
+  const entries = Object.entries(perVisit);
+  if (entries.length === 0) {
+    metricsFeed.innerHTML = '<p class="muted">No visits yet. Chat with a guest or run a shift.</p>';
     return;
   }
 
-  let html = '';
-  for (const c of claims) {
-    const key         = escHtml(String(c.claim_key ?? '').slice(0, 60));
-    const state       = c.state ?? 'observed';
-    const acceptCount = typeof c.accept_count === 'number' ? c.accept_count : 0;
-    const progress    = typeof c.progress === 'number' ? c.progress : Math.min(acceptCount / 3, 1.0);
-    const pct         = Math.round(progress * 100);
-    const stateCls    = claimStateCls(state);
-    const isTrusted   = state === 'trusted';
-    const demoApproved = c.demo_approved === true;
+  // Order visits by their numeric suffix so the bar chart reads left-to-right in time.
+  entries.sort((a, b) => {
+    const na = Number(String(a[0]).replace(/\D/g, '')) || 0;
+    const nb = Number(String(b[0]).replace(/\D/g, '')) || 0;
+    return na - nb;
+  });
 
+  const maxLlm = Math.max(1, ...entries.map(([, v]) => v.llm_calls ?? 0));
+
+  let html = `
+    <div class="metric-summary">
+      <div class="metric-headline">${avgLlm.toFixed(2)} <small>LLM calls / visit</small></div>
+      <div class="metric-sub">HIT rate ${Math.round(hitRate * 100)}% · ${totLlm} LLM calls across ${visits} visit${visits !== 1 ? 's' : ''}</div>
+      <div class="metric-sub muted">Allergen decisions resolved by the Brain only — ${m.allergen_llm_calls ?? 0} LLM calls.</div>
+    </div>
+    <h3 class="fact-group-header" style="margin-top:14px;">LLM calls per visit</h3>
+    <div class="llm-chart">`;
+
+  for (const [vid, v] of entries) {
+    const calls = v.llm_calls ?? 0;
+    const pct = Math.round((calls / maxLlm) * 100);
+    const label = vid.replace(/^visit:/, '');
     html += `
-      <div class="claim-row${isTrusted ? ' trusted' : ''}">
-        <div class="claim-key">${key}</div>
-        <div class="turn-meta">
-          <span class="claim-state-badge ${stateCls}">${state}</span>
-          <small class="muted">${acceptCount} accept${acceptCount !== 1 ? 's' : ''}</small>
+      <div class="llm-bar-row">
+        <span class="llm-bar-label">${escHtml(label)}</span>
+        <div class="llm-bar-track">
+          <div class="llm-bar-fill ${calls === 0 ? 'zero' : ''}" style="width:${calls === 0 ? 100 : pct}%"></div>
         </div>
-        <div class="progress-bar">
-          <div class="progress-fill" style="width:${pct}%"></div>
-        </div>
-        ${isTrusted ? '<div class="claim-trusted-msg">✓ Brain can now answer this without LLM</div>' : ''}
-        ${isTrusted && demoApproved ? '<div class="claim-demo-note">Demo mode: admin-approved after 3 accepts</div>' : ''}
+        <span class="llm-bar-value">${calls === 0 ? '0 · 🧠' : `${calls} · 🤖`}</span>
       </div>`;
   }
-  trustFeed.innerHTML = html;
+  html += `</div>`;
+  metricsFeed.innerHTML = html;
 }
 
 // ── Chat ─────────────────────────────────────────────────────
+
+/**
+ * Send one message through /api/chat and render the reply + badge.
+ * Returns the parsed response (so the shift runner can chain turns on a visit).
+ */
+async function postTurn(message, { render = true } = {}) {
+  const payload = { message };
+  if (currentVisitId) payload.visit_id = currentVisitId;
+
+  let turnEl = null;
+  if (render) {
+    turnEl = document.createElement('div');
+    turnEl.className = 'turn';
+    turnEl.innerHTML = `
+      <div class="turn-q">${escHtml(message)}</div>
+      <div class="turn-a muted" style="font-size:13px">Thinking…</div>`;
+    messagesEl.appendChild(turnEl);
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+  }
+
+  const data = await apiFetch('/api/chat', { method: 'POST', body: JSON.stringify(payload) });
+
+  // The server opens a visit when none was supplied; keep subsequent turns on it.
+  if (data.visit_id) {
+    currentVisitId = data.visit_id;
+    setVisitBadge();
+  }
+
+  if (render && turnEl) renderReply(turnEl, message, data);
+  loadMetrics();
+  return data;
+}
+
+function renderReply(turnEl, message, data) {
+  const outcome = data.outcome ?? 'MISS';
+  const reply = data.reply && data.reply.trim() ? escHtml(data.reply) : vetoOrFallbackText(data);
+
+  let extra = '';
+  if (data.vetoed && Object.keys(data.vetoed).length) {
+    extra += renderVeto(data);
+  }
+  if (data.live_state_required) {
+    extra += `<div class="veto-note muted">↪ Needs live kitchen state — handed off to the running service (0 LLM).</div>`;
+  }
+
+  turnEl.innerHTML = `
+    <div class="turn-q">${escHtml(message)}</div>
+    <div class="turn-a">${reply}</div>
+    ${extra}
+    <div class="turn-meta">
+      ${outcomeBadgeHtml(outcome, data.llm_calls)}
+      <span class="reason-chip">${escHtml(reasonLabel(data.reason))}</span>
+    </div>`;
+  messagesEl.scrollTop = messagesEl.scrollHeight;
+}
+
+/** When the consult layer returns no answer text (e.g. a pure allergen veto). */
+function vetoOrFallbackText(data) {
+  if (data.vetoed && Object.keys(data.vetoed).length) {
+    return 'Ese plato no es seguro para la alergia declarada. Te propongo una alternativa segura:';
+  }
+  if (data.live_state_required) {
+    return 'Déjame comprobar el estado de tu pedido en cocina.';
+  }
+  return '(sin respuesta)';
+}
+
+function renderVeto(data) {
+  const vetoed = data.vetoed ?? {};
+  const alts = Array.isArray(data.safe_alternatives) ? data.safe_alternatives : [];
+  let html = `<div class="veto-box">`;
+  for (const [itemId, allergens] of Object.entries(vetoed)) {
+    const allergenNames = Object.keys(allergens).map(a => a.replace(/^allergen:/, ''));
+    html += `<div class="veto-line">🚫 <strong>${escHtml(itemLabel(itemId))}</strong> — contiene ${escHtml(allergenNames.join(', '))}</div>`;
+  }
+  if (alts.length) {
+    html += `<div class="veto-alts">✅ Seguro: ${alts.map(a => `<strong>${escHtml(itemLabel(a))}</strong>`).join(', ')}</div>`;
+  }
+  html += `</div>`;
+  return html;
+}
+
 async function sendMessage() {
   const message = msgInput.value.trim();
   if (!message || sending) return;
-
   sending = true;
   btnSend.disabled = true;
-
-  // Optimistic question display
-  const turnEl = document.createElement('div');
-  turnEl.className = 'turn';
-  turnEl.innerHTML = `
-    <div class="turn-q">${escHtml(message)}</div>
-    <div class="turn-a muted" style="font-size:13px">Thinking…</div>`;
-  messagesEl.appendChild(turnEl);
-  messagesEl.scrollTop = messagesEl.scrollHeight;
   msgInput.value = '';
-
   try {
-    const data = await apiFetch('/api/chat', {
-      method: 'POST',
-      body: JSON.stringify({ message }),
-    });
-
-    const reply    = escHtml(data.reply ?? '(no reply)');
-    const source   = data.source ?? 'llm';
-    const claimKey = data.claim_key ?? '';
-
-    turnEl.innerHTML = `
-      <div class="turn-q">${escHtml(message)}</div>
-      <div class="turn-a">${reply}</div>
-      <div class="turn-meta">
-        ${sourceBadgeHtml(source)}
-        <button class="thumb-btn" data-claim-key="${escHtml(claimKey)}" data-action="accept" title="Helpful">👍</button>
-        <button class="thumb-btn" data-claim-key="${escHtml(claimKey)}" data-action="reject" title="Not helpful">👎</button>
-      </div>`;
-
-    // Refresh trust feed right away
-    loadTrust();
-    loadStats();
+    await postTurn(message);
   } catch (err) {
     const errDiv = document.createElement('div');
     errDiv.className = 'error-notice';
     errDiv.textContent = `Chat error: ${err.message}`;
-    turnEl.appendChild(errDiv);
+    messagesEl.appendChild(errDiv);
   } finally {
     sending = false;
-    btnSend.disabled = !seeded;
+    btnSend.disabled = false;
     messagesEl.scrollTop = messagesEl.scrollHeight;
   }
 }
 
-// ── Feedback (thumbs) ────────────────────────────────────────
-async function handleFeedback(btn) {
-  const claimKey = btn.dataset.claimKey;
-  const action   = btn.dataset.action; // 'accept' | 'reject'
-  if (!claimKey) return;
+function startNewVisit() {
+  currentVisitId = null;
+  setVisitBadge();
+  const divider = document.createElement('div');
+  divider.className = 'visit-divider';
+  divider.textContent = '— new guest —';
+  messagesEl.appendChild(divider);
+  messagesEl.scrollTop = messagesEl.scrollHeight;
+}
 
-  // Disable both thumbs in this turn
-  const meta = btn.closest('.turn-meta');
-  if (meta) meta.querySelectorAll('.thumb-btn').forEach(b => b.disabled = true);
+// ── Run a shift ──────────────────────────────────────────────
+// Scripted guest visits. The "croque-coffee" pattern asks what coffee pairs with the
+// croque madame: a MISS the first time (a cold pairing the Brain must resolve), then a
+// HIT on later visits once the Brain has learned it — so LLM calls per visit fall to 0.
+const SHIFT_PATTERNS = {
+  'croque-coffee': [
+    'No allergies',
+    'The croque madame please',
+    'What coffee goes with the croque madame?',
+    'A cafe con leche please',
+    'The bill please',
+    'Cash',
+  ],
+  'gluten-safe-main': [
+    'I am allergic to gluten',
+    'Is the croque madame safe for me?',
+    'Then the huevos rotos, please',
+    'A flat white con avena',
+    'The bill please',
+    'Card',
+  ],
+  'no-allergy-avo': [
+    'No allergies',
+    'The avo toast please',
+    'A green detox please',
+    'Cash',
+  ],
+};
+
+async function runShift() {
+  if (shiftRunning) return;
+  shiftRunning = true;
+  btnRunShift.disabled = true;
+  btnSend.disabled = true;
+  const prevLabel = btnRunShift.textContent;
+
+  // Three rounds of the three patterns = 9 visits. Repeating the croque-coffee pattern
+  // across rounds is what drives its LLM/visit toward zero.
+  const ROUNDS = 3;
+  const patternOrder = ['croque-coffee', 'gluten-safe-main', 'no-allergy-avo'];
+  let visitNo = 0;
+  const total = ROUNDS * patternOrder.length;
 
   try {
-    await apiFetch(`/api/trust/${action}`, {
-      method: 'POST',
-      body: JSON.stringify({ claim_key: claimKey }),
-    });
-    btn.textContent = action === 'accept' ? '✓' : '✗';
-    loadTrust();
-  } catch (err) {
-    if (meta) {
-      showError(meta.closest('.turn'), `Feedback error: ${err.message}`);
+    for (let round = 0; round < ROUNDS; round++) {
+      for (const pattern of patternOrder) {
+        visitNo++;
+        btnRunShift.textContent = `Running… visit ${visitNo}/${total}`;
+        startNewVisit();
+        for (const line of SHIFT_PATTERNS[pattern]) {
+          // Render the turns so the HIT/MISS badges stream in the chat.
+          await postTurn(line);
+          await sleep(120);
+        }
+      }
     }
-    if (meta) meta.querySelectorAll('.thumb-btn').forEach(b => b.disabled = false);
+  } catch (err) {
+    showError(metricsFeed, `Shift error: ${err.message}`);
+  } finally {
+    shiftRunning = false;
+    btnRunShift.disabled = false;
+    btnRunShift.textContent = prevLabel;
+    btnSend.disabled = false;
+    await loadMetrics();
   }
 }
 
-// ── Event Listeners ──────────────────────────────────────────
+function sleep(ms) {
+  return new Promise(r => setTimeout(r, ms));
+}
 
+// ── Event Listeners ──────────────────────────────────────────
 btnConfigTab.addEventListener('click', () => toggleConfigPanel());
 btnSaveConfig.addEventListener('click', saveConfigForm);
-
-btnSeed.addEventListener('click', async () => {
-  if (!configured) {
-    showError(document.querySelector('.panel-setup .panel-body'), 'Save your configuration before seeding');
-    return;
-  }
-  btnSeed.disabled = true;
-
-  // Determine body: if the user has typed/uploaded a valid knowledge doc, send it;
-  // otherwise send empty {} to fall back to DEMO_SEED
-  const jsonText = knowledgeJson.value.trim();
-  let bodyPayload = '{}';
-  if (jsonText) {
-    const validation = validateJson(jsonText);
-    if (!validation.valid) {
-      applyValidationResult(validation);
-      showError(document.querySelector('.panel-setup .panel-body'), 'Fix JSON errors before seeding.');
-      btnSeed.disabled = !configured;
-      return;
-    }
-    bodyPayload = jsonText;
-  }
-
-  try {
-    const result = await apiFetch('/api/brain/seed', { method: 'POST', body: bodyPayload });
-    seeded = true;
-    btnSend.disabled = false;
-    chatStatus.textContent = '✓ Brain seeded';
-    chatStatus.className   = 'badge';
-
-    // Show seeded counts in a success message
-    const s = result.seeded ?? {};
-    const seedMsg = document.createElement('div');
-    seedMsg.className = 'badge badge-configured';
-    seedMsg.style.cssText = 'margin-bottom:8px; display:block;';
-    seedMsg.textContent = `✓ Seeded: ${s.facts ?? 0} facts, ${s.relationships ?? 0} relationships, ${s.rules ?? 0} rules`;
-    brainState.prepend(seedMsg);
-    setTimeout(() => seedMsg.remove(), 6000);
-
-    // Warn about any partial failures
-    const errs = Array.isArray(result.errors) ? result.errors : [];
-    if (errs.length > 0) {
-      const panelBody = document.querySelector('.panel-setup .panel-body');
-      const errSummary = errs.map(e => `${e.item}: ${e.error}`).join('\n');
-      showError(panelBody, `⚠ ${errs.length} item${errs.length !== 1 ? 's' : ''} failed to seed:\n${errSummary}`);
-    }
-
-    loadBrainState();
-  } catch (err) {
-    showError(document.querySelector('.panel-setup .panel-body'), `Seed error: ${err.message}`);
-  } finally {
-    btnSeed.disabled = !configured;
-  }
-});
-
-btnReset.addEventListener('click', async () => {
-  if (!confirm('Reset the brain? This clears all learned knowledge and chat history.')) return;
-  btnReset.disabled = true;
-  try {
-    await apiFetch('/api/brain/reset', { method: 'POST', body: '{}' });
-    seeded = false;
-    btnSend.disabled = true;
-    messagesEl.innerHTML = '';
-    trustFeed.innerHTML  = '<p class="muted">No claims yet. Start chatting.</p>';
-    chatStatus.textContent = 'Seed the brain first';
-    chatStatus.className   = 'badge muted';
-    statTotal.textContent = statBrain.textContent = statLlm.textContent = statLlmOnly.textContent = '0';
-    loadBrainState();
-  } catch (err) {
-    showError(document.querySelector('.panel-setup .panel-body'), `Reset error: ${err.message}`);
-  } finally {
-    btnReset.disabled = false;
-  }
-});
-
 btnSend.addEventListener('click', sendMessage);
+btnNewVisit.addEventListener('click', startNewVisit);
+btnRunShift.addEventListener('click', runShift);
 
 msgInput.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
@@ -616,19 +499,11 @@ msgInput.addEventListener('keydown', (e) => {
   }
 });
 
-// Delegate thumbs clicks
-messagesEl.addEventListener('click', (e) => {
-  const btn = e.target.closest('.thumb-btn');
-  if (btn) handleFeedback(btn);
-});
-
 // ── Init ─────────────────────────────────────────────────────
 document.addEventListener('DOMContentLoaded', () => {
+  setVisitBadge();
+  loadMenu();
   loadConfigStatus();
-  loadBrainState();
-  loadStats();
-  loadTrust();
-
-  setInterval(loadStats, 5000);
-  setInterval(loadTrust, 3000);
+  loadMetrics();
+  setInterval(loadMetrics, 4000);
 });

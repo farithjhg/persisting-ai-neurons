@@ -259,24 +259,73 @@ def make_anthropic_resolver(model):
 
     Receives ``{"question", "context_slice"}`` and returns the answer text. The client
     sends the ANTHROPIC_WORKSPACE_ID header via ``llm.make_client`` as the rest of the
-    LLM layer does. Importing the SDK here keeps the model-free core untouched.
+    LLM layer does. Importing the SDK here keeps the model-free core untouched. The
+    client is built lazily on the first MISS so missing credentials surface as a
+    resolver-call failure (which the counting fallback catches) rather than a crash at
+    startup.
     """
     import json as _json
 
     from .llm import make_client
 
-    client = make_client()
     system = ("You are a restaurant's virtual waiter answering one guest question from the "
               "compact menu context you are given. Answer briefly and only from that context; "
               "never guess an allergen. Reply with the answer text only.")
+    client = {}
 
     def resolver(request):
+        if "c" not in client:
+            client["c"] = make_client()
         content = (f"Question: {request['question']}\n\n"
                    f"Menu context (JSON):\n{_json.dumps(request['context_slice'], ensure_ascii=False)}")
-        response = client.messages.create(
+        response = client["c"].messages.create(
             model=model, max_tokens=512,
             system=system, messages=[{"role": "user", "content": content}])
         return next((b.text for b in response.content if getattr(b, "type", None) == "text"), "")
+
+    return resolver
+
+
+def _counting_fallback(request):
+    """A deterministic, model-free answer for a MISS when the live model is unavailable.
+
+    This mirrors the counting-fake resolver the consult tests use: it never calls a
+    network or a model, so the HIT/MISS/metrics story still renders (the turn still
+    counts as a MISS, +1 LLM, from the consult layer's point of view). It answers only
+    from the compressed context slice the consult layer already built, naming the dish
+    and its known allergens so the reply stays grounded.
+    """
+    items = (request.get("context_slice") or {}).get("items") or []
+    if items:
+        it = items[0]
+        allergens = it.get("allergens") or []
+        allergen_note = (f" Contiene: {', '.join(allergens)}." if allergens
+                         else " No consta ningún alérgeno registrado.")
+        desc = it.get("description") or ""
+        return (f"{it.get('name', 'Ese plato')}: {desc}{allergen_note}").strip()
+    return "No tengo ese dato ahora mismo; pregunta al personal, por favor."
+
+
+def make_consult_resolver(model):
+    """The consult MISS resolver with a logged counting fallback.
+
+    Prefer the real Anthropic model; on ANY failure (missing key, quota, network, SDK
+    import) log one clear line and resolve the MISS with the deterministic counting
+    fallback, so the demo's HIT/MISS/metrics story keeps rendering even without live
+    credentials. The badge still shows MISS: only the resolution source changes.
+    """
+    real = make_anthropic_resolver(model)
+    state = {"degraded": False}
+
+    def resolver(request):
+        if state["degraded"]:
+            return _counting_fallback(request)
+        try:
+            return real(request)
+        except Exception as exc:  # missing key / quota / network / SDK import
+            state["degraded"] = True
+            logging.warning("[consult] live model unavailable, using counting fallback: %s", exc)
+            return _counting_fallback(request)
 
     return resolver
 
@@ -297,11 +346,16 @@ def main():
             raise SystemExit("The LLM layer needs the Anthropic SDK: pip install -r requirements.txt "
                              "(or run with --nlu rules)")
     orchestrator = Orchestrator(waiter)
+    # The consult edge is the Brain-as-a-service surface: build it whenever its scoped
+    # token is set, independent of the floor waiter's --nlu mode. Its own session uses
+    # the offline rule-based understander (no LLM per turn) and only pays the resolver
+    # on a MISS answer, where make_consult_resolver prefers the real model and logs a
+    # counting fallback when live credentials are unavailable.
     consult = None
-    if args.nlu == "llm":
+    if args.consult_token:
         from .consult import brunchit_consult
         consult = brunchit_consult(args.menu or _default_menu_path(),
-                                   resolver=make_anthropic_resolver(args.consult_model))
+                                   resolver=make_consult_resolver(args.consult_model))
     server = serve(waiter, args.host, args.port, admin_token=args.admin_token, orchestrator=orchestrator,
                    staff_token=args.staff_token, consult=consult, consult_token=args.consult_token)
     start_service_loop(waiter)
