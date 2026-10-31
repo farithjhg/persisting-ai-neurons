@@ -1,0 +1,7 @@
+{
+  "task_id": "task-waiter-mvp-2026-10-28",
+  "task_description": "Ship the Virtual Waiter 'Brain as a Service' demo to a showable MVP: (1) add a genuinely gluten-free main to the Brunchit menu so a celiac guest is offered a real safe MAIN; (2) expose the model-free consult capability over the wire via a waiter-server HTTP endpoint (POST /consult, GET /consult/metrics) and an MCP tool (waiter_consult, waiter_consult_metrics), injecting the LLM resolver at the edge (real Anthropic in the server, counting fake in tests); (3) rewire the demo UI onto the consult layer with HIT/MISS badges, a live falling-LLM metrics panel, a run-a-shift control, and deterministic allergen vetoes. TDD-first throughout. Full suite (821 baseline) must stay green; the five named mechanics tests and all TrustBrain tests must stay green and unedited-to-fit; the hero-metric test must remain provable.",
+  "status": "pending",
+  "feature_order": ["FEAT-001", "FEAT-002", "FEAT-003"],
+  "blocked_reason": null
+}
