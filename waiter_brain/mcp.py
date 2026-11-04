@@ -20,7 +20,8 @@ import json
 import os
 import sys
 
-from .consult_api import CONSULT_TOKEN_ENV, consult_metrics, consult_turn
+from .consult import LearnRefused
+from .consult_api import CONSULT_TOKEN_ENV, consult_learn, consult_metrics, consult_turn
 from .waiter import VisitClosed
 
 PROTOCOL_VERSION = "2024-11-05"
@@ -38,6 +39,8 @@ TOOLS = [
                 "visit_id": {"type": "string"},
                 "message": {"type": "string"},
                 "table": {"type": "string"},
+                "language": {"type": "string"},
+                "resolve": {"type": "boolean"},
             },
             "required": ["message"],
             "additionalProperties": False,
@@ -48,6 +51,18 @@ TOOLS = [
         "description": ("Read the consult metrics: total_llm_calls, hit_rate, avg_llm_calls_per_visit, "
                         "visits_seen, allergen_llm_calls (always 0), and per_visit llm_calls."),
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "waiter_consult_learn",
+        "description": ("Hand back the host's answer to a learnable MISS (the learn_key the consult turn returned). "
+                        "The next guest asking the same question is answered from memory: a HIT, 0 LLM. Refused for "
+                        "allergen claims and personal data."),
+        "inputSchema": {
+            "type": "object",
+            "properties": {"learn_key": {"type": "string"}, "answer": {"type": "string"}},
+            "required": ["learn_key", "answer"],
+            "additionalProperties": False,
+        },
     },
 ]
 
@@ -73,9 +88,17 @@ class ConsultBackend:
         try:
             if tool == "waiter_consult":
                 return consult_turn(self.session, args.get("message"), args.get("visit_id"),
-                                    args.get("table", "consult"))
+                                    args.get("table", "consult"), args.get("language", "en"),
+                                    args.get("resolve", True))
             if tool == "waiter_consult_metrics":
                 return consult_metrics(self.session)
+            if tool == "waiter_consult_learn":
+                try:
+                    return consult_learn(self.session, args.get("learn_key"), args.get("answer"))
+                except KeyError:
+                    raise McpToolError("conflict", "unknown or already learned learn_key") from None
+                except LearnRefused as exc:
+                    raise McpToolError("refused", f"{exc.code}: {exc}") from None
             raise McpToolError("not_found", f"unknown tool {tool!r}")
         except KeyError as exc:
             raise McpToolError("not_found", f"unknown visit {exc.args[0]!r}") from None
