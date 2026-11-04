@@ -7,9 +7,12 @@ against it unchanged. Standard library only; no model is ever called.
 """
 
 import json
+import logging
 
 from .graph import EPISODIC, FACT
 from .restaurant import _seed_tables
+
+log = logging.getLogger(__name__)
 
 # Bump when this loader's emitted shape changes; a brain already seeded at this
 # version is left untouched (idempotent).
@@ -21,6 +24,24 @@ def _load(path_or_dict):
         return path_or_dict
     with open(path_or_dict, encoding="utf-8") as fh:
         return json.load(fh)
+
+
+def items_without_allergen_data(path_or_dict):
+    """Keys of menu items with no ``ingredients``, no ``direct_allergens`` and no
+    ``allergen_free: true`` declaration, in menu order. The allergen guard treats these
+    dishes as UNKNOWN: never safe for an allergic table."""
+    data = _load(path_or_dict)
+    return [key for key, spec in data.get("items", {}).items()
+            if not spec.get("ingredients") and not spec.get("direct_allergens")
+            and not spec.get("allergen_free")]
+
+
+def _warn_unknown(data):
+    missing = items_without_allergen_data(data)
+    if missing:
+        log.warning("%d menu item(s) have no ingredient or allergen data; the allergen guard treats them "
+                    "as unknown and will not offer them to an allergic table: %s", len(missing), ", ".join(missing))
+    return missing
 
 
 def item_id(key):
@@ -39,6 +60,7 @@ def seed_from_json(graph, path_or_dict, *, restaurant_id="restaurant:main"):
         return False
 
     data = _load(path_or_dict)
+    _warn_unknown(data)
     restaurant = data["restaurant"]
     allergens = data.get("allergens", {})
     allergy_labels = data.get("allergy_labels", {})
@@ -66,7 +88,8 @@ def seed_from_json(graph, path_or_dict, *, restaurant_id="restaurant:main"):
             graph.add_node(iid, "item", FACT, name=spec["name"],
                            category=spec["category"], kind=spec.get("kind"),
                            price=spec["price_eur"], description=spec.get("description", ""),
-                           aliases=list(spec.get("aliases", [])))
+                           aliases=list(spec.get("aliases", [])),
+                           allergen_free=bool(spec.get("allergen_free")))
             graph.add_edge(restaurant_id, "serves", iid, FACT)
             for ing in spec.get("ingredients", []):
                 graph.add_edge(iid, "contains", f"ingredient:{ing}", FACT)
@@ -109,6 +132,7 @@ def reseed_from_json(graph, path_or_dict, *, restaurant_id="restaurant:main"):
     Protected allergen relations are never undone. Returns the set of retired item ids.
     """
     data = _load(path_or_dict)
+    _warn_unknown(data)
     items = data.get("items", {})
     pairings = data.get("pairings", {})
     new_ids = {item_id(key) for key in items}
@@ -120,7 +144,8 @@ def reseed_from_json(graph, path_or_dict, *, restaurant_id="restaurant:main"):
             iid = item_id(key)
             props = dict(name=spec["name"], category=spec["category"], kind=spec.get("kind"),
                          price=spec["price_eur"], description=spec.get("description", ""),
-                         aliases=list(spec.get("aliases", [])))
+                         aliases=list(spec.get("aliases", [])),
+                         allergen_free=bool(spec.get("allergen_free")))
             if graph.node(iid) is None:
                 graph.add_node(iid, "item", FACT, **props)
                 graph.add_edge(restaurant_id, "serves", iid, FACT)

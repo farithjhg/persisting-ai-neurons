@@ -270,7 +270,9 @@ def make_anthropic_resolver(model):
 
     system = ("You are a restaurant's virtual waiter answering one guest question from the "
               "compact menu context you are given. Answer briefly and only from that context; "
-              "never guess an allergen. Reply with the answer text only.")
+              "never guess an allergen. When a dish's allergen_data is \"unknown\", its allergens "
+              "are not known: never say it has no allergens, and tell the guest to ask the staff. "
+              "Reply with the answer text only.")
     client = {}
 
     def resolver(request):
@@ -299,8 +301,13 @@ def _counting_fallback(request):
     if items:
         it = items[0]
         allergens = it.get("allergens") or []
-        allergen_note = (f" Contiene: {', '.join(allergens)}." if allergens
-                         else " No consta ningún alérgeno registrado.")
+        if allergens:
+            allergen_note = f" Contiene: {', '.join(allergens)}."
+        elif it.get("allergen_data") == "unknown":  # missing data is never "no allergens"
+            allergen_note = (" No tengo información de sus ingredientes; "
+                             "consulta los alérgenos con el personal, por favor.")
+        else:
+            allergen_note = " No consta ningún alérgeno registrado."
         desc = it.get("description") or ""
         return (f"{it.get('name', 'Ese plato')}: {desc}{allergen_note}").strip()
     return "No tengo ese dato ahora mismo; pregunta al personal, por favor."

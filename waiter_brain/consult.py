@@ -271,6 +271,8 @@ class ConsultSession:
                 "price": p.get("price"),
                 "description": p.get("description"),
                 "allergens": sorted(safety.allergens_of(self.g, iid)),
+                # "unknown": the menu has no ingredient data, so an empty list is NOT "no allergens".
+                "allergen_data": "known" if safety.has_allergen_data(self.g, iid) else "unknown",
             })
         return {
             "items": items,
