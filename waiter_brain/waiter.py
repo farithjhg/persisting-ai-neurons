@@ -18,7 +18,9 @@ from .privacy import mask
 from .recommender import rank
 from .restaurant import (RESTAURANT_ID, menu_items, seed, stage_for_category, stage_order, stage_prompt, table_by_number,
                          table_by_token)
-from .safety import allergen_name, allergens_of, allergy_label, conflicts
+from .safety import allergen_name, allergens_of, allergy_label, conflicts, has_allergen_data, is_unknown
+
+NO_INFO = "there is no ingredient information on file for it, so please check with the staff"
 
 
 class VisitClosed(Exception):
@@ -429,6 +431,9 @@ class Waiter:
         return f"May I suggest the {node['name']} ({euros(node['price'])})? {why[0].upper() + why[1:]}."
 
     def _conflict_text(self, item, found):
+        if is_unknown(found):  # missing data: say so, never claim what it contains
+            names = ", ".join(allergen_name(self.g, a) for a in found)
+            return f"the {self._name(item)} has no ingredient information on file (it may contain {names})"
         parts = [f"{allergen_name(self.g, a)} (from {', '.join(src)})" for a, src in found.items()]
         return f"the {self._name(item)} contains {', '.join(parts)}"
 
@@ -453,7 +458,9 @@ class Waiter:
         for n in menu_items(self.g, category, intent.kind):
             row = f"{n.props['name']} ({euros(n.props['price'])})"
             bad = conflicts(self.g, n.id, allergies)
-            if bad:
+            if bad and is_unknown(bad):
+                row += " [allergens unknown]"
+            elif bad:
                 row += f" [contains {', '.join(allergen_name(self.g, a) for a in bad)}]"
             rows.append(row)
         label = intent.kind or category
@@ -468,10 +475,17 @@ class Waiter:
             if ings:
                 text += f" Ingredients: {', '.join(ings)}."
             found = allergens_of(self.g, item)
-            text += (f" Allergens: {', '.join(allergen_name(self.g, a) for a in sorted(found))}."
-                     if found else " It is free from the major allergens.")
+            if found:
+                text += f" Allergens: {', '.join(allergen_name(self.g, a) for a in sorted(found))}."
+            elif has_allergen_data(self.g, item):
+                text += " It is free from the major allergens."
+            else:
+                text += f" I can't tell you its allergens: {NO_INFO}."
             bad = conflicts(self.g, item, self._allergies(vid))
-            if bad:
+            if bad and is_unknown(bad):
+                text += (f" Please note I can't confirm it is safe for your "
+                         f"{', '.join(allergy_label(self.g, a) for a in bad)} allergy.")
+            elif bad:
                 text += f" Please note it is NOT suitable for your {', '.join(allergy_label(self.g, a) for a in bad)} allergy."
             out.append(text)
         return " ".join(out)
@@ -499,13 +513,19 @@ class Waiter:
             elif intent.allergens:
                 for a in intent.allergens:
                     an = allergen_name(self.g, a)
-                    out.append(f"Yes, the {name} contains {an} (from {', '.join(found[a])})." if a in found
-                               else f"No, the {name} does not contain {an}.")
+                    if a in found:
+                        out.append(f"Yes, the {name} contains {an} (from {', '.join(found[a])}).")
+                    elif has_allergen_data(self.g, item):
+                        out.append(f"No, the {name} does not contain {an}.")
+                    else:
+                        out.append(f"I can't tell whether the {name} contains {an}: {NO_INFO}.")
             elif found:
                 out.append(f"The {name} contains: " + ", ".join(
                     f"{allergen_name(self.g, a)} (from {', '.join(s)})" for a, s in sorted(found.items())) + ".")
-            else:
+            elif has_allergen_data(self.g, item):
                 out.append(f"The {name} is free from the major allergens.")
+            else:
+                out.append(f"I can't tell you the allergens in the {name}: {NO_INFO}.")
         return " ".join(out + tail)
 
     def _on_declare_allergy(self, vid, intent):

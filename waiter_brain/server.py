@@ -29,7 +29,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import admin, consult_api, staff
 from .consolidation import learned_synapses
-from .consult_api import consult_metrics, consult_turn
+from .consult import LearnRefused
+from .consult_api import consult_answers, consult_forget, consult_learn, consult_metrics, consult_turn
 from .orchestrator import Orchestrator
 from .proactive import tick_all
 from .restaurant import TABLES, qr_payload
@@ -85,10 +86,23 @@ def make_handler(waiter, admin_token=None, orchestrator=None, staff_token=None, 
                 if consult is None:
                     return self._send(404, {"error": "consult disabled: no session configured"})
                 if method == "GET":
+                    if self.path == "/consult/answers":
+                        return self._send(200, consult_answers(consult))
                     return self._send(200, consult_metrics(consult))
                 body = self._body()
+                if self.path == "/consult/learn":
+                    try:
+                        code, payload = 201, consult_learn(consult, body.get("learn_key"), body.get("answer"))
+                    except KeyError:
+                        code, payload = 409, {"error": "unknown or already learned learn_key"}
+                    except LearnRefused as exc:
+                        code, payload = 422, {"error": str(exc), "refused": exc.code}
+                    return self._send(code, payload)
+                if self.path == "/consult/forget":
+                    return self._send(200, consult_forget(consult, body.get("learn_key")))
                 code, payload = 200, consult_turn(consult, body.get("message"), body.get("visit_id"),
-                                                  body.get("table", "consult"))
+                                                  body.get("table", "consult"), body.get("language", "en"),
+                                                  body.get("resolve", True))
             except admin.ApiError as exc:          # staff auth: 403 disabled, 401 wrong
                 code, payload = exc.code, {"error": str(exc)}
             except KeyError:                        # unknown visit id
@@ -114,7 +128,7 @@ def make_handler(waiter, admin_token=None, orchestrator=None, staff_token=None, 
                 return self._admin("GET")
             if self.path.startswith("/staff/"):
                 return self._staff("GET")
-            if self.path == "/consult/metrics":
+            if self.path in ("/consult/metrics", "/consult/answers"):
                 return self._consult("GET")
             url = urllib.parse.urlparse(self.path)
             m = re.fullmatch(r"/t/([\w-]+)", url.path)
@@ -152,7 +166,7 @@ def make_handler(waiter, admin_token=None, orchestrator=None, staff_token=None, 
                 return self._admin("POST")
             if self.path.startswith("/staff/"):
                 return self._staff("POST")
-            if self.path == "/consult":
+            if self.path in ("/consult", "/consult/learn", "/consult/forget"):
                 return self._consult("POST")
             try:
                 body = self._body()
@@ -244,6 +258,9 @@ def parse_args(argv=None):
                     help="llm: Claude understands customers (falls back to rules on errors); rules: offline only")
     ap.add_argument("--consult-model", default=os.environ.get("WAITER_CONSULT_MODEL", "claude-haiku-5-5"),
                     help="model id the consult resolver asks on a MISS (or set WAITER_CONSULT_MODEL)")
+    ap.add_argument("--consult-answers", default=os.environ.get("WAITER_CONSULT_ANSWERS"),
+                    help="JSONL file that keeps answers learned from the host across restarts "
+                         "(or set WAITER_CONSULT_ANSWERS; in memory when omitted)")
     ap.add_argument("--menu", default=os.environ.get("WAITER_MENU"),
                     help="Brunchit menu JSON for the consult session (default: docs/brunchit-waiter-menu.json)")
     return ap.parse_args(argv)
@@ -270,7 +287,9 @@ def make_anthropic_resolver(model):
 
     system = ("You are a restaurant's virtual waiter answering one guest question from the "
               "compact menu context you are given. Answer briefly and only from that context; "
-              "never guess an allergen. Reply with the answer text only.")
+              "never guess an allergen. When a dish's allergen_data is \"unknown\", its allergens "
+              "are not known: never say it has no allergens, and tell the guest to ask the staff. "
+              "Reply with the answer text only.")
     client = {}
 
     def resolver(request):
@@ -299,8 +318,13 @@ def _counting_fallback(request):
     if items:
         it = items[0]
         allergens = it.get("allergens") or []
-        allergen_note = (f" Contiene: {', '.join(allergens)}." if allergens
-                         else " No consta ningún alérgeno registrado.")
+        if allergens:
+            allergen_note = f" Contiene: {', '.join(allergens)}."
+        elif it.get("allergen_data") == "unknown":  # missing data is never "no allergens"
+            allergen_note = (" No tengo información de sus ingredientes; "
+                             "consulta los alérgenos con el personal, por favor.")
+        else:
+            allergen_note = " No consta ningún alérgeno registrado."
         desc = it.get("description") or ""
         return (f"{it.get('name', 'Ese plato')}: {desc}{allergen_note}").strip()
     return "No tengo ese dato ahora mismo; pregunta al personal, por favor."
@@ -353,9 +377,11 @@ def main():
     # counting fallback when live credentials are unavailable.
     consult = None
     if args.consult_token:
+        from .answer_memory import AnswerMemory
         from .consult import brunchit_consult
         consult = brunchit_consult(args.menu or _default_menu_path(),
-                                   resolver=make_consult_resolver(args.consult_model))
+                                   resolver=make_consult_resolver(args.consult_model),
+                                   answers=AnswerMemory(args.consult_answers))
     server = serve(waiter, args.host, args.port, admin_token=args.admin_token, orchestrator=orchestrator,
                    staff_token=args.staff_token, consult=consult, consult_token=args.consult_token)
     start_service_loop(waiter)

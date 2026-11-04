@@ -149,6 +149,7 @@
       "description": "Agua mineral con gas.",
       "ingredients": [],
       "direct_allergens": [],
+      "allergen_free": true,
       "aliases": ["agua con gas", "sparkling water", "agua"]
     }
   },

@@ -10,7 +10,7 @@ RESTAURANT_ID = "restaurant:main"
 
 # Bump when the curated knowledge changes shape, and add an upgrade step below:
 # brains already on disk were seeded with an older version.
-KNOWLEDGE_VERSION = 3
+KNOWLEDGE_VERSION = 4
 
 TABLES = range(1, 13)  # each table has a QR code holding an unguessable token
 
@@ -75,6 +75,10 @@ ITEMS = {
     "cola": ("Cola", "drink", "soft", 2.80, "Classic cola.", [], [], ["cola", "coke"]),
 }
 
+# Dishes the restaurant declares free of the major allergens although they list no
+# ingredients. Any other ingredient-less dish is UNKNOWN to the allergen guard, never safe.
+ALLERGEN_FREE = frozenset({"sparkling-water", "cola"})
+
 # Sommelier priors: dish -> {drink: strength}. Learning adjusts on top of these.
 PAIRINGS = {
     "ribeye-steak": {"malbec": 1.0, "rioja": 0.8, "ipa": 0.6},
@@ -119,7 +123,8 @@ def seed(graph):
         for key, (name, cat, kind, price, desc, ings, direct, aliases) in ITEMS.items():
             iid = item_id(key)
             graph.add_node(iid, "item", FACT, name=name, category=cat, kind=kind,
-                           price=price, description=desc, aliases=aliases)
+                           price=price, description=desc, aliases=aliases,
+                           **({"allergen_free": True} if key in ALLERGEN_FREE else {}))
             graph.add_edge(RESTAURANT_ID, "serves", iid, FACT)
             for ing in ings:
                 graph.add_edge(iid, "contains", f"ingredient:{ing}", FACT)
@@ -202,5 +207,9 @@ def _upgrade(graph, version):
             graph.add_edge("stage:ALLERGIES", "next", "stage:DRINKS", FACT)
         if version < 3:  # v3: tables with QR codes
             _seed_tables(graph)
+        if version < 4:  # v4: an ingredient-less dish is UNKNOWN unless declared allergen-free
+            for key in ALLERGEN_FREE:
+                if graph.node(item_id(key)):
+                    graph.set_props(item_id(key), allergen_free=True)
         graph.set_props(RESTAURANT_ID, version=KNOWLEDGE_VERSION)
     return True

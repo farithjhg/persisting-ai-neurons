@@ -17,11 +17,14 @@ decisions are always served from :mod:`waiter_brain.safety` and are never resolv
 the resolver.
 """
 
+from collections import OrderedDict
 from dataclasses import dataclass
 
 from neurons.graph import FACT, LEARNED, Graph
 
 from . import safety
+from .answer_memory import (MAX_ANSWER_CHARS, AnswerMemory, fingerprint, has_masked_data, makes_allergen_claim,
+                            parse_key, question_key)
 from .brunchit_seed import seed_from_json
 from .graph import EPISODIC
 from .nlu import _any, normalize
@@ -40,6 +43,18 @@ CONFIDENCE = 1.0
 _SAFETY_INTENTS = frozenset({"ask_allergens", "declare_allergy", "no_allergies", "confirm_allergies"})
 _FLOW_INTENTS = frozenset({"greet", "order", "accept", "reject", "skip", "pay", "ask_bill",
                            "feedback", "call_staff", "ask_menu", "recommend"})
+
+# Words that put a question on the allergen topic: the FACT-only guard owns those, so they
+# are never learned from a host answer nor served from learned memory.
+_ALLERGY_TOPIC = ("allerg", "alerg", "intoleran", "celiac", "coeliac", "celiaq")
+
+# Words that point back to something said earlier ("is it spicy?"): without a dish named in
+# the question itself, its answer depends on the conversation, so it is never learned.
+_ANAPHORA = frozenset("it its this that these those they them one ones eso esto este esta estos estas ese esa "
+                      "esos esas ello lo".split())
+
+# Learn keys issued by consult turns and not yet learned (bounded: a host learns right after).
+_ISSUED_MAX = 10000
 
 # A live-state question asks about something only the running business knows right now
 # (is my order ready, how long, where is my table in the queue). No amount of learning
@@ -75,21 +90,32 @@ class Consult:
     live_state_required: bool = False
     vetoed: dict = None             # allergen-guard: {item_id: {allergen_id: [source names]}}
     safe_alternatives: list = None  # allergen-guard: item ids safe for this table, best first
+    learn_key: str = None           # on a learnable MISS: hand the host's answer back with this key
 
 
-def brunchit_consult(seed_path_or_dict, *, resolver=None, understander=None, clock=None):
+class LearnRefused(ValueError):
+    """The Brain will not learn this answer; ``code`` says why (allergen-claim, personal-data, ...)."""
+
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
+def brunchit_consult(seed_path_or_dict, *, resolver=None, understander=None, clock=None, answers=None):
     """Build a :class:`ConsultSession` over a fresh Brunchit-seeded Waiter.
 
     ``seed_path_or_dict`` is passed straight to ``brunchit_seed.seed_from_json``. The
     restaurant node is pinned to the curated-knowledge version so the Waiter's own
-    ``restaurant.seed`` is a no-op and does not overwrite the Brunchit menu.
+    ``restaurant.seed`` is a no-op and does not overwrite the Brunchit menu. ``answers`` is
+    the :class:`~waiter_brain.answer_memory.AnswerMemory` that keeps learned answers (in
+    memory when omitted; pass one with a path to keep them across restarts).
     """
     graph = Graph(clock=clock) if clock is not None else Graph()
     seed_from_json(graph, seed_path_or_dict)
     # Keep Waiter.__init__'s seed(graph) a no-op: the Brunchit menu already fills the graph.
     graph.set_props(RESTAURANT_ID, version=KNOWLEDGE_VERSION)
     waiter = Waiter(graph, understander=understander)
-    return ConsultSession(waiter, resolver=resolver)
+    return ConsultSession(waiter, resolver=resolver, answers=answers)
 
 
 class ConsultSession:
@@ -100,7 +126,7 @@ class ConsultSession:
     string. It is never called for an allergen decision.
     """
 
-    def __init__(self, waiter, resolver=None, confidence=CONFIDENCE):
+    def __init__(self, waiter, resolver=None, confidence=CONFIDENCE, answers=None):
         self.waiter = waiter
         self.g = waiter.g
         self.resolver = resolver
@@ -109,6 +135,9 @@ class ConsultSession:
         self._turns = {}            # visit_id -> number of classified turns
         self._hits = {}             # visit_id -> number of HIT turns
         self._allergen_llm = 0      # allergen decisions ever resolved by an LLM (must stay 0)
+        self.answers = answers if answers is not None else AnswerMemory()
+        self._issued = OrderedDict()  # learn_key -> True, issued on a learnable MISS
+        self._answer_hits = 0       # turns answered from learned memory
 
     # --------------------------------------------------------------- lifecycle
 
@@ -116,12 +145,29 @@ class ConsultSession:
         """Seat a table (the greeting is the Brain's, not a consult turn)."""
         return self.waiter.open_visit(table)
 
-    def handle(self, vid, text):
-        """Classify one customer turn, let the Waiter act, resolve a MISS via the host."""
+    def handle(self, vid, text, language="en", resolve=True):
+        """Classify one customer turn, let the Waiter act, resolve a MISS via the host.
+
+        ``language`` is the language the host answers in: part of the learn key, so an
+        answer is reused only for the same language. ``resolve=False`` leaves a MISS to the
+        host's own flow: the resolver is not called, ``answer`` is ``None``, and the turn still
+        counts the one LLM call the host will pay.
+        """
         self._turns[vid] = self._turns.get(vid, 0) + 1
         masked = mask(text)
         intent = self.waiter.nlu.understand(masked, context=self.waiter._context(vid))
         plan = self._classify(vid, masked, intent)
+
+        # consult -> host answers -> learn -> reuse: a question the Brain could not ground but
+        # has since learned from the host is answered from memory, unless the menu facts it
+        # was about changed since it was learned.
+        key = self._learn_key(masked, intent, plan, language)
+        if key is not None:
+            learned = self.answers.get(key)
+            if learned and learned.get("fingerprint") == fingerprint(self.g, parse_key(key)[0]):
+                plan = {"outcome": "HIT", "reason": "learned-answer", "answer": learned["text"]}
+                self._answer_hits += 1
+                key = None
 
         # A live-state question is a structural hand-off to the host's live data, not an
         # LLM text guess and never a stored/learned answer: the Waiter does not act on it
@@ -140,16 +186,85 @@ class ConsultSession:
                            context_slice=None, live_state_required=False,
                            vetoed=plan.get("vetoed"), safe_alternatives=plan.get("safe_alternatives"))
 
-        # MISS: build the compressed context slice and ask the host resolver.
+        # MISS: build the compressed context slice and ask the host resolver (or leave the
+        # answer to the host's own flow when it resolves the MISS itself).
         slice_ = self._context_slice(vid, plan["items"])
-        answer = self._resolve(plan["question"], slice_)
+        answer = self._resolve(plan["question"], slice_) if resolve else None
         self._llm_calls[vid] = self._llm_calls.get(vid, 0) + 1
+        if key is not None:
+            self._issued[key] = True
+            self._issued.move_to_end(key)
+            while len(self._issued) > _ISSUED_MAX:
+                self._issued.popitem(last=False)
         # Record the resolution as episodic evidence (a learnable pairing) when there is
         # one; it rides the Waiter's own consolidation on close, never a trusted string.
         if plan.get("learn_pairing"):
             self._record_pairing(vid, *plan["learn_pairing"])
         return Consult("MISS", answer, plan["reason"], vid, llm_calls=1,
-                       context_slice=slice_, live_state_required=False)
+                       context_slice=slice_, live_state_required=False, learn_key=key)
+
+    # ------------------------------------------------------- learned answers
+
+    def _learn_key(self, masked, intent, plan, language):
+        """The key under which a host answer to this turn may be learned, or ``None``.
+
+        Only knowledge questions the Brain could not ground are learnable: not live state,
+        not service-flow turns (orders, the bill: the host owns those), never an allergen
+        topic (the FACT-only guard owns it) and never a question carrying personal data.
+        """
+        if plan.get("outcome") != "MISS" or plan.get("reason") not in ("ungrounded", "cold-pairing"):
+            return None
+        if intent.allergens or intent.declare or intent.no_allergies or has_masked_data(masked):
+            return None
+        tokens = normalize(masked)
+        if any(marker in t for t in tokens for marker in _ALLERGY_TOPIC):
+            return None
+        items = [i for i, _ in intent.items]
+        alias_words = set()
+        for iid in items:
+            p = self.g.node(iid).props
+            for alias in [p.get("name", "")] + list(p.get("aliases", [])):
+                alias_words.update(normalize(alias))
+        residual = [t for t in tokens if t not in alias_words and not t.isdigit()]
+        if not items and (not residual or any(t in _ANAPHORA for t in residual)):
+            return None
+        return question_key(items, residual, language)
+
+    def learn(self, key, answer, source="host"):
+        """Keep the host's answer to a question this session issued ``key`` for.
+
+        Raises ``KeyError`` for a key this session did not issue (or already learned), and
+        :class:`LearnRefused` for an answer the Brain will not keep: empty or too long, with
+        personal data, or making an allergen claim (only the FACT-only guard may).
+        """
+        if key not in self._issued:
+            raise KeyError(key)
+        items = parse_key(key)[0]
+        text = mask(answer.strip()) if isinstance(answer, str) else ""
+        if not text:
+            raise LearnRefused("empty", "'answer' is required")
+        if len(text) > MAX_ANSWER_CHARS:
+            raise LearnRefused("too-long", f"'answer' is longer than {MAX_ANSWER_CHARS} characters")
+        if has_masked_data(text):
+            raise LearnRefused("personal-data", "the answer contains personal data")
+        if makes_allergen_claim(text):
+            raise LearnRefused("allergen-claim", "the answer makes an allergen claim; only the allergen guard may")
+        rec = self.answers.put(key, text, fingerprint(self.g, items), source=source)
+        del self._issued[key]
+        return rec
+
+    def forget(self, key):
+        """Drop a learned answer (a staff correction). True when there was one."""
+        return self.answers.forget(key)
+
+    def learned_answers(self):
+        """Every learned answer, flagged ``stale`` when its dishes' menu facts changed since."""
+        out = []
+        for key, rec in sorted(self.answers.all().items()):
+            out.append({"key": key, "text": rec["text"], "source": rec.get("source"),
+                        "learned_at": rec.get("learned_at"),
+                        "stale": rec.get("fingerprint") != fingerprint(self.g, parse_key(key)[0])})
+        return out
 
     # -------------------------------------------------------------- classify
 
@@ -271,6 +386,8 @@ class ConsultSession:
                 "price": p.get("price"),
                 "description": p.get("description"),
                 "allergens": sorted(safety.allergens_of(self.g, iid)),
+                # "unknown": the menu has no ingredient data, so an empty list is NOT "no allergens".
+                "allergen_data": "known" if safety.has_allergen_data(self.g, iid) else "unknown",
             })
         return {
             "items": items,
@@ -306,6 +423,13 @@ class ConsultSession:
 
     def total_llm_calls(self):
         return sum(self._llm_calls.values())
+
+    def answer_hits(self):
+        """Turns answered from learned memory: HITs a host answer taught the Brain."""
+        return self._answer_hits
+
+    def answers_learned(self):
+        return len(self.answers)
 
     def allergen_llm_calls(self):
         """LLM calls ever paid for an allergen decision. By construction, always 0."""

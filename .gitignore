@@ -6,6 +6,11 @@
 
 # Python
 __pycache__/
+*.pyc
+.pytest_cache/
+
+# OS cruft
+.DS_Store
 
 # Local secrets (ANTHROPIC_API_KEY, tokens, DB credentials)
 .env
