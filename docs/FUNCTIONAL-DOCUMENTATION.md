@@ -1,6 +1,6 @@
 # Neurons — Brain as a Service: Functional Documentation
 
-**Version:** post-MVP (October 2026)  
+**Version:** post-MVP (October 2026; updated November 2026 after the first external host integration, ai-waiter-pro)  
 **Audience:** Technical architects and AI project experts evaluating the platform  
 **Purpose:** Validate the core concept and answer the question: *why would anyone pay for this?*
 
@@ -29,10 +29,12 @@ User → Host System (owns the UX, tools, LLM, orchestration)
            │
            ├─ (on MISS) Host resolves with its own LLM / tools
            │
-           └─ Brain.learn(question, resolved answer, provenance)
+           └─ Brain.learn(question, resolved answer, provenance)   ← planned, not built (see 1.3)
                    └─ governed entry into the knowledge graph
                       (provisional until evidence earns it trust)
 ```
+
+Today the waiter Brain learns from **closed visits** (what guests did), not from answers a host submits.
 
 The host system owns the user interface, orchestration, and tools. The Brain is a **consultable sidecar** that reduces the fraction of queries that need a live model call — and grows that reduction with every interaction.
 
@@ -48,11 +50,11 @@ The critical invariant: **learning can only reinforce or weaken connections betw
 
 ### 1.3 How a question becomes a HIT
 
-1. The host sends `POST /consult {message}` to the Brain's HTTP/MCP interface.
-2. The Brain matches the question against its known patterns (FACT neurons, learned synapse weights).
-3. If confidence exceeds the threshold and the question is safety-safe (no constraint violations): **HIT** — returns a deterministic answer with the grounding citation. Zero LLM calls.
-4. If not: **MISS** — returns a compressed context slice (the relevant neurons only, not the whole knowledge base) for the host to use as grounded input to its LLM. One LLM call at the host.
-5. The host's answer can be submitted back as a candidate — governed, provisional, not trusted yet.
+1. The host sends `POST /consult {message, visit_id?, table?}` to the Brain's HTTP/MCP interface.
+2. The Brain's understander (in the consult server: the offline rule-based matcher, English keywords) turns the message into an intent and the dishes and allergens it names.
+3. If the intent is an allergen question or declaration, a price, a service-flow step, or a pairing learned above the confidence line: **HIT** — a deterministic answer with its `reason` (`allergen-guard`, `menu-fact`, `service-flow`, `learned-pairing`), plus `vetoed` (the allergen path) and `safe_alternatives` when a dish conflicts with the table's declared allergies. Zero LLM calls.
+4. If not: **MISS** — the consult layer builds a compressed context slice (the named dishes and their allergens, the stage, the table's allergies). Over HTTP the **Brain server resolves the MISS itself** with its own resolver (Anthropic model, or a no-cost counting fallback when the model is unavailable) and returns that `answer` together with the `context_slice`; the MISS counts one LLM call. A host that prefers its own LLM can discard that answer, but the Brain has already paid (or counted) the call.
+5. Submitting the host's answer back as a candidate (`learn`) is **planned, not built**. Learning today comes from consolidating closed visits (Part 1.4).
 
 ### 1.4 How a MISS becomes a HIT over time
 
@@ -63,6 +65,8 @@ Each completed session (visit, support interaction) is consolidated:
 - A pairing confirmed by 20 guests survives a year of inactivity; a one-off fades and is pruned.
 
 This is **intelligence from actions, not from words.** A guest who says "no" but then orders the wine anyway gets credit for the acceptance — the system follows what happened, not what was said.
+
+Consolidation runs when a visit **closes**. In the floor waiter a visit closes on payment, or the orchestrator abandons it once it goes quiet. A consult-API visit closes only when the guest's own message is a payment ("cash", "paid", "pay now"): the consult API has no close or abandon call, and the orchestrator only watches the floor waiter, not the consult session. A host that takes payment outside the chat therefore never closes its consult visits, and nothing is learned from them (see Part 5).
 
 ---
 
@@ -94,16 +98,18 @@ This is **intelligence from actions, not from words.** A guest who says "no" but
 |---|---|---|
 | Restaurant knowledge seed (menu, allergens, ingredients, pairings, flow) | ✅ Shipped | `waiter_brain/restaurant.py` ("La Neurona") |
 | Brunchit Chueca real-world seed | ✅ Shipped | `waiter_brain/brunchit_seed.py` + `docs/brunchit-waiter-menu.json` |
-| Allergen safety (deterministic, 0 LLM, path-based) | ✅ Shipped | Tested: 0 allergen LLM calls across all visits, any phrasing |
+| Allergen safety (deterministic, 0 LLM, path-based) | ✅ Shipped | 0 LLM for every allergen question the understander **recognises**. The rule-based understander is English-keyword based: Spanish phrasings such as "¿es seguro el Croque Madame para mí?" or "tengo alergia al gluten" are classified MISS and sent to the resolver LLM (see Part 5, P0) |
+| Unknown allergen data fails closed | ✅ Shipped (520bcbd) | A dish with no ingredients, no direct allergens and no `allergen_free` declaration conflicts with every declared allergy ("no ingredient information"): never offered to an allergic table, never called "free from the major allergens". The menu loader logs which items have no data |
 | Gluten-free main (Huevos Rotos con Aguacate) | ✅ Shipped | Egg-only allergen; genuinely celiac-safe |
 | Service flow (GREETING→ALLERGIES→DRINKS→MAINS→DESSERT→BILL→PAID) | ✅ Shipped | Stage graph, deterministic prompt per stage |
 | Pairing suggestions (seed priors + learned reinforcement) | ✅ Shipped | Brain suggests the confirmed-by-guests pairing, not the menu default |
-| Learning from actions (accepted/rejected/ordered-anyway) | ✅ Shipped | Actions not words; idempotent; survives restart |
+| Learning from actions (accepted/rejected/ordered-anyway) | ✅ Shipped | Actions not words; idempotent; survives restart **for the floor waiter** (`--brain` WAL). The consult session is in memory and starts fresh on every server start |
 | Memory lifecycle (abandon/consolidate/archive/forget) | ✅ Shipped | Quiet-visit detection, orchestrator cycle |
 | Consult layer (`waiter_brain/consult.py`) | ✅ Shipped | HIT/MISS model, per-visit LLM counter, compressed context slice |
 | Consult over HTTP (`POST /consult`, `GET /consult/metrics`) | ✅ Shipped | Dedicated scoped consult token (not staff/admin) |
 | Consult over MCP (`waiter_consult`, `waiter_consult_metrics` tools) | ✅ Shipped | Same scoped token; admin tools off by default |
-| Falling-LLM hero metric (proven in tests) | ✅ Shipped | avg LLM/visit: 0.33 early → 0.0 later; allergen always 0 |
+| Falling-LLM hero metric (proven in tests) | ✅ Shipped | avg LLM/visit: 0.33 early → 0.0 later, in-process with closed visits. `allergen_llm_calls` is 0 by construction (no code path increments it), so it cannot reveal an allergen question the understander misread as a MISS |
+| First external host: ai-waiter-pro (Next.js + Firestore + Genkit) | 🧪 Demo | Host-side adapter behind a flag, menu exporter from Firestore, metrics proxy, HIT/MISS badge; recorded runs in ai-waiter-pro's `DEMO.md` (branch `claude/neurons-joint-demo-d8b35c`). See Part 9 |
 
 ### 2.3 E-commerce returns use case (`examples/returns/`)
 
@@ -211,6 +217,9 @@ These are honest gaps, not deferred "nice to haves." They are required for a pro
 | **Customer erasure (GDPR)** | Erasing one customer's episodic data, learned contributions, evidence, and WAL entries is not built. `.torn.<n>` forensic files are not auto-cleaned. | `neurons/store.py`, WAL lifecycle |
 | **Restore drill + 15-min RPO** | Daily backups exist but no restore has been drilled. EFS advisory lock behavior on AWS is unverified. | Ops/infra |
 | **Pooled multi-tenant hosting** | One Fargate task per brain at $50–55/month does not scale to many small tenants. There is no shared brain server with namespace isolation. | New architecture decision |
+| **Allergen understanding beyond English** | The consult server's rule-based understander matches English intent words. Non-English allergen questions ("¿es seguro … para mí?") and declarations ("tengo alergia al gluten") become MISS and reach the resolver LLM, and the declared allergy is not recorded. Also, "soy celíaco" declares a **soy** allergy as well as gluten, because Spanish "soy" ("I am") matches the soy alias. A real restaurant's guests write in their own language: this is a safety gap, not a UX one. | `waiter_brain/nlu.py` (multilingual intent words, alias collisions), or a host-side understander |
+| **Consult visit lifecycle** | The consult API has no close/abandon call and the orchestrator does not watch consult visits, so a visit closes only when the guest types a payment. Hosts that take payment outside the chat never close visits: nothing is consolidated, nothing is learned, and the falling-LLM curve stays flat. | `waiter_brain/consult_api.py` (`POST /consult/visits/<id>/close`), orchestrator |
+| **Consult session persistence** | `brunchit_consult` builds the consult graph in memory from the menu file at every start (the `--brain` WAL belongs to the floor waiter). A restart loses learned pairings, visits and metrics. | `waiter_brain/consult.py`, `waiter_brain/server.py` |
 
 ### P1 — Required before enterprise accounts
 
@@ -222,6 +231,10 @@ These are honest gaps, not deferred "nice to haves." They are required for a pro
 | **Report key rotation** | One static report key per brain; no rotation mechanism. |
 | **Operational metrics and alerts** | No readiness checks, metrics per brain, or alert on evidence-poisoning patterns, trust withdrawal spikes, or WAL growth. |
 | **Input spotlighting on MISS** | The context slice handed to the host LLM has no explicit provenance delimiter. A prompt-injection in seed text could influence a MISS reply (the Brain's own decision path is unaffected, but the guest-facing reply could be manipulated). |
+| **Host-resolved MISS mode** | Over HTTP the Brain server resolves every MISS with its own resolver before replying. A host that answers with its own LLM discards that answer, and the MISS is paid (or counted) twice. The first live-model attempt also takes about 7 s before the counting fallback, so a cold MISS can exceed a host's timeout. A flag to return the context slice without resolving would let the host own the call. |
+| **Knowledge vs. transactional HITs** | `service-flow` HITs (order, bill, pay) answer from the Brain's own visit state; for an external host that owns the cart, "Here is your bill: €0.00" is wrong. The response has a `reason` but no intent, so hosts must relay only knowledge reasons (`allergen-guard`, `menu-fact`, `learned-pairing`). The consult reply should carry the intent and a "host owns this" flag. |
+| **Menu sync for the consult session** | `reseed_from_json` exists but no API exposes it to the consult session. A host's menu change reaches the Brain only through a re-export and a server restart (which also loses what was learned). |
+| **Non-English answers** | HIT answers are English strings. A host serving Spanish guests either shows English text or translates it, and translating a safety sentence with a model reintroduces the risk the Brain removes. Answers should come as structured verdicts plus per-locale templates. |
 
 ### P2 — Required before general availability
 
@@ -239,7 +252,30 @@ These are honest gaps, not deferred "nice to haves." They are required for a pro
 
 This is the integration pattern a paying tenant would implement. It answers the "how does this actually work in my stack" question architects will ask.
 
-### 6.1 What the host implements
+### 6.0 The consult HTTP contract as built
+
+```
+POST /consult              Authorization: Bearer <consult token>
+  {"message": "...", "visit_id": "visit:0001"?, "table": "5"?}
+  → 200 {"outcome": "HIT"|"MISS", "answer": str|null, "reason": str, "visit_id": str,
+         "llm_calls": 0|1, "context_slice": {...}|null, "live_state_required": bool,
+         "vetoed": {item: {allergen: [sources]}}|null, "safe_alternatives": [item ids]|null}
+  → 400 blank message · 401 wrong token · 403 consult token not set · 404 unknown visit · 409 visit closed
+GET /consult/metrics       → {"total_llm_calls", "hit_rate", "avg_llm_calls_per_visit", "visits_seen",
+                              "allergen_llm_calls", "per_visit": {visit_id: {"llm_calls"}}}
+```
+
+Omitting `visit_id` opens a new visit; send the returned `visit_id` with the next message from the same table so the Brain keeps the table's declared allergies. Start the server with `--consult-token` (or `WAITER_CONSULT_TOKEN`), `--nlu rules` and `--menu <file>`.
+
+**Integration rules learned from the first host (ai-waiter-pro, November 2026):**
+
+- Consult first, behind a server-side flag, with a short timeout. On a MISS, a timeout or any error, fall through to the host's existing flow unchanged. The token never reaches a browser.
+- Relay only knowledge HITs (`allergen-guard`, `menu-fact`, `learned-pairing`). Send `service-flow` turns to the host, which owns the cart and the bill.
+- Keep one `visit_id` per real table. Never share a visit across unrelated guests (a host's virtual "web order" table, a menu opened outside a table): one guest's declared allergy would apply to the next. Open a fresh visit per message there.
+- Feed the Brain the host's real menu with an exporter that never invents allergen data. Only staff-entered allergens become facts; dishes without data stay unknown (they fail closed since 520bcbd). Ingredients guessed from descriptions are kept as proposals awaiting human approval, outside the fields the loader reads.
+- Where the host's own LLM writes about a dish, remove the host's unverified allergen fields from its input, tell the model not to make allergen claims, and append the Brain's allergen sentence verbatim.
+
+### 6.1 Target host pattern (includes the planned `learn` call)
 
 ```
 // 1. On a user question:
@@ -255,7 +291,7 @@ const llmReply = await myLLM.complete({
   user: question
 });
 
-// 3. After resolution: submit back to the Brain (governed, not blindly trusted)
+// 3. After resolution: submit back to the Brain (governed, not blindly trusted)  — PLANNED, no API yet
 await brain.learn(question, llmReply, { source: 'model', session: sessionId });
 
 return { reply: llmReply, source: 'llm+brain', llm_calls: 1 };
@@ -317,14 +353,37 @@ npm start     # prints listening URL on stdout
 
 ### What to show an architect
 
-1. **Allergen safety (day one, 0 LLM)** — Declare "soy celíaco." Ask "¿es seguro el Croque Madame para mí?" The Brain vetoes it (gluten in the Challah bread), offers Huevos Rotos. LLM calls: 0. The decision is not "the model thinks it's unsafe" — it is "the constraint engine traversed `croque-madame → contains → pan-challah → has_allergen → allergen:gluten`."
+1. **Allergen safety (day one, 0 LLM)** — Declare "I am allergic to gluten." Ask "Is the Croque Madame safe for me?" The Brain vetoes it (gluten in the Challah bread) and offers Huevos Rotos. LLM calls: 0. The decision is not "the model thinks it's unsafe" — it is "the constraint engine traversed `croque-madame → contains → pan-challah → has_allergen → allergen:gluten`." Use English: with the rule-based understander, "soy celíaco" also declares a soy allergy, and "¿es seguro el Croque Madame para mí?" is a MISS that goes to the LLM (Part 5, P0).
 
 2. **Falling LLM cost across a shift** — Use the "Run a shift" button. Watch the LLM/visit counter fall toward 0 and the HIT rate climb. Ask the same question a few times manually. The second occurrence of a covered question is a HIT; the first occurrence of a novel question is a MISS.
 
-3. **The audit question** — Ask: "why did the Brain answer that?" For a HIT, the Brain can cite the neuron, the synapse weight, and (for trust-ladder items) the evidence and grounding. This is what "auditable" actually means — not a log, a derivable proof.
+3. **The audit question** — Look at the consult response itself rather than asking the chat "why?" (that is just another MISS). A HIT carries its `reason`; an allergen veto carries the path (`vetoed: {item:croque-madame: {allergen:gluten: [pan-challah]}}`) and the `safe_alternatives`. For trust-ladder items in the core engine, the evidence and grounding are derivable from the WAL. That is what "auditable" means here — not a log, a derivable proof.
 
-4. **The "why not just cache it?" challenge** — Ask the Brain a covered question, then ask a variation with different phrasing. A semantic cache misses the paraphrase. The Brain matches it via the learned pattern. Then ask about the nut allergy and the walnut salad — a cache returns whatever the model said last time; the Brain's constraint engine finds the allergen path regardless of how the question was phrased.
+4. **The "why not just cache it?" challenge** — Ask "How much is the Croque Madame?", then "What does the croque cost?". Both are HIT `menu-fact`: the rule-based understander matches the dish alias and the price words, so a reworded question is still answered from the menu fact, while a cache keyed on the earlier text would miss it. Then declare an allergy and ask about a dish that contains it: the constraint engine finds the allergen path whatever the wording, as long as the understander recognises an allergen question. Two limits to state honestly: matching is by keywords, not learned paraphrases; and a sentence without a question mark that names a dish, like "price of the croque madame please", is read as an order (a `service-flow` HIT that adds the dish to the Brain's bill).
 
 ---
 
-*This document reflects the state of `feat/live-brain-observability` as of October 2026. All capability claims correspond to passing tests in the repository. Pending work is stated without softening — a platform that cannot yet be deployed in production should say so.*
+## Part 9 — First external host: ai-waiter-pro (November 2026)
+
+ai-waiter-pro is a production restaurant app (Next.js, Firestore, Genkit/Gemini). Its AI logs showed the failure the Brain exists to prevent: guests were told dishes with egg or peanut "contain no allergens". A joint demo (ai-waiter-pro branch `claude/neurons-joint-demo-d8b35c`, `DEMO.md`) wired it to this repo's consult server without changing the Brain's code.
+
+**How the knowledge gets in.** One-way snapshot: a read-only exporter turns one restaurant's Firestore menu into the menu JSON this repo loads (`brunchit_seed.py` format), and the consult server loads it at startup. The two apps share only `/consult` calls; the Brain never reads Firestore. The real restaurant's menu: 197 dishes, **none** with staff-entered allergens. All 197 are exported as unknown and fail closed (520bcbd). 48 have ingredients proposed from their descriptions (e.g. the Guatita's "maní" → peanut), kept as proposals awaiting approval.
+
+**Recorded results (real servers, real menu):**
+
+| Turn | Brain | Host |
+|---|---|---|
+| "Does the Guatita contain peanuts?" | HIT allergen-guard, 0 LLM: "I can't tell … no ingredient information on file … check with the staff." | relayed |
+| "I am allergic to peanuts" → "Is the Guatita safe for me?" | HIT allergen-guard, 0 LLM: "No … it may contain peanuts … not safe" (same visit) | relayed |
+| "How much is the Pisco Sour Clasico?" | HIT menu-fact, 0 LLM | relayed |
+| "What is the Encebollado?" | MISS, +1 LLM | host orchestrator answered (its answer adds details the menu does not state) |
+| "Can I get the bill?" | HIT service-flow ("Here is your bill: €0.00") | not relayed; host orchestrator answered |
+| "Explain this dish" on the real table page | HIT allergen-guard, 0 LLM, appended verbatim | the host model describes the dish and makes no allergen claim |
+
+The same "explain" prompts with the Brain stopped show the host model's own claims, e.g. for a burger with a fried egg it warned about gluten and lactose and left out the egg. Whole-request time for a relayed HIT was about 0.3–0.5 s, against 2–3.5 s for a host LLM turn.
+
+**What the integration exposed** (all now listed in Part 5): Spanish allergen questions and declarations MISS with the rule-based understander; consult visits never close when payment happens outside the chat, so nothing is learned; the consult session is lost on restart; MISSes are resolved on the Brain server even when the host answers with its own LLM; `service-flow` HITs are not usable by a host that owns the cart; answers are English-only.
+
+---
+
+*This document reflects the state of `feat/live-brain-observability` as of October 2026, updated in November 2026 (through 520bcbd and the ai-waiter-pro integration). All capability claims correspond to passing tests in the repository. Pending work is stated without softening — a platform that cannot yet be deployed in production should say so.*
