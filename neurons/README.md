@@ -325,10 +325,6 @@ NEURONS_BRAIN_TOKEN="$(openssl rand -hex 32)" NEURONS_ADMIN_TOKEN="$(openssl ran
 
 For TypeScript and Node.js there is a client: [`clients/typescript`](../clients/typescript/README.md) in the repository.
 
-For interactive API testing, import the [Postman collection and environment](../postman-exports/README.md). It includes
-every current route, opt-in writes and deletes, automatic resource IDs, ranking tables, and a guarded learning
-walkthrough for a dedicated empty Brain.
-
 ### Local launchers
 
 From a repository checkout, use [`run-brain.ps1`](../run-brain.ps1) (PowerShell) or
