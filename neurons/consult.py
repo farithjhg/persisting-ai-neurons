@@ -9,6 +9,13 @@ cannot answer by its own rules:
 3. ``learn``: the host hands that answer back with the key, so the next session asking the same question gets it
    from the brain.
 
+For safety the host does not leave to a model, the brain is also a small rule engine. The host declares a *catalogue*
+as data: items, what each one has (directly or through components), whether the host has data for it at all, and
+exclusion rules (relation paths). A session ``declare``s the properties it excludes; ``check`` returns a verdict per
+item (``allowed``, ``vetoed`` with the path that reached an excluded property, or ``unknown`` when the item has no data:
+missing data is never allowed), and ``alternatives`` lists the allowed items of a group. The brain never knows what
+the items or properties mean; the host turns the verdict into words.
+
 For choices the host makes on its own initiative (which topic to bring up, which article to show), ``rank`` orders
 the host's candidates by what worked before and ``feedback`` says how each one landed; closing the session turns
 that feedback into LEARNED synapses (``context label -engages-> candidate``) that fade when unused.
@@ -32,7 +39,7 @@ import threading
 import unicodedata
 from collections import OrderedDict
 
-from .graph import EPISODIC, LEARNED
+from .graph import EPISODIC, FACT, LEARNED
 from .privacy import mask
 
 STATE = "consult:state"
@@ -57,6 +64,19 @@ MAX_FEEDBACK = 500              # feedback entries kept per session
 MAX_OBSERVATIONS = 50           # observations kept per session (the count goes on)
 MAX_TTL = 10 * 365 * 24 * 3600
 ISSUED_MAX = 10000              # learn keys handed out and not yet used
+
+CATALOGUE_TYPE = "consult_catalogue"
+ITEM_TYPE = "consult_item"
+NODE_TYPE = "consult_node"
+VERDICTS = ("allowed", "vetoed", "unknown")
+UNKNOWN_POLICIES = ("unsafe", "safe")
+ITSELF = "itself"               # the source of a property linked to the item directly
+MAX_CATALOGUE_ITEMS = 5000
+MAX_CATALOGUE_LINKS = 20000
+MAX_RULES = 16
+MAX_PATH = 4                    # relations in one rule path: its hop limit
+MAX_CHECK = 200                 # items in one check
+MAX_DECLARED = 32               # properties one session may exclude
 
 # Words that carry no meaning for "is this the same question" (English and Spanish). Negations ("not", "no", "sin",
 # "without") are deliberately NOT here.
@@ -202,7 +222,7 @@ class ConsultBrain:
             sid = f"consult:s{n:06d}"
             self.graph.add_node(sid, SESSION_TYPE, EPISODIC, labels=labels, status="open",
                                 opened_at=self.graph.clock(), closed_at=None, outcome=None, turns=0, hits=0,
-                                misses=0, feedback=[], observations=[], observed=0, learned=None)
+                                misses=0, feedback=[], observations=[], observed=0, learned=None, declared=[])
             return self.session(sid)
 
     def session(self, sid):
@@ -211,7 +231,8 @@ class ConsultBrain:
             return {"session": sid, "labels": list(p["labels"]), "status": p["status"],
                     "opened_at": p["opened_at"], "closed_at": p["closed_at"], "outcome": p["outcome"],
                     "turns": p["turns"], "hits": p["hits"], "llm_calls": p["misses"], "feedback": len(p["feedback"]),
-                    "observed": p["observed"], "learned": p["learned"]}
+                    "observed": p["observed"], "learned": p["learned"],
+                    "declared": list(p.get("declared", []))}
 
     def close_session(self, sid, outcome=None):
         """Close ``sid`` and learn from its feedback, once. Closing again replays the first close.
@@ -411,6 +432,162 @@ class ConsultBrain:
                                  observed=observed)
             return {"recorded": True, "session": session, "observed": observed}
 
+    # ------------------------------------------------------------------ catalogue and rules
+
+    def put_catalogue(self, name, items, links=(), rules=(), version=None):
+        """Declare (or replace) catalogue ``name``: ``items`` ``{id: {"group", "known"}}``, ``links`` ``[[src, rel,
+        dst], ...]`` from an item or another node, and exclusion ``rules`` ``[{"name", "paths", "unknown"}]``.
+        ``known: false`` means the host has no data for the item. Sending the stored ``version`` again changes
+        nothing. Everything is FACT: curated, logged, never learned."""
+        _short(name, "the catalogue name", limit=64)
+        if ":" in name:
+            raise ConsultError("bad_request", "the catalogue name can't contain ':'")
+        if version is not None:
+            _short(version, "'version'")
+        items = _catalogue_items(items)
+        links = _catalogue_links(links)
+        rules = _catalogue_rules(rules)
+        with self.graph.lock:
+            meta_id = f"consult:catalogue:{name}"
+            meta = self.graph.node(meta_id)
+            if meta is not None and version is not None and meta.props.get("version") == version:
+                return dict(self._catalogue_summary(name), changed=False)
+            prefix = f"consult:cat:{name}:"
+            old = [nid for nid in self.graph.nodes if nid.startswith(prefix)]
+            for nid in old:
+                for e in list(self.graph.out(nid, layer=FACT)):
+                    self.graph.delete_edge(e.src, e.rel, e.dst, FACT)
+            wanted = {prefix + i: ("item", spec) for i, spec in items.items()}
+            for src, _, dst in links:
+                for ref in (src, dst):
+                    wanted.setdefault(prefix + ref, ("node", None))
+            for nid in old:
+                if nid not in wanted:
+                    self.graph.delete_node(nid, cascade=True)
+            for nid, (kind, spec) in wanted.items():
+                ref = nid[len(prefix):]
+                type_ = ITEM_TYPE if kind == "item" else NODE_TYPE
+                props = dict(ref=ref, catalogue=name)
+                if kind == "item":
+                    props.update(group=spec["group"], known=spec["known"])
+                node = self.graph.node(nid)
+                if node is None or node.type != type_:
+                    if node is not None:
+                        self.graph.delete_node(nid, cascade=True)
+                    self.graph.add_node(nid, type_, FACT, **props)
+                elif node.props != props:
+                    self.graph.set_props(nid, **props)
+            for src, rel, dst in links:
+                self.graph.add_edge(prefix + src, rel, prefix + dst, FACT)
+            summary = dict(version=version, rules=rules, items=len(items), links=len(links))
+            if meta is None:
+                self.graph.add_node(meta_id, CATALOGUE_TYPE, FACT, name=name, **summary)
+            else:
+                self.graph.set_props(meta_id, **summary)
+            return dict(self._catalogue_summary(name), changed=True)
+
+    def catalogue(self, name):
+        """The catalogue's version and size, so the host re-sends it only when it changed."""
+        with self.graph.lock:
+            return self._catalogue_summary(name)
+
+    def declare(self, session, properties):
+        """``session`` excludes these properties from now on (added to what it already declared)."""
+        props = _properties(properties)
+        with self.graph.lock:
+            p = self._open(session).props
+            declared = list(p.get("declared", []))
+            declared += [x for x in props if x not in declared]
+            if len(declared) > MAX_DECLARED:
+                raise ConsultError("bad_request", f"a session excludes at most {MAX_DECLARED} properties")
+            self.graph.set_props(session, declared=declared)
+            return {"session": session, "declared": declared}
+
+    def check(self, catalogue, items, session=None, properties=None):
+        """A verdict per item for the excluded properties: ``properties`` when given, else what ``session`` declared.
+
+        Each result has ``found`` (every property the item reaches by the catalogue's rules, with its sources: the
+        node it came through, or ``itself``), ``matched`` (the excluded ones among them), ``known`` and ``verdict``:
+        ``unknown`` when properties are excluded, the item has no data and a rule says missing data is unsafe (an item
+        missing from the catalogue is unknown too); ``vetoed`` when one matched; else ``allowed``."""
+        if not isinstance(items, (list, tuple)) or not 1 <= len(items) <= MAX_CHECK:
+            raise ConsultError("bad_request", f"'items' must be a list of 1 to {MAX_CHECK} item ids")
+        for i in items:
+            _short(i, "an item id")
+        with self.graph.lock:
+            excluded = self._excluded(session, properties)
+            rules = self._rules(catalogue)
+            return {"catalogue": catalogue, "excluded": excluded,
+                    "results": [self._verdict(catalogue, rules, i, excluded) for i in items]}
+
+    def alternatives(self, catalogue, group, session=None, properties=None, exclude=(), limit=10):
+        """The allowed items of ``group`` for the excluded properties, in id order, without those in ``exclude``."""
+        _short(group, "'group'")
+        if not isinstance(exclude, (list, tuple)):
+            raise ConsultError("bad_request", "'exclude' must be a list of item ids")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= MAX_CHECK:
+            raise ConsultError("bad_request", f"'limit' must be 1 to {MAX_CHECK}")
+        with self.graph.lock:
+            excluded = self._excluded(session, properties)
+            rules = self._rules(catalogue)
+            prefix = f"consult:cat:{catalogue}:"
+            refs = sorted(n.props["ref"] for n in self.graph.find(type=ITEM_TYPE, catalogue=catalogue)
+                          if n.props.get("group") == group and n.props["ref"] not in set(exclude)
+                          and n.id.startswith(prefix))
+            allowed = []
+            for ref in refs:
+                if self._verdict(catalogue, rules, ref, excluded)["verdict"] == "allowed":
+                    allowed.append(ref)
+                    if len(allowed) == limit:
+                        break
+            return {"catalogue": catalogue, "group": group, "excluded": excluded, "items": allowed}
+
+    def _catalogue_summary(self, name):
+        meta = self.graph.node(f"consult:catalogue:{name}")
+        if meta is None or meta.type != CATALOGUE_TYPE:
+            raise ConsultError("not_found", "no such catalogue")
+        p = meta.props
+        return {"catalogue": name, "version": p.get("version"), "items": p.get("items"), "links": p.get("links"),
+                "rules": [r["name"] for r in p.get("rules", [])]}
+
+    def _rules(self, catalogue):
+        _short(catalogue, "'catalogue'", limit=64)
+        meta = self.graph.node(f"consult:catalogue:{catalogue}")
+        if meta is None or meta.type != CATALOGUE_TYPE:
+            raise ConsultError("not_found", "no such catalogue")
+        return meta.props.get("rules", [])
+
+    def _excluded(self, session, properties):
+        if properties is not None:
+            return _properties(properties)
+        if session is None:
+            return []
+        return list(self._node(session).props.get("declared", []))
+
+    def _verdict(self, catalogue, rules, ref, excluded):
+        prefix = f"consult:cat:{catalogue}:"
+        node = self.graph.node(prefix + ref)
+        if node is None or node.type != ITEM_TYPE:
+            return {"item": ref, "verdict": "unknown" if excluded else "allowed", "known": False, "found": {},
+                    "matched": {}, "in_catalogue": False}
+        found = {}
+        for rule in rules:
+            for path in rule["paths"]:
+                for hops in self.graph.paths(node.id, path):
+                    prop = hops[-1][len(prefix):]
+                    source = ITSELF if len(hops) == 2 else hops[1][len(prefix):]
+                    found.setdefault(prop, set()).add(source)
+        found = {k: sorted(v) for k, v in sorted(found.items())}
+        known = bool(node.props.get("known"))
+        strict = any(r.get("unknown", "unsafe") == "unsafe" for r in rules)
+        matched = {x: found[x] for x in excluded if x in found}
+        if excluded and not known and strict:
+            verdict = "unknown"
+        else:
+            verdict = "vetoed" if matched else "allowed"
+        return {"item": ref, "verdict": verdict, "known": known, "found": found, "matched": matched,
+                "in_catalogue": True}
+
     # ------------------------------------------------------------------ metrics
 
     def metrics(self):
@@ -471,6 +648,77 @@ class ConsultBrain:
         if self.graph.node(nid) is None:
             self.graph.add_node(nid, type_, LEARNED, value=value)
         return nid
+
+
+def _properties(value):
+    if not isinstance(value, (list, tuple)) or len(value) > MAX_DECLARED:
+        raise ConsultError("bad_request", f"'properties' must be a list of at most {MAX_DECLARED} ids")
+    out = []
+    for x in value:
+        _short(x, "a property id")
+        if x not in out:
+            out.append(x)
+    return out
+
+
+def _ref(value, what):
+    _short(value, what)
+    if any(c.isspace() for c in value):
+        raise ConsultError("bad_request", f"{what} can't contain whitespace")
+    return value
+
+
+def _catalogue_items(items):
+    if not isinstance(items, dict) or not 1 <= len(items) <= MAX_CATALOGUE_ITEMS:
+        raise ConsultError("bad_request", f"'items' must be an object of 1 to {MAX_CATALOGUE_ITEMS} items")
+    out = {}
+    for ref, spec in items.items():
+        _ref(ref, "an item id")
+        spec = {} if spec is None else spec
+        if not isinstance(spec, dict) or set(spec) - {"group", "known"}:
+            raise ConsultError("bad_request", "an item is {group?, known?}")
+        group = spec.get("group")
+        if group is not None:
+            _short(group, "an item's group")
+        known = spec.get("known", True)
+        if not isinstance(known, bool):
+            raise ConsultError("bad_request", "an item's 'known' must be true or false")
+        out[ref] = {"group": group, "known": known}
+    return out
+
+
+def _catalogue_links(links):
+    if not isinstance(links, (list, tuple)) or len(links) > MAX_CATALOGUE_LINKS:
+        raise ConsultError("bad_request", f"'links' must be a list of at most {MAX_CATALOGUE_LINKS} links")
+    out = []
+    for link in links:
+        if not isinstance(link, (list, tuple)) or len(link) != 3:
+            raise ConsultError("bad_request", "a link is [source, relation, target]")
+        out.append(tuple(_ref(x, "a link end or relation") for x in link))
+    return out
+
+
+def _catalogue_rules(rules):
+    if not isinstance(rules, (list, tuple)) or len(rules) > MAX_RULES:
+        raise ConsultError("bad_request", f"'rules' must be a list of at most {MAX_RULES} rules")
+    out = []
+    for rule in rules:
+        if not isinstance(rule, dict) or set(rule) - {"name", "paths", "unknown"}:
+            raise ConsultError("bad_request", "a rule is {name, paths, unknown?}")
+        _short(rule.get("name"), "a rule's name")
+        paths = rule.get("paths")
+        if not isinstance(paths, (list, tuple)) or not paths:
+            raise ConsultError("bad_request", "a rule's 'paths' must be a non-empty list of relation lists")
+        for path in paths:
+            if not isinstance(path, (list, tuple)) or not 1 <= len(path) <= MAX_PATH:
+                raise ConsultError("bad_request", f"a rule path has 1 to {MAX_PATH} relations")
+            for rel in path:
+                _ref(rel, "a relation")
+        unknown = rule.get("unknown", "unsafe")
+        if unknown not in UNKNOWN_POLICIES:
+            raise ConsultError("bad_request", f"a rule's 'unknown' must be one of {', '.join(UNKNOWN_POLICIES)}")
+        out.append({"name": rule["name"], "paths": [list(x) for x in paths], "unknown": unknown})
+    return out
 
 
 def _masked(value):

@@ -36,10 +36,15 @@ example; `examples/ecommerce_support` is another. A host with its own model uses
 the brain before each model call (`recall`), teaches it the answer on a MISS (`learn`, optional `ttl_seconds` and an
 opaque context `version`), ranks its own candidates by what worked (`rank`, `feedback`, learned when a session
 closes) and keeps evidence (`observe`). Labels and candidates are opaque strings; the only screening is personal data.
+Deterministic safety is a generic rule engine: the host declares a catalogue (items, what they have directly or
+through components, whether it has data for them, exclusion rules as relation paths), a session `declare`s what it
+excludes, and `check` returns `allowed`, `vetoed` (with the path) or `unknown` (no data is never allowed), with
+`alternatives` among the host's items. The brain never knows what an item or a property means.
 
 ```
 NEURONS_BRAIN_TOKEN=... NEURONS_ADMIN_TOKEN=... python3 -m neurons.server --brain ./brain/waiter --port 8765
-# POST /v1/brains/waiter/consult/sessions | recall | learn | rank | feedback | observe | forget
+# POST /v1/brains/waiter/consult/sessions | recall | learn | rank | feedback | observe | forget | declare | check | alternatives
+# PUT  /v1/brains/waiter/admin/consult/catalogues/<name> (admin token) · GET /v1/brains/waiter/consult/catalogues/<name>
 # POST /v1/brains/waiter/consult/sessions/<s>/close · GET /v1/brains/waiter/consult/answers | metrics
 ```
 

@@ -2,7 +2,7 @@
 
 import unittest
 
-from .support import NAME, Running
+from .support import ADMIN, NAME, Running
 
 C = f"/v1/brains/{NAME}/consult"
 
@@ -66,6 +66,32 @@ class ConsultApiTest(unittest.TestCase):
         self.assertEqual((status, body["code"]), (409, "session_closed"))
         status, read, _ = self.r.call("GET", f"{C}/sessions/{sid}")
         self.assertEqual((status, read["status"]), (200, "closed"))
+
+    def test_a_catalogue_needs_the_admin_token_and_then_checks_declared_exclusions(self):
+        catalogue = {"version": "v1",
+                     "items": {"product:steel": {"group": "watches"}, "product:titanium": {"group": "watches"},
+                               "product:unlabelled": {"group": "watches", "known": False}},
+                     "links": [["product:steel", "has", "material:nickel"]],
+                     "rules": [{"name": "exclude-declared", "paths": [["has"]]}]}
+        path = f"/v1/brains/{NAME}/admin/consult/catalogues/shop"
+        status, _, _ = self.r.call("PUT", path, catalogue)
+        self.assertEqual(status, 401)  # the brain token opens no admin route
+        status, body, _ = self.r.call("PUT", path, catalogue, token=ADMIN)
+        self.assertEqual((status, body["changed"], body["items"]), (200, True, 3))
+        status, body, _ = self.r.call("GET", f"{C}/catalogues/shop")
+        self.assertEqual((status, body["version"]), (200, "v1"))
+        _, s, _ = self.r.call("POST", f"{C}/sessions", {})
+        status, body, _ = self.r.call("POST", f"{C}/declare", {"session": s["session"], "properties": ["material:nickel"]})
+        self.assertEqual((status, body["declared"]), (200, ["material:nickel"]))
+        status, body, _ = self.r.call("POST", f"{C}/check", {"catalogue": "shop", "session": s["session"],
+                                                              "items": ["product:steel", "product:titanium",
+                                                                        "product:unlabelled"]})
+        self.assertEqual([r["verdict"] for r in body["results"]], ["vetoed", "allowed", "unknown"])
+        status, body, _ = self.r.call("POST", f"{C}/alternatives", {"catalogue": "shop", "group": "watches",
+                                                                     "session": s["session"]})
+        self.assertEqual((status, body["items"]), (200, ["product:titanium"]))
+        status, body, _ = self.r.call("POST", f"{C}/check", {"catalogue": "nope", "items": ["x"]})
+        self.assertEqual((status, body["code"]), (404, "not_found"))
 
     def test_observe_and_forget(self):
         _, s, _ = self.r.call("POST", f"{C}/sessions", {})
