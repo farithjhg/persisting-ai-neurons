@@ -1,18 +1,18 @@
 """Model Context Protocol (MCP) server for the Virtual Waiter's consult capability.
 
-Exposes the model-free consult layer (``waiter_brain.consult.ConsultSession``) as MCP
+Exposes the model-free consult layer (``examples.waiter_brain.consult.ConsultSession``) as MCP
 tools over JSON-RPC 2.0 (stdio), mirroring ``neurons.mcp.McpServer``. Standard library
 only; the resolver the layer asks on a MISS is injected by the host, so the core stays
 model-free (``consult.py`` / ``waiter.py`` are never imported for a model call here).
 
 Two tools, returning the same JSON shapes as the HTTP ``/consult`` routes (both go
-through ``waiter_brain.consult_api``):
+through ``examples.waiter_brain.consult_api``):
 
 - ``waiter_consult`` {visit_id?, message, table?} -> the Consult result (HIT costs 0 LLM;
   a novel question MISSes and costs 1; an allergen turn is always a HIT with 0 LLM).
 - ``waiter_consult_metrics`` -> aggregate + per-visit metrics for the falling-LLM trend.
 
-Run:  python -m waiter_brain.mcp [--menu docs/brunchit-waiter-menu.json] [--consult-model claude-haiku-5-5]
+Run:  python -m examples.waiter_brain.mcp [--menu docs/brunchit-waiter-menu.json] [--consult-model claude-haiku-5-5]
 """
 
 import argparse
@@ -77,7 +77,7 @@ class McpToolError(Exception):
 
 
 class ConsultBackend:
-    """In-process backend over an injected :class:`~waiter_brain.consult.ConsultSession`."""
+    """In-process backend over an injected :class:`~examples.waiter_brain.consult.ConsultSession`."""
 
     def __init__(self, session, name="waiter"):
         self.session = session
@@ -197,11 +197,11 @@ class WaiterMcpServer:
 
 def _default_menu_path():
     here = os.path.dirname(os.path.abspath(__file__))
-    return os.path.join(os.path.dirname(here), "docs", "brunchit-waiter-menu.json")
+    return os.path.join(os.path.dirname(os.path.dirname(here)), "docs", "brunchit-waiter-menu.json")
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="python -m waiter_brain.mcp",
+    parser = argparse.ArgumentParser(prog="python -m examples.waiter_brain.mcp",
                                      description=(__doc__ or "").split("\n\n")[0])
     parser.add_argument("--menu", default=os.environ.get("WAITER_MENU"),
                         help="Brunchit menu JSON (default: docs/brunchit-waiter-menu.json)")

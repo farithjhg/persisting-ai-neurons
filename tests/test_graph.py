@@ -1,8 +1,8 @@
 import json
 import unittest
 
-from waiter_brain.graph import EPISODIC, FACT, LEARNED, LEARNED_MAX, Graph
-from waiter_brain.store import open_brain
+from examples.waiter_brain.graph import EPISODIC, FACT, LEARNED, LEARNED_MAX, Graph
+from examples.waiter_brain.store import open_brain
 
 from helpers import DAY, BrainTestCase, Clock
 

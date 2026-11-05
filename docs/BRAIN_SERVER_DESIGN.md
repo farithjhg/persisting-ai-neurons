@@ -102,30 +102,30 @@ phone numbers and email addresses (`neurons/privacy.py:93`). The brain is standa
 importable without the waiter.
 
 **The episode, as the waiter does it.** A visit is opened with a per-brain counter and an id of the form `visit:0003`
-(`waiter_brain/waiter.py:68`), or joined by scanning a table's QR code (`waiter_brain/waiter.py:86`). Every message is
-masked first (`waiter_brain/waiter.py:120`), understood by the use case's own matcher, and recorded as an utterance
-with `mentions` edges to the facts it names (`waiter_brain/waiter.py:117`). An allergy declaration re-checks what was
-already ordered and cancels conflicts (`waiter_brain/waiter.py:302`). A suggestion is refused when it conflicts with a
+(`examples/waiter_brain/waiter.py:68`), or joined by scanning a table's QR code (`examples/waiter_brain/waiter.py:86`). Every message is
+masked first (`examples/waiter_brain/waiter.py:120`), understood by the use case's own matcher, and recorded as an utterance
+with `mentions` edges to the facts it names (`examples/waiter_brain/waiter.py:117`). An allergy declaration re-checks what was
+already ordered and cancels conflicts (`examples/waiter_brain/waiter.py:302`). A suggestion is refused when it conflicts with a
 declared allergy, expires any pending one and is recorded as a `recommendation` neuron with a pending outcome
-(`waiter_brain/waiter.py:379`); the pending suggestion is read back and expired by `waiter_brain/waiter.py:333` and
-`waiter_brain/waiter.py:337`. An order is refused when unsafe and otherwise becomes an `order_line` with a kitchen
-ticket, and settles the pending suggestion as accepted or rejected (`waiter_brain/waiter.py:514`). Payment closes the
-visit and consolidates it at once (`waiter_brain/waiter.py:653`, `waiter_brain/waiter.py:658`). The candidates and
-scores come from `waiter_brain/recommender.py:19`, the safety check from `waiter_brain/safety.py:17`.
+(`examples/waiter_brain/waiter.py:379`); the pending suggestion is read back and expired by `examples/waiter_brain/waiter.py:333` and
+`examples/waiter_brain/waiter.py:337`. An order is refused when unsafe and otherwise becomes an `order_line` with a kitchen
+ticket, and settles the pending suggestion as accepted or rejected (`examples/waiter_brain/waiter.py:514`). Payment closes the
+visit and consolidates it at once (`examples/waiter_brain/waiter.py:653`, `examples/waiter_brain/waiter.py:658`). The candidates and
+scores come from `examples/waiter_brain/recommender.py:19`, the safety check from `examples/waiter_brain/safety.py:17`.
 
-**Learning, as the waiter does it.** Six fixed signals (`waiter_brain/consolidation.py:6`) turn a closed visit into
-two learned relations, `pairs_with` and `popular` (`waiter_brain/consolidation.py:25`). The orchestrator's cycle
-consolidates, stores away, prunes, forgets and compacts (`waiter_brain/orchestrator.py:63`) under a policy of days
-and thresholds (`waiter_brain/orchestrator.py:34`). Proactive moves are a fixed list of waiter rules fired after a
-quiet time (`waiter_brain/proactive.py:130`, `waiter_brain/proactive.py:144`).
+**Learning, as the waiter does it.** Six fixed signals (`examples/waiter_brain/consolidation.py:6`) turn a closed visit into
+two learned relations, `pairs_with` and `popular` (`examples/waiter_brain/consolidation.py:25`). The orchestrator's cycle
+consolidates, stores away, prunes, forgets and compacts (`examples/waiter_brain/orchestrator.py:63`) under a policy of days
+and thresholds (`examples/waiter_brain/orchestrator.py:34`). Proactive moves are a fixed list of waiter rules fired after a
+quiet time (`examples/waiter_brain/proactive.py:130`, `examples/waiter_brain/proactive.py:144`).
 
-**The HTTP surface, as the waiter does it.** The server exposes the customer routes (`waiter_brain/server.py:3`), the
-admin API behind one bearer token checked in constant time (`waiter_brain/admin.py:83`, `waiter_brain/admin.py:87`)
-and the staff API behind another (`waiter_brain/staff.py:23`); errors are one exception type carrying the status code
-(`waiter_brain/admin.py:32`). The server is one process, one brain, one lock (`waiter_brain/server.py:152`).
+**The HTTP surface, as the waiter does it.** The server exposes the customer routes (`examples/waiter_brain/server.py:3`), the
+admin API behind one bearer token checked in constant time (`examples/waiter_brain/admin.py:83`, `examples/waiter_brain/admin.py:87`)
+and the staff API behind another (`examples/waiter_brain/staff.py:23`); errors are one exception type carrying the status code
+(`examples/waiter_brain/admin.py:32`). The server is one process, one brain, one lock (`examples/waiter_brain/server.py:152`).
 
 **What the design keeps.** Episode ids `<kind>:<n>` and the prefix rule for an episode's own neurons, so the
-orchestrator's "everything that starts with `visit:0003:`" keeps working (`waiter_brain/orchestrator.py:53`); the
+orchestrator's "everything that starts with `visit:0003:`" keeps working (`examples/waiter_brain/orchestrator.py:53`); the
 event log and snapshot formats; masking before anything is stored; the guarantee that facts are never learned and
 that a constraint beats learning; every behaviour the waiter's tests check.
 
@@ -143,7 +143,7 @@ the HTTP form: what the Python contract gets from callbacks, the HTTP form gets 
 | Episode | One run of the use case's purpose for one party: a visit, a study session, a job | `<kind>:<n>`, EPISODIC, with `status`, `task`, `opened_at`, `closed_at`, `outcome`, optional `subject` |
 | Task | A step of the purpose; `task -next-> task` edges give the order, and branches | `task:<id>`, FACT (today `stage:*`) |
 | Record | Something that happened in the episode: a masked utterance, a declaration, feedback, a kitchen report | `<episode>:<kind><n>`, EPISODIC, with `mentions` edges to facts |
-| Suggestion | What the brain proposed and what became of it | `<episode>:r<n>`, EPISODIC, `outcome` in pending, accepted, rejected, lapsed (today's `ignored`, `waiter_brain/waiter.py:340`, renamed) |
+| Suggestion | What the brain proposed and what became of it | `<episode>:r<n>`, EPISODIC, `outcome` in pending, accepted, rejected, lapsed (today's `ignored`, `examples/waiter_brain/waiter.py:340`, renamed) |
 | Commitment | What the episode committed to: an order line, a booked exercise, a reserved tool | `<episode>:c<n>`, EPISODIC, with `depends_on` edges to the facts a constraint may re-check |
 | Signal | A use-case outcome that drives learning, declared as data | `signal:<id>`, FACT, with the relation it reinforces and the delta |
 | Constraint | A hard rule the brain enforces, declared as data | `constraint:<id>`, FACT (see "Constraints as data" below) |
@@ -151,9 +151,9 @@ the HTTP form: what the Python contract gets from callbacks, the HTTP form gets 
 ### Operations
 
 **`open`** creates an episode. Python: `brain.open_episode(kind, context={...}, subject=None)` returns the episode id,
-allocated from a per-brain counter as today (`waiter_brain/waiter.py:70`), so numbers are never reused after an
+allocated from a per-brain counter as today (`examples/waiter_brain/waiter.py:70`), so numbers are never reused after an
 episode is stored away. `context` values are masked and stored as the episode's properties (today the table number,
-masked at `waiter_brain/waiter.py:75`). The episode starts on the first task of the purpose, or on the task named in
+masked at `examples/waiter_brain/waiter.py:75`). The episode starts on the first task of the purpose, or on the task named in
 `context.task` if the use case joins an episode mid-way.
 
 **`advance`** moves the episode to the next task. Python: `brain.advance(ep, to_task=None)`. With no argument the
@@ -163,16 +163,16 @@ code: the tutor's "check → explain again" and the waiter's "no dessert, straig
 
 **`record`** adds a record to the episode. Python: `brain.record(ep, kind, data, mentions=(), props=None)`. The brain
 masks every string in `data` again (defence in depth: the use case should have masked already, as the waiter does at
-`waiter_brain/waiter.py:120`), creates the record neuron, links each mentioned fact and activates it, exactly as the
-waiter does for an utterance (`waiter_brain/waiter.py:126`). If `kind` is one that a declared constraint reads
+`examples/waiter_brain/waiter.py:120`), creates the record neuron, links each mentioned fact and activates it, exactly as the
+waiter does for an utterance (`examples/waiter_brain/waiter.py:126`). If `kind` is one that a declared constraint reads
 (`declares_allergy` for the allergen rule), the brain re-checks every open commitment of the episode and returns the
 conflicts; what to do with them stays the use case's decision (the waiter cancels the order line and its ticket,
-`waiter_brain/waiter.py:312`). Two record kinds are reserved: `said` with `data.speaker` set to `assistant` is the
+`examples/waiter_brain/waiter.py:312`). Two record kinds are reserved: `said` with `data.speaker` set to `assistant` is the
 reply moment, where a `reply_omits_fact` constraint runs (and may veto the record, so the use case rephrases before
 speaking); `declined` settles the episode's pending suggestion as rejected, which is what a plain "no thanks" does
-today (`waiter_brain/waiter.py:598`). Every writing operation (`advance`, `record`, `suggest`, `commit`, `close`) may
+today (`examples/waiter_brain/waiter.py:598`). Every writing operation (`advance`, `record`, `suggest`, `commit`, `close`) may
 also carry `props`, a mapping merged into the episode's own properties after masking: that is how the waiter's
-`bill_presented`, `paid_total` and `needs_staff` travel, set today with `set_props` (`waiter_brain/waiter.py:650`).
+`bill_presented`, `paid_total` and `needs_staff` travel, set today with `set_props` (`examples/waiter_brain/waiter.py:650`).
 
 **`suggest`** asks for the best candidate for a need. Python: `brain.suggest(ep, need, candidates=None)`. The
 candidates come from the use case: a list of `(item, prior)` built by its own code, or the name of a **candidate
@@ -180,9 +180,9 @@ query** declared at seed time (for the waiter: "items the restaurant serves, in 
 The brain then:
 
 1. drops every candidate already committed to or already rejected in this episode, as the waiter's recommender
-   does (`waiter_brain/waiter.py:365`), then every candidate a constraint vetoes, with the reason;
+   does (`examples/waiter_brain/waiter.py:365`), then every candidate a constraint vetoes, with the reason;
 2. scores the rest: the use case's prior, plus the learned weight of the declared scoring relation (for the waiter
-   `target -pairs_with-> item` or `root -popular-> item`, as `waiter_brain/recommender.py:19` does today), the
+   `target -pairs_with-> item` or `root -popular-> item`, as `examples/waiter_brain/recommender.py:19` does today), the
    resolution memory having only chosen which strategy produced the candidates (next section);
 3. expires the episode's pending suggestion, records the winner as a new pending suggestion, and returns the winner,
    the ranked list and the vetoed list.
@@ -199,32 +199,32 @@ another item of the same kind; **lapsed** when the episode moves on without an a
 out-of-process use case calls from its own timer. `settle` also takes a request-kind record (`brain.settle(ep, rid,
 "settled")`, HTTP `POST .../records/{rid}`) to say the request it opened was answered. A `declined` record with no
 pending suggestion is stored and settles
-nothing, as a "no thanks" with nothing pending is treated as a skip today (`waiter_brain/waiter.py:594`). One small,
+nothing, as a "no thanks" with nothing pending is treated as a skip today (`examples/waiter_brain/waiter.py:594`). One small,
 deliberate change for the in-process waiter: today the automatic stage advance after an order leaves a pending
-suggestion pending (`waiter_brain/waiter.py:353`); with `advance` lapsing it, a suggestion never outlives its task.
+suggestion pending (`examples/waiter_brain/waiter.py:353`); with `advance` lapsing it, a suggestion never outlives its task.
 These are the moments the waiter expires a suggestion today: skipping a course
-(`waiter_brain/waiter.py:614`), asking for the bill (`waiter_brain/waiter.py:649`), paying
-(`waiter_brain/waiter.py:655`) and the proactive engine's quiet time (`waiter_brain/proactive.py:152`). Rejected and
-lapsed are different signals for learning (`waiter_brain/consolidation.py:36` counts only accepted and rejected), so an
+(`examples/waiter_brain/waiter.py:614`), asking for the bill (`examples/waiter_brain/waiter.py:649`), paying
+(`examples/waiter_brain/waiter.py:655`) and the proactive engine's quiet time (`examples/waiter_brain/proactive.py:152`). Rejected and
+lapsed are different signals for learning (`examples/waiter_brain/consolidation.py:36` counts only accepted and rejected), so an
 HTTP use
 case learns exactly what the in-process waiter learns.
 
 **`commit`** records an action the episode commits to. Python: `brain.commit(ep, item, qty=1, depends_on=())`. The
 brain runs the constraints on the action first and refuses a vetoed one with the reason, so the use case can explain
-and offer an alternative as the waiter does for an unsafe order (`waiter_brain/waiter.py:545`). An allowed commitment
+and offer an alternative as the waiter does for an unsafe order (`examples/waiter_brain/waiter.py:545`). An allowed commitment
 settles the pending suggestion: accepted if it is the suggested item, rejected if it is another item with the same
 values of the properties the use case declared as its "kind" (for the waiter, `category` and `kind`,
-`waiter_brain/waiter.py:541`), untouched otherwise (today `waiter_brain/waiter.py:539`).
+`examples/waiter_brain/waiter.py:541`), untouched otherwise (today `examples/waiter_brain/waiter.py:539`).
 
 **`close`** ends the episode with an outcome. Python: `brain.close_episode(ep, outcome)`. The brain sets
 `status`, `outcome` and `closed_at`, lapses any pending suggestion, and runs learning **exactly once** from the
-declared signals, as consolidation is run at payment today (`waiter_brain/waiter.py:658`) and guarded by the
-`consolidated` flag (`waiter_brain/consolidation.py:29`). It returns the learned changes. Closing a closed episode
+declared signals, as consolidation is run at payment today (`examples/waiter_brain/waiter.py:658`) and guarded by the
+`consolidated` flag (`examples/waiter_brain/consolidation.py:29`). It returns the learned changes. Closing a closed episode
 with the same outcome returns the same result; with a different outcome it is refused.
 
 Two reads complete the set: `GET episode` (state, task, properties, records, pending suggestion, commitments) and
-`GET episodes` (open ones, by kind and by any property, as `waiter_brain/waiter.py:114` lists open visits and
-`waiter_brain/waiter.py:86` finds the open visit at a table when a QR code is scanned: over HTTP that is
+`GET episodes` (open ones, by kind and by any property, as `examples/waiter_brain/waiter.py:114` lists open visits and
+`examples/waiter_brain/waiter.py:86` finds the open visit at a table when a QR code is scanned: over HTTP that is
 `?status=open&props.table=4`).
 
 ### What the use case supplies, and how
@@ -248,7 +248,7 @@ episode's own records (and the subject's summary)**, never learned weights.
 
 | Shape | Rule | Example |
 |---|---|---|
-| `path_hits_record` | Veto a candidate or action if a path from it along any of `paths` ends in a neuron that the episode (or its subject) recorded with `record`. | Allergens: `paths: [[contains, has_allergen], [has_allergen]]`, `record: declares_allergy`. This covers both traversals of `waiter_brain/safety.py:6`: allergens of an ingredient, and an item's own (the sulphites a wine carries, seeded at `waiter_brain/restaurant.py:126`). |
+| `path_hits_record` | Veto a candidate or action if a path from it along any of `paths` ends in a neuron that the episode (or its subject) recorded with `record`. | Allergens: `paths: [[contains, has_allergen], [has_allergen]]`, `record: declares_allergy`. This covers both traversals of `examples/waiter_brain/safety.py:6`: allergens of an ingredient, and an item's own (the sulphites a wine carries, seeded at `examples/waiter_brain/restaurant.py:126`). |
 | `path_misses_fact` | Veto if a path from it along `path` ends in a neuron **not** present in the subject's summary relation `fact`. | Tutor prerequisites: `path: [requires]`, `fact: mastered`. |
 | `reply_omits_fact` | Veto a reply that contains the value of property `prop` of a neuron the episode's current task points at; evaluated on `record(kind="said")` with `data.speaker` = `assistant`. | Tutor: the answer of the exercise being graded. |
 
@@ -260,7 +260,7 @@ moments it runs at: suggesting, acting, something changed, replying. The waiter'
 ### HTTP mapping
 
 Every route lives under `/v1/brains/{brain}`. The brain name is the directory the server was started with; a server
-may host several (the one-process-one-brain limit of `waiter_brain/server.py:152` becomes one lock per brain).
+may host several (the one-process-one-brain limit of `examples/waiter_brain/server.py:152` becomes one lock per brain).
 
 | Operation | Route | Body | Returns |
 |---|---|---|---|
@@ -298,9 +298,9 @@ is the id of the request record, `<episode>:q<n>`.
 **Authentication.** Every route, the health route included, requires `Authorization: Bearer <brain token>`. The token
 is per brain, given to the server at start (`--brain-token` or `WAITER_BRAIN_TOKEN`-style environment variable) and
 never stored in the repository or the brain directory; it is checked in constant time as the admin and staff tokens
-are today (`waiter_brain/admin.py:87`). The waiter's admin token does not open the episode API and the brain token
+are today (`examples/waiter_brain/admin.py:87`). The waiter's admin token does not open the episode API and the brain token
 does not open the admin API: a use case can run episodes but cannot edit facts. Without a configured token the
-episode API answers `403` on every route, as the admin API does (`waiter_brain/admin.py:84`). The standard-library
+episode API answers `403` on every route, as the admin API does (`examples/waiter_brain/admin.py:84`). The standard-library
 server speaks plain HTTP, so in any deployment beyond one machine it sits behind a TLS terminator; the design does not
 add TLS to the server itself.
 
@@ -400,9 +400,9 @@ without a token answers 403 and is reported unhealthy on purpose, since it canno
 ## Resolution memory
 
 Today the brain learns **what** goes with what: `pairs_with` between dishes and drinks, `popular` between the
-restaurant and a dish (`waiter_brain/consolidation.py:25`). It does not learn **how** a request was solved. When a
+restaurant and a dish (`examples/waiter_brain/consolidation.py:25`). It does not learn **how** a request was solved. When a
 guest asks for a drink recommendation, the waiter always pairs with the last food if there is one and falls back to
-popularity otherwise (`waiter_brain/waiter.py:364`, `waiter_brain/recommender.py:24`); nothing records whether
+popularity otherwise (`examples/waiter_brain/waiter.py:364`, `examples/waiter_brain/recommender.py:24`); nothing records whether
 pairing or popularity, or a hint or an easier exercise for the tutor, closed that kind of request well, so nothing
 improves the choice next time. The resolution memory adds exactly that, as neurons and synapses, with the same
 reinforce-and-decay mechanics as every other learned weight.
@@ -414,7 +414,7 @@ Three neuron types and one learned relation:
 | Neuron | Layer | Id | What it holds |
 |---|---|---|---|
 | Request pattern | LEARNED | `request:<task>/<need>/<shape>` | A kind of request, by the **task** it arrived in, the **need** named by the use case (`drink`, `hint`, `person`), and the **shape**: the type of the `for` target, if any, plus the entity *types* mentioned and their counts, never ids, never text (`recommend` a drink for the last food, a `main`, with one drink kind named → `request:task:mains/drink/main+kind`) |
-| Strategy | FACT | `strategy:<id>` | A way to produce candidates and score them, declared by the use case at seed time: a candidate query plus a scoring relation (`strategy:pair_with_food` = items of the asked category not yet ordered, scored by `last_food -pairs_with-> item`; `strategy:popular` = the same items scored by `root -popular-> item` plus the incoming learned `pairs_with` weights, as `waiter_brain/recommender.py:29` does; a strategy whose query needs a `for` target is inapplicable without one and is skipped) |
+| Strategy | FACT | `strategy:<id>` | A way to produce candidates and score them, declared by the use case at seed time: a candidate query plus a scoring relation (`strategy:pair_with_food` = items of the asked category not yet ordered, scored by `last_food -pairs_with-> item`; `strategy:popular` = the same items scored by `root -popular-> item` plus the incoming learned `pairs_with` weights, as `examples/waiter_brain/recommender.py:29` does; a strategy whose query needs a `for` target is inapplicable without one and is skipped) |
 | Resolution | LEARNED | `resolution:<steps>` | The ordered **kinds** of operations that took a request to its end within the task, with the strategy of each suggestion and how it was settled: `resolution:suggest[pair_with_food]>accepted>commit`, `resolution:suggest[pair_with_food]>declined>suggest[pair_with_food]>accepted>commit`, `resolution:suggest[pair_with_food]>lapsed>moved_on`, `resolution:record[call_staff]>settled` |
 
 and the synapse `request -solved_by-> resolution` in the LEARNED layer, written only through `reinforce`, which
@@ -453,8 +453,8 @@ guest moved on); `record[call_staff]>settled`. When the request ends, the brain 
 resolution neurons (idempotent on their ids), records `<episode>:q<n>` as an EPISODIC record naming both and the
 outcome, and returns that id in the response (`"request": "visit:0003:q002"`) so the use case can refer to it later.
 
-Learning happens at `close`, once, with the episode's other learning (`waiter_brain/waiter.py:658`,
-`waiter_brain/consolidation.py:29`). For every request record of the episode the brain reinforces
+Learning happens at `close`, once, with the episode's other learning (`examples/waiter_brain/waiter.py:658`,
+`examples/waiter_brain/consolidation.py:29`). For every request record of the episode the brain reinforces
 `request -solved_by-> resolution` by one delta, the sum of two parts:
 
 - the delta for the request's **outcome**: `committed` and `settled` +0.3, `moved_on` −0.1, unless the use case
@@ -462,11 +462,11 @@ Learning happens at `close`, once, with the episode's other learning (`waiter_br
 - the deltas of the **signals attached to the request**. A signal is a record kind the use case declared with a delta
   (a `signal:` neuron, as the review's purpose-as-data proposes, `docs/BRAIN_INDEPENDENCE.md:170`); the settlement
   steps are signals too (the waiter declares `accepted` +0.5 and `rejected` −0.3, today's values,
-  `waiter_brain/consolidation.py:6`, `waiter_brain/consolidation.py:7`, and nothing for `lapsed`). A signal record
+  `examples/waiter_brain/consolidation.py:6`, `examples/waiter_brain/consolidation.py:7`, and nothing for `lapsed`). A signal record
   attaches to the request named in its
   `data.request`, or, when it names none, to the request that ended most recently in the same task. That is how a
   result arriving after the request ended still reaches it: the tutor's `solved_after_hint` on the next attempt, the
-  waiter's praise of a dish at the check-back (`liked`, +0.3, `waiter_brain/consolidation.py:10`).
+  waiter's praise of a dish at the check-back (`liked`, +0.3, `examples/waiter_brain/consolidation.py:10`).
 
 The episode's own outcome (`paid`, `recap_done`) is not added to the delta; it is counted in the pattern's
 `closed_well` and shown by the awareness report. The waiter's `pairs_with` and `popular` weights are learned from
@@ -491,9 +491,9 @@ beside them.
    earns nothing from that resolution); `suggest[pair_with_food]>lapsed>moved_on` at −0.1 debits pairing 0.1. The
    strategy with the highest score wins; ties, and a pattern never seen, fall back to the use case's declared order,
    which with applicability gives today's behaviour (pairing when there is a last food, popularity otherwise,
-   `waiter_brain/recommender.py:24`). A strategy is chosen per `suggest` from the weights as they are, which change
+   `examples/waiter_brain/recommender.py:24`). A strategy is chosen per `suggest` from the weights as they are, which change
    only at `close`, so within one request the same strategy is chosen again after a decline, as the waiter does today
-   (`waiter_brain/waiter.py:604`); a different strategy gets its turn when the first one's score has fallen below
+   (`examples/waiter_brain/waiter.py:604`); a different strategy gets its turn when the first one's score has fallen below
    it. A use case may declare an exploration rate, under which that fraction of suggestions uses the second-best
    strategy so a once-rejected one can recover sooner; the waiter declares none, so its suggestions never diverge
    from today's. The choice is recorded on the suggestion (`strategy`, `explored`) so the awareness report can show
@@ -532,13 +532,13 @@ still never suggest it.
 
 The memory ages like every other learned weight. A `solved_by` synapse halves every half-life unused
 (`neurons/graph.py:293`), is pruned by the orchestrator when its weight falls under the policy's threshold and it has
-not been used for the policy's number of days (`waiter_brain/orchestrator.py:79`, `waiter_brain/orchestrator.py:83`),
+not been used for the policy's number of days (`examples/waiter_brain/orchestrator.py:79`, `examples/waiter_brain/orchestrator.py:83`),
 and a request or resolution neuron with no synapses left is deleted in the same cycle. Request records
 (`<episode>:q<n>`) belong to their episode: they are stored away and forgotten with it
-(`waiter_brain/orchestrator.py:105`, `waiter_brain/orchestrator.py:132`).
+(`examples/waiter_brain/orchestrator.py:105`, `examples/waiter_brain/orchestrator.py:132`).
 Forgetting an episode keeps the anonymous weights, as
 today
-(`waiter_brain/orchestrator.py:134`); forgetting a subject deletes its summary and its episodes, and the patterns stay
+(`examples/waiter_brain/orchestrator.py:134`); forgetting a subject deletes its summary and its episodes, and the patterns stay
 because they hold nothing of the subject.
 
 ```
@@ -586,12 +586,12 @@ the review already states (`docs/BRAIN_INDEPENDENCE.md:301`).
 
 **The waiter: a drink for the steak.** A guest at task `task:mains` has ordered the ribeye and asks "what would you
 recommend to drink?". The use case's understander yields a `recommend` intent with category `drink` and the last food
-as the target (`waiter_brain/waiter.py:500`). Over the Python contract it calls `brain.suggest(ep, need="drink")`
+as the target (`examples/waiter_brain/waiter.py:500`). Over the Python contract it calls `brain.suggest(ep, need="drink")`
 with no candidates. The brain builds `request:task:mains/drink/main` (the `for` target is a main, nothing else was
 mentioned), scores the two applicable strategies from the pattern's resolutions (say 0.9 for pairing, from visits
 where the pairing was taken, 0.2 for popularity), picks `strategy:pair_with_food`, runs its candidate query (drinks
 not yet ordered), drops the Rioja if a sulphite allergy is declared (the `path_hits_record` rule through
-`[has_allergen]`), scores the rest by the fact pairing plus the learned pairing, as `waiter_brain/recommender.py:25`
+`[has_allergen]`), scores the rest by the fact pairing plus the learned pairing, as `examples/waiter_brain/recommender.py:25`
 does, records the suggestion and returns it. The guest orders it: `commit` settles the suggestion (step `accepted`)
 and ends the request as `resolution:suggest[pair_with_food]>accepted>commit`, outcome `committed`. At payment,
 `close` reinforces `pairs_with` by +0.5 as today and `request -solved_by-> resolution` by +0.8: +0.3 for
@@ -680,7 +680,7 @@ to `docs/BRAIN_INDEPENDENCE.md`; effort is in working days for one developer who
 | T4 | Learning from declared signals (change 6) and the resolution memory: request, strategy and resolution neurons, `solved_by`, strategy choice in `suggest`, advice in responses | T3 | 3–4 | learned `pairs_with`/`popular` weights after `demo.py`'s five nights are identical to today's; a new test shows a strategy overtaking another after rejections, and `tests/test_safety.py:36` still passes with a saturated memory |
 | T5 | Orchestrator and agenda for any episode (changes 7, 8), including request neurons in pruning and awareness | T4 | 2–2.5 | the orchestrator and proactive tests pass; awareness reports request patterns |
 | T6 | Generic understanding (change 9) | T1 | 2–3 | zero changes in the before/after intent diff over every test string |
-| T7 | **Built in `neurons` 0.3.0 for facts, synapses, constraints and signals (the memory routes stay the waiter's).** Admin API over a brain, per brain (change 10) | T1 | 0.5–1 | admin tests pass with `/v1/brains/{brain}/admin/...`; a client seeds a brain and reads its facts over HTTP (no aliases of the waiter's routes: they stay in `waiter_brain/admin.py`) |
+| T7 | **Built in `neurons` 0.3.0 for facts, synapses, constraints and signals (the memory routes stay the waiter's).** Admin API over a brain, per brain (change 10) | T1 | 0.5–1 | admin tests pass with `/v1/brains/{brain}/admin/...`; a client seeds a brain and reads its facts over HTTP (no aliases of the waiter's routes: they stay in `examples/waiter_brain/admin.py`) |
 | T8 | **Built in `neurons` 0.2.0, as a thin wrapper over the library, with a TypeScript client.** The HTTP episode API: routes, brain token, errors, idempotency store, limits, health, logging, `format` key in the snapshot | T3, T7, ADR accepted | 3–4 | a test client runs a visit end to end over HTTP with a declined and a lapsed suggestion, replays an idempotent commit, and is refused without the token |
 | T9 | The waiter on the contract (change 11), in-process | T1–T7 | 1–2 | full suite, `simulate.py` and `demo.py` give the same results |
 | T10 | The study tutor over HTTP (change 12), with subjects and `summarize` | T4, T5, T8 | 2–3 | `tests/tutor/` passes with no brain change in the same commit |

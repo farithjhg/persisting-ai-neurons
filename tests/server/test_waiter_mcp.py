@@ -1,6 +1,6 @@
 """FEAT-002 (MCP): the waiter consult capability over JSON-RPC 2.0 (stdio).
 
-waiter_brain/mcp.py mirrors neurons/mcp.py::McpServer (initialize / ping / tools/list /
+examples/waiter_brain/mcp.py mirrors neurons/mcp.py::McpServer (initialize / ping / tools/list /
 tools/call) over an injected ConsultSession. It exposes two tools:
 
 - ``waiter_consult`` {visit_id?, message} -> the Consult JSON (HIT 0 LLM for a
@@ -14,8 +14,8 @@ model-free. The returned shapes are identical to the HTTP routes'.
 import os
 import unittest
 
-from waiter_brain.consult import brunchit_consult
-from waiter_brain.mcp import ConsultBackend, WaiterMcpServer
+from examples.waiter_brain.consult import brunchit_consult
+from examples.waiter_brain.mcp import ConsultBackend, WaiterMcpServer
 
 from helpers import Clock
 from test_waiter_consult import SCRIPT, SPICE_Q, CountingLLM

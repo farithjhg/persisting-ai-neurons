@@ -18,8 +18,8 @@ import argparse
 import shutil
 import tempfile
 
-from waiter_brain import open_brain, Waiter
-from waiter_brain.consolidation import learned_synapses
+from examples.waiter_brain import open_brain, Waiter
+from examples.waiter_brain.consolidation import learned_synapses
 
 DAY = 86400.0
 
@@ -68,7 +68,7 @@ def main():
     def wake():
         w = Waiter(open_brain(path, clock=clock, durable=False))
         if args.llm:
-            from waiter_brain.llm import LLMUnderstander
+            from examples.waiter_brain.llm import LLMUnderstander
             w.nlu = LLMUnderstander(w.g)
         return w
 

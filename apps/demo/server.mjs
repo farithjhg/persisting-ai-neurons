@@ -2,7 +2,7 @@
  * server.mjs — Express 5 demo server for the Virtual Waiter consult layer.
  *
  * The demo rides the waiter server's Brain-as-a-service consult edge (POST /consult,
- * GET /consult/metrics). It boots a Brunchit-Chueca-seeded waiter_brain.server, proxies
+ * GET /consult/metrics). It boots a Brunchit-Chueca-seeded examples.waiter_brain.server, proxies
  * guest turns through it, and surfaces the HIT (🧠 Brain, 0 LLM) vs MISS (🤖 LLM, +1)
  * story plus the live metrics (LLM calls per visit + running HIT rate) that trend down
  * as the Brain learns.

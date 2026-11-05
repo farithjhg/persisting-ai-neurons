@@ -4,11 +4,11 @@ long-term memory a quiet period erased. Each class starts with the repro that fa
 
 import unittest
 
-from waiter_brain.graph import LEARNED
-from waiter_brain.orchestrator import Orchestrator, Policy
-from waiter_brain.restaurant import qr_payload
-from waiter_brain.store import compact
-from waiter_brain.waiter import VisitClosed
+from examples.waiter_brain.graph import LEARNED
+from examples.waiter_brain.orchestrator import Orchestrator, Policy
+from examples.waiter_brain.restaurant import qr_payload
+from examples.waiter_brain.store import compact
+from examples.waiter_brain.waiter import VisitClosed
 
 from helpers import DAY, BrainTestCase
 

@@ -1,9 +1,9 @@
 """Long-term memory needs enough evidence: a learned synapse keeps a floor however long it goes unused only after
 LONG_TERM_EPISODES distinct visits taught it in the same direction. Three guests are not enough; five are."""
 
-from waiter_brain.graph import LEARNED
-from waiter_brain.orchestrator import Orchestrator
-from waiter_brain.store import compact
+from examples.waiter_brain.graph import LEARNED
+from examples.waiter_brain.orchestrator import Orchestrator
+from examples.waiter_brain.store import compact
 
 from helpers import DAY, BrainTestCase
 

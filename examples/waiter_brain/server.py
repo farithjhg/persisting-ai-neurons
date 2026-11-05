@@ -13,8 +13,8 @@ A background service loop lets the waiter act on its own (see proactive.py), and
 memory orchestrator runs periodically (see orchestrator.py). Staff manage the brain
 through the token-protected admin API (see admin.py).
 
-Run:  python -m waiter_brain.server --brain ./brain --port 8000            # Claude understands customers
-      python -m waiter_brain.server --brain ./brain --port 8000 --nlu rules  # offline keyword matcher
+Run:  python -m examples.waiter_brain.server --brain ./brain --port 8000            # Claude understands customers
+      python -m examples.waiter_brain.server --brain ./brain --port 8000 --nlu rules  # offline keyword matcher
 """
 
 import argparse
@@ -268,7 +268,7 @@ def parse_args(argv=None):
 
 def _default_menu_path():
     here = os.path.dirname(os.path.abspath(__file__))
-    return os.path.join(os.path.dirname(here), "docs", "brunchit-waiter-menu.json")
+    return os.path.join(os.path.dirname(os.path.dirname(here)), "docs", "brunchit-waiter-menu.json")
 
 
 def make_anthropic_resolver(model):

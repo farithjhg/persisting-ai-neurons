@@ -1,9 +1,9 @@
 """Shared consult dispatch for the HTTP and MCP edges.
 
-Both wire surfaces (``waiter_brain.server``'s ``/consult`` routes and
-``waiter_brain.mcp``'s tools) run one consult turn or read the metrics through the same
+Both wire surfaces (``examples.waiter_brain.server``'s ``/consult`` routes and
+``examples.waiter_brain.mcp``'s tools) run one consult turn or read the metrics through the same
 two helpers here, so they return byte-identical JSON shapes. The resolver is injected
-into the :class:`~waiter_brain.consult.ConsultSession` by the host; nothing here imports
+into the :class:`~examples.waiter_brain.consult.ConsultSession` by the host; nothing here imports
 a model SDK and the consult core is never modified.
 """
 

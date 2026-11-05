@@ -22,8 +22,8 @@ import unittest
 
 from neurons.graph import FACT, LEARNED, Graph
 
-from waiter_brain.consult import ConsultSession, brunchit_consult
-from waiter_brain.orchestrator import Orchestrator, Policy
+from examples.waiter_brain.consult import ConsultSession, brunchit_consult
+from examples.waiter_brain.orchestrator import Orchestrator, Policy
 
 from helpers import DAY, Clock
 
@@ -429,7 +429,7 @@ class ReSeedTest(unittest.TestCase):
         self.assertEqual(before, 14.5)
         updated = json.loads(json.dumps(self.menu))
         updated["items"]["croque-madame"]["price_eur"] = 16.0
-        from waiter_brain.brunchit_seed import reseed_from_json
+        from examples.waiter_brain.brunchit_seed import reseed_from_json
         reseed_from_json(self.g, updated)
         # A price question now reflects the new FACT price.
         c = self.session.handle(self.session.open(2).visit_id, "How much is the croque madame?")
@@ -444,7 +444,7 @@ class ReSeedTest(unittest.TestCase):
         self.assertGreater(learned_before, 0)
         updated = json.loads(json.dumps(self.menu))
         updated["items"]["croque-madame"]["price_eur"] = 16.0
-        from waiter_brain.brunchit_seed import reseed_from_json
+        from examples.waiter_brain.brunchit_seed import reseed_from_json
         reseed_from_json(self.g, updated)
         self.assertAlmostEqual(
             self.g.effective_weight(self.AVO, "pairs_with", self.GD, LEARNED),
@@ -454,7 +454,7 @@ class ReSeedTest(unittest.TestCase):
         updated = json.loads(json.dumps(self.menu))
         del updated["items"]["shakshuka"]
         updated["pairings"].pop("shakshuka", None)
-        from waiter_brain.brunchit_seed import reseed_from_json
+        from examples.waiter_brain.brunchit_seed import reseed_from_json
         reseed_from_json(self.g, updated)
         # The removed dish is gone from the menu graph: no node, not served, no HIT.
         self.assertIsNone(self.g.node("item:shakshuka"))

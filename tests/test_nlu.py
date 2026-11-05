@@ -1,6 +1,6 @@
 import unittest
 
-from waiter_brain.nlu import RuleBasedUnderstander
+from examples.waiter_brain.nlu import RuleBasedUnderstander
 
 from helpers import memory_waiter
 
@@ -118,7 +118,7 @@ class UnderstandTest(unittest.TestCase):
 
     def test_new_menu_item_is_understood_without_code_change(self):
         w = memory_waiter()
-        from waiter_brain.graph import FACT
+        from examples.waiter_brain.graph import FACT
         w.g.add_node("item:tiramisu", "item", FACT, name="Tiramisu", category="dessert", kind=None,
                      price=6.0, description="Coffee-soaked classic.", aliases=["tiramisu"])
         w.g.add_edge("restaurant:main", "serves", "item:tiramisu", FACT)

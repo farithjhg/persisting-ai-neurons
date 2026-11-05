@@ -92,12 +92,12 @@ Consolidation runs when a visit **closes**. In the floor waiter a visit closes o
 | MCP server (stdio JSON-RPC) | ✅ Shipped | All operations; admin tools behind `--enable-admin` |
 | Cold storage + orchestration (archive/forget lifecycle) | ✅ Shipped | Multi-stage memory lifecycle with policy |
 
-### 2.2 Virtual waiter use case (`waiter_brain/`)
+### 2.2 Virtual waiter use case (`examples/waiter_brain/`)
 
 | Capability | Status | Notes |
 |---|---|---|
-| Restaurant knowledge seed (menu, allergens, ingredients, pairings, flow) | ✅ Shipped | `waiter_brain/restaurant.py` ("La Neurona") |
-| Brunchit Chueca real-world seed | ✅ Shipped | `waiter_brain/brunchit_seed.py` + `docs/brunchit-waiter-menu.json` |
+| Restaurant knowledge seed (menu, allergens, ingredients, pairings, flow) | ✅ Shipped | `examples/waiter_brain/restaurant.py` ("La Neurona") |
+| Brunchit Chueca real-world seed | ✅ Shipped | `examples/waiter_brain/brunchit_seed.py` + `docs/brunchit-waiter-menu.json` |
 | Allergen safety (deterministic, 0 LLM, path-based) | ✅ Shipped | 0 LLM for every allergen question the understander **recognises**. The rule-based understander is English-keyword based: Spanish phrasings such as "¿es seguro el Croque Madame para mí?" or "tengo alergia al gluten" are classified MISS and sent to the resolver LLM (see Part 5, P0) |
 | Unknown allergen data fails closed | ✅ Shipped (520bcbd) | A dish with no ingredients, no direct allergens and no `allergen_free` declaration conflicts with every declared allergy ("no ingredient information"): never offered to an allergic table, never called "free from the major allergens". The menu loader logs which items have no data |
 | Gluten-free main (Huevos Rotos con Aguacate) | ✅ Shipped | Egg-only allergen; genuinely celiac-safe |
@@ -105,7 +105,7 @@ Consolidation runs when a visit **closes**. In the floor waiter a visit closes o
 | Pairing suggestions (seed priors + learned reinforcement) | ✅ Shipped | Brain suggests the confirmed-by-guests pairing, not the menu default |
 | Learning from actions (accepted/rejected/ordered-anyway) | ✅ Shipped | Actions not words; idempotent; survives restart **for the floor waiter** (`--brain` WAL). The consult session is in memory and starts fresh on every server start |
 | Memory lifecycle (abandon/consolidate/archive/forget) | ✅ Shipped | Quiet-visit detection, orchestrator cycle |
-| Consult layer (`waiter_brain/consult.py`) | ✅ Shipped | HIT/MISS model, per-visit LLM counter, compressed context slice |
+| Consult layer (`examples/waiter_brain/consult.py`) | ✅ Shipped | HIT/MISS model, per-visit LLM counter, compressed context slice |
 | Consult over HTTP (`POST /consult`, `GET /consult/metrics`) | ✅ Shipped | Dedicated scoped consult token (not staff/admin) |
 | Learn loop: host answers → learn → reuse (`POST /consult/learn`, `GET /consult/answers`, `POST /consult/forget`, MCP `waiter_consult_learn`) | ✅ Shipped (`feat/consult-learn`) | Host-resolved MISS (`resolve: false`), per-language keys, menu fingerprints, allergen-claim and personal-data refusal, persisted answers. Verified through ai-waiter-pro: app LLM calls per visit 3 → 0 → 0 (Part 9) |
 | Consult over MCP (`waiter_consult`, `waiter_consult_metrics` tools) | ✅ Shipped | Same scoped token; admin tools off by default |
@@ -214,13 +214,13 @@ These are honest gaps, not deferred "nice to haves." They are required for a pro
 | Gap | Description | Where to build |
 |---|---|---|
 | **Non-Human Identity (NHI)** | Authentication is by long-lived static bearer tokens per role, not per party. A stolen token is indistinguishable from the legitimate holder. No scoped short-lived credentials, no OAuth2.1/PKCE, no per-caller attribution in logs. | `neurons/server.py` auth layer, token issuance service |
-| **Rate limits and LLM budget caps** | No per-visit, per-tenant, or per-caller budget on the MISS/LLM path. An unconstrained client can exhaust quota silently. | `waiter_brain/consult_api.py`, `neurons/server.py` middleware |
+| **Rate limits and LLM budget caps** | No per-visit, per-tenant, or per-caller budget on the MISS/LLM path. An unconstrained client can exhaust quota silently. | `examples/waiter_brain/consult_api.py`, `neurons/server.py` middleware |
 | **Customer erasure (GDPR)** | Erasing one customer's episodic data, learned contributions, evidence, and WAL entries is not built. `.torn.<n>` forensic files are not auto-cleaned. | `neurons/store.py`, WAL lifecycle |
 | **Restore drill + 15-min RPO** | Daily backups exist but no restore has been drilled. EFS advisory lock behavior on AWS is unverified. | Ops/infra |
 | **Pooled multi-tenant hosting** | One Fargate task per brain at $50–55/month does not scale to many small tenants. There is no shared brain server with namespace isolation. | New architecture decision |
-| **Allergen understanding beyond English** | The consult server's rule-based understander matches English intent words. Non-English allergen questions ("¿es seguro … para mí?") and declarations ("tengo alergia al gluten") become MISS and reach the resolver LLM, and the declared allergy is not recorded. Also, "soy celíaco" declares a **soy** allergy as well as gluten, because Spanish "soy" ("I am") matches the soy alias. A real restaurant's guests write in their own language: this is a safety gap, not a UX one. | `waiter_brain/nlu.py` (multilingual intent words, alias collisions), or a host-side understander |
-| **Consult visit lifecycle** | The consult API has no close/abandon call and the orchestrator does not watch consult visits, so a visit closes only when the guest types a payment. Hosts that take payment outside the chat never close visits: nothing is consolidated, nothing is learned, and the falling-LLM curve stays flat. | `waiter_brain/consult_api.py` (`POST /consult/visits/<id>/close`), orchestrator |
-| **Consult session persistence** | Learned answers persist (`--consult-answers`). The consult graph itself is still built in memory from the menu file at every start (the `--brain` WAL belongs to the floor waiter), so a restart loses learned pairings, visits and metrics. | `waiter_brain/consult.py`, `waiter_brain/server.py` |
+| **Allergen understanding beyond English** | The consult server's rule-based understander matches English intent words. Non-English allergen questions ("¿es seguro … para mí?") and declarations ("tengo alergia al gluten") become MISS and reach the resolver LLM, and the declared allergy is not recorded. Also, "soy celíaco" declares a **soy** allergy as well as gluten, because Spanish "soy" ("I am") matches the soy alias. A real restaurant's guests write in their own language: this is a safety gap, not a UX one. | `examples/waiter_brain/nlu.py` (multilingual intent words, alias collisions), or a host-side understander |
+| **Consult visit lifecycle** | The consult API has no close/abandon call and the orchestrator does not watch consult visits, so a visit closes only when the guest types a payment. Hosts that take payment outside the chat never close visits: nothing is consolidated, nothing is learned, and the falling-LLM curve stays flat. | `examples/waiter_brain/consult_api.py` (`POST /consult/visits/<id>/close`), orchestrator |
+| **Consult session persistence** | Learned answers persist (`--consult-answers`). The consult graph itself is still built in memory from the menu file at every start (the `--brain` WAL belongs to the floor waiter), so a restart loses learned pairings, visits and metrics. | `examples/waiter_brain/consult.py`, `examples/waiter_brain/server.py` |
 
 ### P1 — Required before enterprise accounts
 

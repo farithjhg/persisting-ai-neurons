@@ -1,9 +1,9 @@
 import unittest
 
-from waiter_brain import Graph, Waiter
-from waiter_brain.proactive import tick
-from waiter_brain.restaurant import qr_payload
-from waiter_brain.waiter import UnknownTable
+from examples.waiter_brain import Graph, Waiter
+from examples.waiter_brain.proactive import tick
+from examples.waiter_brain.restaurant import qr_payload
+from examples.waiter_brain.waiter import UnknownTable
 
 from helpers import Clock
 

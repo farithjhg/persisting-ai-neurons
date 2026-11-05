@@ -4,8 +4,8 @@ import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from types import SimpleNamespace
 
-from waiter_brain import Graph, Waiter
-from waiter_brain.llm import FALLBACK_BETA, MODEL, LLMUnderstander, build_schema
+from examples.waiter_brain import Graph, Waiter
+from examples.waiter_brain.llm import FALLBACK_BETA, MODEL, LLMUnderstander, build_schema
 
 try:
     import anthropic

@@ -1,7 +1,7 @@
 """FEAT-001: deterministic Brunchit seed loader.
 
 Loads docs/brunchit-waiter-menu.json into a fresh neurons.Graph and asserts the
-emitted FACT node/edge shapes match waiter_brain/restaurant.py conventions so that
+emitted FACT node/edge shapes match examples/waiter_brain/restaurant.py conventions so that
 safety.py, recommender.py, consolidation.py and the stage helpers all work unchanged.
 """
 
@@ -10,8 +10,8 @@ import os
 import unittest
 
 from neurons.graph import FACT, Graph
-from waiter_brain import safety
-from waiter_brain.brunchit_seed import seed_from_json
+from examples.waiter_brain import safety
+from examples.waiter_brain.brunchit_seed import seed_from_json
 
 SEED_PATH = os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),

@@ -18,11 +18,11 @@ from unittest import mock
 
 from neurons.graph import FACT
 
-from waiter_brain import restaurant
-from waiter_brain.brunchit_seed import items_without_allergen_data
-from waiter_brain.consult import brunchit_consult
-from waiter_brain.recommender import rank
-from waiter_brain.safety import UNKNOWN_SOURCE, conflicts, has_allergen_data, is_safe
+from examples.waiter_brain import restaurant
+from examples.waiter_brain.brunchit_seed import items_without_allergen_data
+from examples.waiter_brain.consult import brunchit_consult
+from examples.waiter_brain.recommender import rank
+from examples.waiter_brain.safety import UNKNOWN_SOURCE, conflicts, has_allergen_data, is_safe
 
 from helpers import BrainTestCase, memory_waiter
 
@@ -155,7 +155,7 @@ class MenuLoaderTest(unittest.TestCase):
         self.assertEqual(items_without_allergen_data(brunchit_menu_with_unknown_dish()), ["tortilla-casera"])
 
     def test_loading_such_a_menu_logs_a_warning(self):
-        with self.assertLogs("waiter_brain.brunchit_seed", level="WARNING") as logs:
+        with self.assertLogs("examples.waiter_brain.brunchit_seed", level="WARNING") as logs:
             brunchit_consult(brunchit_menu_with_unknown_dish())
         self.assertIn("tortilla-casera", "\n".join(logs.output))
 
@@ -186,7 +186,7 @@ class ConsultUnknownTest(unittest.TestCase):
                          ("item:tortilla-casera", [], "unknown"))
 
     def test_the_offline_fallback_never_calls_an_unknown_dish_allergen_free(self):
-        from waiter_brain.server import _counting_fallback
+        from examples.waiter_brain.server import _counting_fallback
         unknown = {"name": "Tortilla Casera", "description": "", "allergens": [], "allergen_data": "unknown"}
         text = _counting_fallback({"context_slice": {"items": [unknown]}})
         self.assertNotIn("No consta ningún alérgeno", text)

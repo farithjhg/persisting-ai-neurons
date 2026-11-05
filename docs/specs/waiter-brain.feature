@@ -6,7 +6,7 @@
 # first visit. A plain RAG stack cannot do this: it re-asks the model on every visit forever.
 #
 # Seed: docs/brunchit-waiter-menu.json (Brunchit Chueca — one restaurant, real menu, allergens,
-# seed pairings, service flow). Mechanics bind to the existing, tested waiter_brain behaviours:
+# seed pairings, service flow). Mechanics bind to the existing, tested examples.waiter_brain behaviours:
 #   - deterministic allergen veto via item->contains->ingredient->has_allergen and item->has_allergen
 #   - pairing reinforcement that follows ACTIONS not words (tests/test_learning_signals.py)
 #   - reinforcement with decay and a long-term floor across visits

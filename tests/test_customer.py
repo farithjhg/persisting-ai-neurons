@@ -3,10 +3,10 @@ import threading
 import unittest
 from types import SimpleNamespace
 
-from waiter_brain import Graph, Waiter
-from waiter_brain.customer import PERSONAS, HttpChannel, InProcessChannel, LLMMind, ScriptedMind, dine
-from waiter_brain.restaurant import qr_payload
-from waiter_brain.server import ScaledClock, serve, start_service_loop
+from examples.waiter_brain import Graph, Waiter
+from examples.waiter_brain.customer import PERSONAS, HttpChannel, InProcessChannel, LLMMind, ScriptedMind, dine
+from examples.waiter_brain.restaurant import qr_payload
+from examples.waiter_brain.server import ScaledClock, serve, start_service_loop
 
 from helpers import Clock
 

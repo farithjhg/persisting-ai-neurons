@@ -1,10 +1,10 @@
 import os
 import unittest
 
-from waiter_brain import Waiter
-from waiter_brain.graph import EPISODIC, FACT, Graph, ProtectedError, ReferencedError
-from waiter_brain.safety import allergens_of
-from waiter_brain.store import SNAPSHOT, compact
+from examples.waiter_brain import Waiter
+from examples.waiter_brain.graph import EPISODIC, FACT, Graph, ProtectedError, ReferencedError
+from examples.waiter_brain.safety import allergens_of
+from examples.waiter_brain.store import SNAPSHOT, compact
 
 from helpers import BrainTestCase, Clock
 
