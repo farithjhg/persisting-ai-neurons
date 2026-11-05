@@ -5,7 +5,7 @@ original. Masked: payment card numbers (only Luhn-valid ones, so quantities, pri
 alone), phone numbers and email addresses.
 
 Masking errs on the side of privacy: a long number that looks like a phone number (a booking reference, say) is
-masked too, while ordinary orders, prices, times and dates are left alone.
+masked too, while ordinary quantities, prices, times and dates are left alone.
 
 Known limits:
 - A card glued to other digits with no separator at all ("99994111111111111111") is not found.
@@ -46,9 +46,9 @@ def _cards(m):
 
     A candidate is a span of whole groups with 13-19 digits that passes the Luhn check. Overlapping
     candidates form a cluster, and the whole cluster is masked, so no digit of a card survives whatever is
-    typed around it. One refinement keeps quantities and table numbers: when a cluster contains a candidate in
+    typed around it. One refinement keeps quantities and other short numbers: when a cluster contains a candidate in
     a standard card layout, short groups (1-3 digits) that only the other candidates reach are left alone
-    ("4111 1111 1111 1111 2 cokes" keeps its "2")."""
+    ("4111 1111 1111 1111 2 items" keeps its "2")."""
     run = m.group(0)
     groups = [(g.start(), g.end()) for g in GROUP.finditer(run)]
     sizes = [e - s for s, e in groups]

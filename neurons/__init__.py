@@ -10,7 +10,10 @@ A use case declares its constraints and learning signals as data and works throu
 open, record, suggest, commit, close; the brain vetoes what a constraint forbids and learns once from each outcome.
 The same API, and an admin API to declare facts, constraints and signals, are served over HTTP by ``neurons.server``.
 
-Standard library only. The brain knows nothing about any use case; the virtual waiter in ``waiter_brain`` is one.
+A host with its own model consults the brain before each model call and teaches it the answers (``ConsultBrain``:
+recall, learn, rank, feedback, observe, sessions), so the same question costs no model call the next time.
+
+Standard library only. The brain knows nothing about any use case: those live with the host, or under ``examples/``.
 See ``neurons/README.md`` for installing, the API and the stability policy.
 """
 
@@ -22,11 +25,12 @@ from .graph import EPISODIC, FACT, LAYERS, LEARNED, LEARNED_MAX, LEARNED_MIN, Gr
 from .privacy import mask
 from .query import query_graph
 from .knowledge import KnowledgeBrain, KnowledgeError
+from .consult import ConsultBrain, ConsultError
 from .trust import TrustBrain, TrustError
 from .store import BrainLockedError, ColdStorage, CorruptLogError, compact, open_brain
 
 __all__ = ["Graph", "open_brain", "compact", "ColdStorage", "mask", "edge_key", "ProtectedError", "ReferencedError",
            "FACT", "EPISODIC", "LEARNED", "LAYERS", "LEARNED_MIN", "LEARNED_MAX",
            "EpisodeBrain", "Vetoed", "EpisodeClosed", "AlreadySettled", "declare_constraint", "declare_signal",
-           "constraints", "signals", "query_graph", "KnowledgeBrain", "KnowledgeError", "TrustBrain", "TrustError",
+           "constraints", "signals", "query_graph", "KnowledgeBrain", "KnowledgeError", "ConsultBrain", "ConsultError", "TrustBrain", "TrustError",
            "CorruptLogError", "BrainLockedError", "__version__"]

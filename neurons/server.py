@@ -9,6 +9,11 @@ to the ``neurons.server`` logger (brain, episode, op, status, ms, replayed), nev
 
 The wrapper adds no behaviour the library lacks: it authenticates, validates, maps errors to status codes and logs.
 
+Consult (``neurons.consult``), brain token: ``POST /v1/brains/<name>/consult/sessions`` opens a session,
+``GET .../consult/sessions/<s>`` reads it, ``POST .../consult/sessions/<s>/close`` closes it and learns from its
+feedback; ``POST .../consult/(recall|learn|rank|feedback|observe|forget)`` and ``GET .../consult/(answers|metrics)``.
+A refused ``learn`` is 422 with ``code`` ``empty``, ``too_long`` or ``personal_data``; a closed session is 409.
+
 Trust (``neurons.trust``): ``POST /v1/brains/<name>/trust/(capture|evidence|answer|claim)`` and
 ``GET /v1/brains/<name>/trust/stats`` take the brain token; ``POST /v1/brains/<name>/admin/trust/(keys|documents|evidence)``
 takes the admin token and is the only way to submit E5. Event ids in the body make retries safe (no Idempotency-Key).
@@ -43,6 +48,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import __version__
+from .consult import ConsultBrain, ConsultError
 from .episodes import (CONSTRAINT, COUNTER, EPISODE, OUTCOMES, OWNER, SIGNAL, SIGNAL_ON, AlreadySettled,
                        EpisodeBrain, EpisodeClosed, Vetoed, constraints, declare_constraint, declare_signal, signals)
 from .graph import EPISODIC, FACT, ProtectedError, ReferencedError, edge_key
@@ -234,6 +240,7 @@ class Api:
         self.episodes = EpisodeBrain(graph)
         self.knowledge = KnowledgeBrain(graph)
         self.trust = TrustBrain(graph)
+        self.consult = ConsultBrain(graph)
         self.name = name
         self.lock_timeout = lock_timeout
         E = r"/v1/brains/([^/]+)/episodes/([^/]+)"
@@ -243,6 +250,11 @@ class Api:
         self.routes = [
             ("POST", A + r"/knowledge/(publish|revoke)", "admin.knowledge"),
             ("POST", r"/v1/brains/([^/]+)/knowledge/(observe|resolve|feedback)", "knowledge"),
+            ("POST", r"/v1/brains/([^/]+)/consult/sessions", "consult.open"),
+            ("GET", r"/v1/brains/([^/]+)/consult/sessions/([^/]+)", "consult.session"),
+            ("POST", r"/v1/brains/([^/]+)/consult/sessions/([^/]+)/close", "consult.close"),
+            ("POST", r"/v1/brains/([^/]+)/consult/(recall|learn|rank|feedback|observe|forget)", "consult"),
+            ("GET", r"/v1/brains/([^/]+)/consult/(answers|metrics)", "consult.read"),
             ("POST", A + r"/trust/(keys|documents|evidence)", "admin.trust"),
             ("POST", r"/v1/brains/([^/]+)/trust/(capture|evidence|answer|claim)", "trust"),
             ("POST", r"/v1/brains/([^/]+)/trust/(connector|verifier)/evidence", "trust.credential"),
@@ -386,6 +398,76 @@ class Api:
 
     def op_admin_knowledge(self, request, operation):
         return self.op_knowledge(request, operation)
+
+    # ------------------------------------------------------------------ consult
+
+    CONSULT_FIELDS = {
+        "recall": (("text", "language"), ("context", "session")),
+        "learn": (("learn_key", "answer"), ("ttl_seconds",)),
+        "rank": (("candidates",), ("context", "session")),
+        "feedback": (("session", "candidate", "outcome"), ("context",)),
+        "observe": (("session", "kind"), ("data",)),
+        "forget": (("learn_key",), ()),
+    }
+    CONSULT_STATUS = {"bad_request": 400, "not_found": 404, "session_closed": 409, "empty": 422, "too_long": 422,
+                      "personal_data": 422}
+
+    def _consult(self, fn, *args, **kwargs):
+        """Call the consult library under the brain's lock, mapping its refusals to the error table."""
+        with self._locked():
+            try:
+                return fn(*args, **kwargs)
+            except ConsultError as exc:
+                raise ApiError(self.CONSULT_STATUS[exc.code], exc.code, str(exc)) from None
+
+    def op_consult_open(self, request):
+        self._query(request, ())
+        request.key("consult")
+        body = request.body(optional=("labels",))
+        result = self._consult(self.consult.open_session, body.get("labels"))
+        request.line["episode"] = result["session"]
+        return 201, result
+
+    def op_consult_session(self, request, session):
+        self._query(request, ())
+        request.line["episode"] = session
+        return 200, self._consult(self.consult.session, session)
+
+    def op_consult_close(self, request, session):
+        self._query(request, ())
+        request.key("consult")
+        request.line["episode"] = session
+        body = request.body(optional=("outcome",))
+        return 200, self._consult(self.consult.close_session, session, body.get("outcome"))
+
+    def op_consult(self, request, operation):
+        """recall, learn, rank, feedback, observe and forget: the host's side of consult -> answer -> learn."""
+        self._query(request, ())
+        request.key("consult")
+        required, optional = self.CONSULT_FIELDS[operation]
+        body = _finite(request.body(required=required, optional=optional), "the body")
+        if isinstance(body.get("session"), str):
+            request.line["episode"] = body["session"]
+        if operation == "learn":
+            return 201, self._consult(self.consult.learn, body["learn_key"], body["answer"], body.get("ttl_seconds"))
+        if operation == "forget":
+            forgotten = self._consult(self.consult.forget, body["learn_key"])
+            return 200, {"forgotten": forgotten, "key": body["learn_key"]}
+        if operation == "observe":
+            return 200, self._consult(self.consult.observe, body["session"], body["kind"], body.get("data"))
+        if operation == "feedback":
+            return 200, self._consult(self.consult.feedback, body["session"], body["candidate"], body["outcome"],
+                                      body.get("context"))
+        if operation == "rank":
+            return 200, self._consult(self.consult.rank, body["candidates"], body.get("context"), body.get("session"))
+        return 200, self._consult(self.consult.recall, body["text"], body["language"], body.get("context"),
+                                  body.get("session"))
+
+    def op_consult_read(self, request, what):
+        self._query(request, ())
+        if what == "answers":
+            return 200, {"answers": self._consult(self.consult.answers)}
+        return 200, self._consult(self.consult.metrics)
 
     def op_trust(self, request, operation):
         """Trust operations with the brain token: role "caller", or "reporter" for a valid signed report."""
