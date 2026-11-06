@@ -29,12 +29,12 @@ User → Host System (owns the UX, tools, LLM, orchestration)
            │
            ├─ (on MISS) Host resolves with its own LLM / tools
            │
-           └─ Brain.learn(question, resolved answer, provenance)   ← planned, not built (see 1.3)
+           └─ Brain.learn(learn_key, host answer)   ← POST /consult/learn (built, see 1.3)
                    └─ governed entry into the knowledge graph
                       (provisional until evidence earns it trust)
 ```
 
-Today the waiter Brain learns from **closed visits** (what guests did), not from answers a host submits.
+The waiter Brain learns two ways: from **host answers** handed back for a learnable MISS (reused for the same question, Part 1.3), and from **closed visits** (what guests did, Part 1.4).
 
 The host system owns the user interface, orchestration, and tools. The Brain is a **consultable sidecar** that reduces the fraction of queries that need a live model call — and grows that reduction with every interaction.
 
@@ -53,8 +53,8 @@ The critical invariant: **learning can only reinforce or weaken connections betw
 1. The host sends `POST /consult {message, visit_id?, table?}` to the Brain's HTTP/MCP interface.
 2. The Brain's understander (in the consult server: the offline rule-based matcher, English keywords) turns the message into an intent and the dishes and allergens it names.
 3. If the intent is an allergen question or declaration, a price, a service-flow step, or a pairing learned above the confidence line: **HIT** — a deterministic answer with its `reason` (`allergen-guard`, `menu-fact`, `service-flow`, `learned-pairing`), plus `vetoed` (the allergen path) and `safe_alternatives` when a dish conflicts with the table's declared allergies. Zero LLM calls.
-4. If not: **MISS** — the consult layer builds a compressed context slice (the named dishes and their allergens, the stage, the table's allergies). Over HTTP the **Brain server resolves the MISS itself** with its own resolver (Anthropic model, or a no-cost counting fallback when the model is unavailable) and returns that `answer` together with the `context_slice`; the MISS counts one LLM call. A host that prefers its own LLM can discard that answer, but the Brain has already paid (or counted) the call.
-5. Submitting the host's answer back as a candidate (`learn`) is **planned, not built**. Learning today comes from consolidating closed visits (Part 1.4).
+4. If not: **MISS** — the consult layer builds a compressed context slice (the named dishes and their allergens, the stage, the table's allergies). Over HTTP the **Brain server resolves the MISS itself** with its own resolver (Anthropic model, or a no-cost counting fallback when the model is unavailable) and returns that `answer` together with the `context_slice`; the MISS counts one LLM call. A host that answers with its own LLM sends `"resolve": false`: the Brain then does not call its resolver, returns `answer: null`, and counts the one LLM call the host pays.
+5. **Learn → reuse.** A MISS on a knowledge question also returns a `learn_key`. The host answers with its own flow and posts that answer to `POST /consult/learn`; the next guest asking the same question gets it as a HIT (`reason: learned-answer`, 0 LLM). "The same question" is the Brain's understanding of it: the dishes it names, its content words without filler (word order and phrasings like "what is" / "tell me about" / "¿qué es?" do not matter; negations do), and the answer language. An answer about a dish carries a fingerprint of that dish's name, description and price; when the menu changes, the answer is stale and the question is learned again. Never learnable: allergen topics (the guard owns them), live state, service-flow turns, follow-ups that point back without naming a dish ("is it spicy?"), questions with personal data. Never learned: answers that make an allergen claim or carry personal data (refused with 422). Learned answers are kept in an append-only file (`--consult-answers`) and survive restarts; staff can list them (`GET /consult/answers`) and drop one (`POST /consult/forget`).
 
 ### 1.4 How a MISS becomes a HIT over time
 
@@ -107,6 +107,7 @@ Consolidation runs when a visit **closes**. In the floor waiter a visit closes o
 | Memory lifecycle (abandon/consolidate/archive/forget) | ✅ Shipped | Quiet-visit detection, orchestrator cycle |
 | Consult layer (`waiter_brain/consult.py`) | ✅ Shipped | HIT/MISS model, per-visit LLM counter, compressed context slice |
 | Consult over HTTP (`POST /consult`, `GET /consult/metrics`) | ✅ Shipped | Dedicated scoped consult token (not staff/admin) |
+| Learn loop: host answers → learn → reuse (`POST /consult/learn`, `GET /consult/answers`, `POST /consult/forget`, MCP `waiter_consult_learn`) | ✅ Shipped (`feat/consult-learn`) | Host-resolved MISS (`resolve: false`), per-language keys, menu fingerprints, allergen-claim and personal-data refusal, persisted answers. Verified through ai-waiter-pro: app LLM calls per visit 3 → 0 → 0 (Part 9) |
 | Consult over MCP (`waiter_consult`, `waiter_consult_metrics` tools) | ✅ Shipped | Same scoped token; admin tools off by default |
 | Falling-LLM hero metric (proven in tests) | ✅ Shipped | avg LLM/visit: 0.33 early → 0.0 later, in-process with closed visits. `allergen_llm_calls` is 0 by construction (no code path increments it), so it cannot reveal an allergen question the understander misread as a MISS |
 | First external host: ai-waiter-pro (Next.js + Firestore + Genkit) | 🧪 Demo | Host-side adapter behind a flag, menu exporter from Firestore, metrics proxy, HIT/MISS badge; recorded runs in ai-waiter-pro's `DEMO.md` (branch `claude/neurons-joint-demo-d8b35c`). See Part 9 |
@@ -219,7 +220,7 @@ These are honest gaps, not deferred "nice to haves." They are required for a pro
 | **Pooled multi-tenant hosting** | One Fargate task per brain at $50–55/month does not scale to many small tenants. There is no shared brain server with namespace isolation. | New architecture decision |
 | **Allergen understanding beyond English** | The consult server's rule-based understander matches English intent words. Non-English allergen questions ("¿es seguro … para mí?") and declarations ("tengo alergia al gluten") become MISS and reach the resolver LLM, and the declared allergy is not recorded. Also, "soy celíaco" declares a **soy** allergy as well as gluten, because Spanish "soy" ("I am") matches the soy alias. A real restaurant's guests write in their own language: this is a safety gap, not a UX one. | `waiter_brain/nlu.py` (multilingual intent words, alias collisions), or a host-side understander |
 | **Consult visit lifecycle** | The consult API has no close/abandon call and the orchestrator does not watch consult visits, so a visit closes only when the guest types a payment. Hosts that take payment outside the chat never close visits: nothing is consolidated, nothing is learned, and the falling-LLM curve stays flat. | `waiter_brain/consult_api.py` (`POST /consult/visits/<id>/close`), orchestrator |
-| **Consult session persistence** | `brunchit_consult` builds the consult graph in memory from the menu file at every start (the `--brain` WAL belongs to the floor waiter). A restart loses learned pairings, visits and metrics. | `waiter_brain/consult.py`, `waiter_brain/server.py` |
+| **Consult session persistence** | Learned answers persist (`--consult-answers`). The consult graph itself is still built in memory from the menu file at every start (the `--brain` WAL belongs to the floor waiter), so a restart loses learned pairings, visits and metrics. | `waiter_brain/consult.py`, `waiter_brain/server.py` |
 
 ### P1 — Required before enterprise accounts
 
@@ -231,7 +232,7 @@ These are honest gaps, not deferred "nice to haves." They are required for a pro
 | **Report key rotation** | One static report key per brain; no rotation mechanism. |
 | **Operational metrics and alerts** | No readiness checks, metrics per brain, or alert on evidence-poisoning patterns, trust withdrawal spikes, or WAL growth. |
 | **Input spotlighting on MISS** | The context slice handed to the host LLM has no explicit provenance delimiter. A prompt-injection in seed text could influence a MISS reply (the Brain's own decision path is unaffected, but the guest-facing reply could be manipulated). |
-| **Host-resolved MISS mode** | Over HTTP the Brain server resolves every MISS with its own resolver before replying. A host that answers with its own LLM discards that answer, and the MISS is paid (or counted) twice. The first live-model attempt also takes about 7 s before the counting fallback, so a cold MISS can exceed a host's timeout. A flag to return the context slice without resolving would let the host own the call. |
+| **Learned-answer quality review** | The Brain reuses whatever the host answered. In the ai-waiter-pro run the host answered "Do you have wifi?" with the restaurant's description, and that answer was learned and replayed. `GET /consult/answers` and `POST /consult/forget` let staff review and drop answers, but there is no review queue or thumbs-down signal yet. (Host-resolved MISS, the earlier gap here, is built: `resolve: false`.) |
 | **Knowledge vs. transactional HITs** | `service-flow` HITs (order, bill, pay) answer from the Brain's own visit state; for an external host that owns the cart, "Here is your bill: €0.00" is wrong. The response has a `reason` but no intent, so hosts must relay only knowledge reasons (`allergen-guard`, `menu-fact`, `learned-pairing`). The consult reply should carry the intent and a "host owns this" flag. |
 | **Menu sync for the consult session** | `reseed_from_json` exists but no API exposes it to the consult session. A host's menu change reaches the Brain only through a re-export and a server restart (which also loses what was learned). |
 | **Non-English answers** | HIT answers are English strings. A host serving Spanish guests either shows English text or translates it, and translating a safety sentence with a model reintroduces the risk the Brain removes. Answers should come as structured verdicts plus per-locale templates. |
@@ -256,30 +257,39 @@ This is the integration pattern a paying tenant would implement. It answers the 
 
 ```
 POST /consult              Authorization: Bearer <consult token>
-  {"message": "...", "visit_id": "visit:0001"?, "table": "5"?}
+  {"message": "...", "visit_id": "visit:0001"?, "table": "5"?, "language": "es"?, "resolve": false?}
   → 200 {"outcome": "HIT"|"MISS", "answer": str|null, "reason": str, "visit_id": str,
          "llm_calls": 0|1, "context_slice": {...}|null, "live_state_required": bool,
-         "vetoed": {item: {allergen: [sources]}}|null, "safe_alternatives": [item ids]|null}
-  → 400 blank message · 401 wrong token · 403 consult token not set · 404 unknown visit · 409 visit closed
+         "vetoed": {item: {allergen: [sources]}}|null, "safe_alternatives": [item ids]|null,
+         "learn_key": str|null}
+  → 400 blank message / bad language / bad resolve · 401 wrong token · 403 consult token not set
+    · 404 unknown visit · 409 visit closed
+POST /consult/learn        {"learn_key": "...", "answer": "..."}
+  → 201 {"learned": true, "key", "learned_at"} · 409 key not issued or already learned
+    · 422 {"refused": "allergen-claim"|"personal-data"|"empty"|"too-long"}
+GET /consult/answers       → {"answers": [{"key", "text", "source", "learned_at", "stale"}]}
+POST /consult/forget       {"learn_key": "..."} → {"forgotten": bool, "key"}
 GET /consult/metrics       → {"total_llm_calls", "hit_rate", "avg_llm_calls_per_visit", "visits_seen",
-                              "allergen_llm_calls", "per_visit": {visit_id: {"llm_calls"}}}
+                              "allergen_llm_calls", "answer_hits", "answers_learned",
+                              "per_visit": {visit_id: {"llm_calls"}}}
 ```
 
-Omitting `visit_id` opens a new visit; send the returned `visit_id` with the next message from the same table so the Brain keeps the table's declared allergies. Start the server with `--consult-token` (or `WAITER_CONSULT_TOKEN`), `--nlu rules` and `--menu <file>`.
+Omitting `visit_id` opens a new visit; send the returned `visit_id` with the next message from the same table so the Brain keeps the table's declared allergies. Start the server with `--consult-token` (or `WAITER_CONSULT_TOKEN`), `--nlu rules`, `--menu <file>` and `--consult-answers <file.jsonl>` (or `WAITER_CONSULT_ANSWERS`) to keep learned answers across restarts.
 
 **Integration rules learned from the first host (ai-waiter-pro, November 2026):**
 
 - Consult first, behind a server-side flag, with a short timeout. On a MISS, a timeout or any error, fall through to the host's existing flow unchanged. The token never reaches a browser.
-- Relay only knowledge HITs (`allergen-guard`, `menu-fact`, `learned-pairing`). Send `service-flow` turns to the host, which owns the cart and the bill.
+- Relay only knowledge HITs (`allergen-guard`, `menu-fact`, `learned-pairing`, `learned-answer`). Send `service-flow` turns to the host, which owns the cart and the bill.
+- Consult with `resolve: false` and the guest's `language`; when the host's own flow answered a learnable MISS with knowledge (not an order, the bill, a service request or a cart change), post that answer to `/consult/learn`.
 - Keep one `visit_id` per real table. Never share a visit across unrelated guests (a host's virtual "web order" table, a menu opened outside a table): one guest's declared allergy would apply to the next. Open a fresh visit per message there.
 - Feed the Brain the host's real menu with an exporter that never invents allergen data. Only staff-entered allergens become facts; dishes without data stay unknown (they fail closed since 520bcbd). Ingredients guessed from descriptions are kept as proposals awaiting human approval, outside the fields the loader reads.
 - Where the host's own LLM writes about a dish, remove the host's unverified allergen fields from its input, tell the model not to make allergen claims, and append the Brain's allergen sentence verbatim.
 
-### 6.1 Target host pattern (includes the planned `learn` call)
+### 6.1 Host pattern
 
 ```
 // 1. On a user question:
-const result = await brain.consult(question, sessionId);
+const result = await brain.consult({ message: question, visit_id, language, resolve: false });
 
 if (result.outcome === 'HIT') {
   return { reply: result.answer, source: 'brain', llm_calls: 0 };
@@ -291,8 +301,9 @@ const llmReply = await myLLM.complete({
   user: question
 });
 
-// 3. After resolution: submit back to the Brain (governed, not blindly trusted)  — PLANNED, no API yet
-await brain.learn(question, llmReply, { source: 'model', session: sessionId });
+// 3. If the reply is reusable knowledge, hand it back: the next guest asking gets it from the Brain, 0 LLM.
+//    The Brain refuses (422) allergen claims and personal data.
+if (result.learn_key && isKnowledge(llmReply)) await brain.learn(result.learn_key, llmReply);
 
 return { reply: llmReply, source: 'llm+brain', llm_calls: 1 };
 ```
@@ -381,6 +392,8 @@ ai-waiter-pro is a production restaurant app (Next.js, Firestore, Genkit/Gemini)
 | "Explain this dish" on the real table page | HIT allergen-guard, 0 LLM, appended verbatim | the host model describes the dish and makes no allergen claim |
 
 The same "explain" prompts with the Brain stopped show the host model's own claims, e.g. for a burger with a fried egg it warned about gluten and lactose and left out the egg. Whole-request time for a relayed HIT was about 0.3–0.5 s, against 2–3.5 s for a host LLM turn.
+
+**The learn loop through the real app** (branch `feat/consult-learn`, ai-waiter-pro `scripts/neurons/demo-shift.ps1`, real Gemini answers, menu with a test-fixture owner worksheet): app LLM calls per visit **3 → 0 → 0**, then **2** for a visit with new questions in Spanish, then **0**. A Spanish chat question ("¿Qué es la guatita?") reused the explanation the Brain had learned from the menu card's "Explain this dish" flow. One Gemini answer was refused by the allergen-claim filter and not learned. After a Neurons restart the learned answers were still served as HITs with 0 LLM.
 
 **What the integration exposed** (all now listed in Part 5): Spanish allergen questions and declarations MISS with the rule-based understander; consult visits never close when payment happens outside the chat, so nothing is learned; the consult session is lost on restart; MISSes are resolved on the Brain server even when the host answers with its own LLM; `service-flow` HITs are not usable by a host that owns the cart; answers are English-only.
 
