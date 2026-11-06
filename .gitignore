@@ -33,3 +33,6 @@ crash.log
 crash.*.log
 .terraform.tfstate.lock.info
 infra/terraform/root/backend.hcl
+
+# Host menu exports baked into the consult image (deploy/menus/README.md)
+deploy/menus/*.json

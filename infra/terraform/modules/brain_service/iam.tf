@@ -4,6 +4,8 @@
 
 data "aws_caller_identity" "current" {}
 
+data "aws_partition" "current" {}
+
 locals {
   ecs_tasks_trust = jsonencode({
     Version = "2012-10-17"
@@ -55,7 +57,7 @@ resource "aws_iam_role_policy" "execution" {
         Sid      = "Tokens"
         Effect   = "Allow"
         Action   = "secretsmanager:GetSecretValue"
-        Resource = [aws_secretsmanager_secret.brain.arn, aws_secretsmanager_secret.admin.arn]
+        Resource = concat([aws_secretsmanager_secret.brain.arn], aws_secretsmanager_secret.admin[*].arn)
       },
     ]
   })
@@ -75,7 +77,7 @@ resource "aws_iam_role_policy" "task" {
 
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [
+    Statement = concat([
       {
         Sid       = "MountOwnAccessPoint"
         Effect    = "Allow"
@@ -83,6 +85,13 @@ resource "aws_iam_role_policy" "task" {
         Resource  = var.file_system_arn
         Condition = { StringEquals = { "elasticfilesystem:AccessPointArn" = var.access_point_arn } }
       },
-    ]
+      ], local.consult ? [
+      {
+        Sid      = "ReadOwnMenu"
+        Effect   = "Allow"
+        Action   = "s3:GetObject"
+        Resource = "arn:${data.aws_partition.current.partition}:s3:::${var.menu_bucket}/${var.menu_key}"
+      },
+    ] : [])
   })
 }

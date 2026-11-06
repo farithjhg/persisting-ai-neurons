@@ -3,6 +3,41 @@ variable "name" {
   type        = string
 }
 
+variable "kind" {
+  description = "What the task serves: episode (neurons.server, the brain and admin tokens, /v1/...) or consult (waiter_brain.server, one consult token, only /consult and /consult/* routed)."
+  type        = string
+  default     = "episode"
+
+  validation {
+    condition     = contains(["episode", "consult"], var.kind)
+    error_message = "kind must be episode or consult."
+  }
+}
+
+variable "menu_bucket" {
+  description = "consult only: S3 bucket of the brain's menu."
+  type        = string
+  default     = null
+}
+
+variable "menu_key" {
+  description = "consult only: S3 key of the brain's menu."
+  type        = string
+  default     = null
+}
+
+variable "menu_version" {
+  description = "consult only: a value that changes with the menu (its hash); a change restarts the task."
+  type        = string
+  default     = null
+}
+
+variable "menu_fetch_image" {
+  description = "Image of the container that copies a consult brain's menu from S3 (it runs `aws s3 cp`)."
+  type        = string
+  default     = "public.ecr.aws/aws-cli/aws-cli:2.27.50"
+}
+
 variable "name_prefix" {
   description = "Prefix of every resource name (<project>-<environment>)."
   type        = string
@@ -83,8 +118,8 @@ variable "access_point_arn" {
   type        = string
 }
 
-variable "https_listener_arn" {
-  description = "ARN of the shared HTTPS listener."
+variable "listener_arn" {
+  description = "ARN of the shared listener: HTTPS with a domain, HTTP behind CloudFront."
   type        = string
 }
 
@@ -94,13 +129,27 @@ variable "listener_priority" {
 }
 
 variable "domain_name" {
-  description = "Parent domain; the brain is served at https://<name>.<domain_name>."
+  description = "Parent domain; the brain is served at https://<name>.<domain_name>. Null: served by its own CloudFront distribution."
   type        = string
+  default     = null
 }
 
 variable "hosted_zone_id" {
-  description = "Route 53 hosted zone of domain_name."
+  description = "Route 53 hosted zone of domain_name (null without a domain)."
   type        = string
+  default     = null
+}
+
+variable "vpc_origin_id" {
+  description = "CloudFront VPC origin of the ALB (without a domain)."
+  type        = string
+  default     = null
+}
+
+variable "cache_policy_id" {
+  description = "CloudFront cache policy of the distribution (without a domain)."
+  type        = string
+  default     = null
 }
 
 variable "alb_dns_name" {

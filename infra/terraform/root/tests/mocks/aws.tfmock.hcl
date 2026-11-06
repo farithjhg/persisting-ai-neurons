@@ -93,3 +93,25 @@ mock_resource "aws_cloudwatch_log_group" {
 mock_resource "aws_ecs_cluster" {
   defaults = { arn = "arn:aws:ecs:us-east-1:123456789012:cluster/mock" }
 }
+
+mock_data "aws_ec2_managed_prefix_list" {
+  defaults = { id = "pl-3b927c52" }
+}
+
+mock_resource "aws_cloudfront_vpc_origin" {
+  defaults = {
+    id  = "vo_0123456789abcdef"
+    arn = "arn:aws:cloudfront::123456789012:vpcorigin/vo_0123456789abcdef"
+  }
+}
+
+mock_resource "aws_cloudfront_cache_policy" {
+  defaults = { id = "00000000-0000-0000-0000-000000000001" }
+}
+
+mock_resource "aws_cloudfront_distribution" {
+  defaults = {
+    arn         = "arn:aws:cloudfront::123456789012:distribution/EMOCK"
+    domain_name = "d111111abcdef8.cloudfront.net"
+  }
+}

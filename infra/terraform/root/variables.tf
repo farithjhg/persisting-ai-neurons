@@ -49,21 +49,32 @@ variable "environment" {
 }
 
 variable "domain_name" {
-  description = "Parent domain of the brains: brain <name> is served at https://<name>.<domain_name>. Must be the hosted zone's domain or a subdomain of it."
+  description = <<-EOT
+    Parent domain of the brains: brain <name> is served at https://<name>.<domain_name>. Must be the hosted zone's
+    domain or a subdomain of it. Null (no domain): the load balancer is internal and each brain gets its own CloudFront
+    distribution, https://<id>.cloudfront.net, which reaches it privately through a CloudFront VPC origin.
+  EOT
   type        = string
+  default     = null
 
   validation {
-    condition     = can(regex("^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$", var.domain_name))
+    condition     = var.domain_name == null || can(regex("^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$", var.domain_name))
     error_message = "domain_name must be a lowercase DNS name such as brains.example.com (no trailing dot)."
   }
 }
 
 variable "hosted_zone_id" {
-  description = "ID of the Route 53 public hosted zone that holds domain_name (the brain records and the certificate validation records go there)."
+  description = "ID of the Route 53 public hosted zone that holds domain_name (the brain records and the certificate validation records go there). Null without a domain."
   type        = string
+  default     = null
 
   validation {
-    condition     = can(regex("^Z[A-Z0-9]+$", var.hosted_zone_id))
+    condition     = (var.hosted_zone_id == null) == (var.domain_name == null)
+    error_message = "Set domain_name and hosted_zone_id together, or neither (CloudFront without a domain)."
+  }
+
+  validation {
+    condition     = var.hosted_zone_id == null || can(regex("^Z[A-Z0-9]+$", var.hosted_zone_id))
     error_message = "hosted_zone_id must be a Route 53 zone id such as Z0123456789ABCDEFGHIJ."
   }
 }
@@ -73,10 +84,15 @@ variable "brains" {
     The brains to serve, one ECS service, one EFS access point, one pair of tokens and one host name each, keyed by the
     brain's name (a DNS label: lowercase letters, digits, '-'). priority is the brain's ALB listener rule priority:
     unique and never changed once set. cpu/memory are a Fargate size. Bump token_generation or admin_token_generation
-    to rotate that token.
+    to rotate that token. kind "consult" serves the waiter consult edge (/consult) from the consult image instead of
+    the episode API, with one consult token; menu is then the path of its menu JSON on this machine (relative to
+    infra/terraform/root), uploaded to a private S3 bucket and copied onto the brain's volume at start, never put in
+    an image.
   EOT
   type = map(object({
     priority               = number
+    kind                   = optional(string, "episode")
+    menu                   = optional(string)
     cpu                    = optional(number, 256)
     memory                 = optional(number, 512)
     token_generation       = optional(number, 1)
@@ -120,6 +136,21 @@ variable "brains" {
   }
 
   validation {
+    condition     = alltrue([for b in values(var.brains) : contains(["episode", "consult"], b.kind)])
+    error_message = "Each brain's kind must be episode or consult."
+  }
+
+  validation {
+    condition     = alltrue([for b in values(var.brains) : (b.kind == "consult") == (b.menu != null)])
+    error_message = "A consult brain needs a menu, and only a consult brain takes one."
+  }
+
+  validation {
+    condition     = alltrue([for b in values(var.brains) : b.menu == null || try(endswith(b.menu, ".json") && fileexists(b.menu), false)])
+    error_message = "Each menu must be an existing .json file (path relative to infra/terraform/root)."
+  }
+
+  validation {
     condition     = alltrue([for b in values(var.brains) : b.token_generation >= 1 && b.admin_token_generation >= 1])
     error_message = "token_generation and admin_token_generation must be 1 or more."
   }
@@ -141,6 +172,22 @@ variable "image_tag" {
   }
 }
 
+variable "consult_image_tag" {
+  description = "Tag of the consult image (Dockerfile.consult) in the consult ECR repository. Null creates every consult brain's service with 0 tasks."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.consult_image_tag == null || can(regex("^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$", var.consult_image_tag))
+    error_message = "consult_image_tag must be a valid image tag (letters, digits, '_', '.', '-'; at most 128 characters)."
+  }
+
+  validation {
+    condition     = var.consult_image_tag != "latest"
+    error_message = "consult_image_tag must not be 'latest': the repository is immutable, use a version such as 0.3.0-r1."
+  }
+}
+
 variable "vpc_cidr" {
   description = "CIDR block of the VPC; each subnet takes 8 more bits (a /16 gives /24 subnets)."
   type        = string
@@ -159,14 +206,9 @@ variable "use_nat_gateway" {
 }
 
 variable "internal_alb" {
-  description = "Make the load balancer internal (reachable only from the VPC and networks connected to it). Requires use_nat_gateway = true."
+  description = "Make the load balancer internal (reachable only from the VPC and networks connected to it), in private subnets. Always true without a domain (CloudFront reaches it)."
   type        = bool
   default     = false
-
-  validation {
-    condition     = !var.internal_alb || var.use_nat_gateway
-    error_message = "internal_alb = true needs use_nat_gateway = true (the internal ALB and the tasks live in private subnets)."
-  }
 }
 
 variable "allowed_ingress_cidrs" {
@@ -177,6 +219,11 @@ variable "allowed_ingress_cidrs" {
   validation {
     condition     = length(var.allowed_ingress_cidrs) >= 1 && alltrue([for c in var.allowed_ingress_cidrs : can(cidrhost(c, 0))])
     error_message = "allowed_ingress_cidrs must hold at least one valid IPv4 CIDR block."
+  }
+
+  validation {
+    condition     = var.domain_name != null || (length(var.allowed_ingress_cidrs) == 1 && var.allowed_ingress_cidrs[0] == "0.0.0.0/0")
+    error_message = "allowed_ingress_cidrs can't be narrowed without a domain: only CloudFront reaches the load balancer then."
   }
 }
 
@@ -268,6 +315,22 @@ variable "ecr_keep_images" {
     condition     = var.ecr_keep_images >= 1
     error_message = "ecr_keep_images must be at least 1."
   }
+}
+
+variable "force_destroy" {
+  description = <<-EOT
+    Let `terraform destroy` remove everything at the end of a POC: the ECR repositories with their images, the backup
+    vault with its recovery points and the menus bucket with its objects; token secrets are deleted at once and KMS
+    keys after 7 days. Leave false for a service whose data must outlive a mistaken destroy.
+  EOT
+  type        = bool
+  default     = false
+}
+
+variable "menu_fetch_image" {
+  description = "Image of the container that copies a consult brain's menu from S3 before the server starts (it runs `aws s3 cp`)."
+  type        = string
+  default     = "public.ecr.aws/aws-cli/aws-cli:2.27.50"
 }
 
 variable "tags" {

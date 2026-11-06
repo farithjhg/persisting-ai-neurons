@@ -5,4 +5,11 @@ locals {
   # (the Dockerfile's USER; the EFS access points use the same numbers).
   container_port = 8000
   container_uid  = 10001
+
+  # No domain: CloudFront in front of an internal load balancer.
+  cloudfront = var.domain_name == null
+
+  # The image each kind of brain runs.
+  repositories = { episode = aws_ecr_repository.server, consult = aws_ecr_repository.consult }
+  image_tags   = { episode = var.image_tag, consult = var.consult_image_tag }
 }

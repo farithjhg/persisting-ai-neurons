@@ -1,6 +1,10 @@
-# Allowlist: the image needs only the neurons package.
+# Allowlist: Dockerfile needs only the neurons package; Dockerfile.consult also needs waiter_brain and its
+# requirements. No menu or other business data ever enters an image.
 *
 !neurons/
 !neurons/**
+!waiter_brain/
+!waiter_brain/**
+!requirements.txt
 **/__pycache__
 **/*.pyc

@@ -79,15 +79,26 @@ run "rejects_latest_image_tag" {
   expect_failures = [var.image_tag]
 }
 
-run "rejects_internal_alb_without_nat" {
+run "rejects_domain_without_hosted_zone" {
   command = plan
 
   variables {
-    internal_alb    = true
-    use_nat_gateway = false
+    hosted_zone_id = null
   }
 
-  expect_failures = [var.internal_alb]
+  expect_failures = [var.hosted_zone_id]
+}
+
+run "rejects_narrowed_ingress_without_domain" {
+  command = plan
+
+  variables {
+    domain_name           = null
+    hosted_zone_id        = null
+    allowed_ingress_cidrs = ["203.0.113.0/24"]
+  }
+
+  expect_failures = [var.allowed_ingress_cidrs]
 }
 
 run "rejects_tiny_waf_rate_limit" {

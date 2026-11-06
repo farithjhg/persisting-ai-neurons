@@ -1,10 +1,33 @@
-# One brain: an ECS service that runs at most one task (the store has no file lock, so a second writer would corrupt
-# the brain), its log group, its target group and host rule on the shared HTTPS listener, and its DNS name.
+# One brain: an ECS service that runs at most one task (the store holds brain.lock, so a second task could not open the
+# brain and would fail), its log group, its target group and host rule on the shared HTTPS listener, and its DNS name.
+# kind = "consult" runs the waiter consult server instead of the episode server: same shape, its own token, command
+# and health path, and only /consult and /consult/* are routed to it. Its menu is the host's data, so it is never in
+# the image: a short-lived "menu" container copies it from S3 onto the brain's volume before the server starts.
+#
+# Without a domain the brain is served by its own CloudFront distribution instead of <name>.<domain_name>.
 
 data "aws_region" "current" {}
 
 locals {
-  host = "${var.name}.${var.domain_name}"
+  tls     = var.domain_name != null
+  host    = local.tls ? "${var.name}.${var.domain_name}" : null
+  consult = var.kind == "consult"
+  menu    = "/data/brain/menu.json"
+
+  secrets = local.consult ? [
+    { name = "WAITER_CONSULT_TOKEN", valueFrom = aws_secretsmanager_secret.brain.arn },
+    ] : [
+    { name = "NEURONS_BRAIN_TOKEN", valueFrom = aws_secretsmanager_secret.brain.arn },
+    { name = "NEURONS_ADMIN_TOKEN", valueFrom = aws_secretsmanager_secret.admin[0].arn },
+  ]
+
+  # Each image's ENTRYPOINT sets host, port and the brain directory. Episode: the name is the brain's URL segment.
+  # Consult: the menu the menu container copied onto the volume.
+  command = local.consult ? ["--menu", local.menu] : ["--name", var.name]
+
+  # Neither health check can send the token, and both servers check it before anything else: 401 proves the process
+  # is up, parses HTTP and has its token (403 would mean the secret is missing, so it is not healthy).
+  health_path = local.consult ? "/consult/metrics" : "/v1/health"
 }
 
 # As private as the brain directory: neurons.errors tracebacks can hold request data (never tokens).
@@ -43,22 +66,19 @@ resource "aws_ecs_task_definition" "this" {
     }
   }
 
-  container_definitions = jsonencode([
+  container_definitions = jsonencode(concat([
     {
-      name      = "server"
-      image     = var.image
-      essential = true
-      # The image's ENTRYPOINT sets host, port and --brain /data/brain; the name is the brain's URL segment.
-      command                = ["--name", var.name]
+      name                   = "server"
+      image                  = var.image
+      essential              = true
+      command                = local.command
       user                   = "${var.posix_uid}:${var.posix_uid}"
       readonlyRootFilesystem = true
       portMappings           = [{ containerPort = var.container_port, protocol = "tcp" }]
       mountPoints            = [{ sourceVolume = "brain", containerPath = "/data/brain", readOnly = false }]
       # The tokens come from Secrets Manager only; there is no environment entry.
-      secrets = [
-        { name = "NEURONS_BRAIN_TOKEN", valueFrom = aws_secretsmanager_secret.brain.arn },
-        { name = "NEURONS_ADMIN_TOKEN", valueFrom = aws_secretsmanager_secret.admin.arn },
-      ]
+      secrets   = local.secrets
+      dependsOn = local.consult ? [{ containerName = "menu", condition = "SUCCESS" }] : []
       # The server finishes the requests in flight and flushes the brain on SIGTERM.
       stopTimeout = 30
       logConfiguration = {
@@ -72,7 +92,30 @@ resource "aws_ecs_task_definition" "this" {
         }
       }
     },
-  ])
+    ], local.consult ? [
+    # Copies the menu from S3 (the task role may read that one object) and exits; the server starts only on success.
+    {
+      name                   = "menu"
+      image                  = var.menu_fetch_image
+      essential              = false
+      user                   = "${var.posix_uid}:${var.posix_uid}"
+      readonlyRootFilesystem = false
+      command                = ["s3", "cp", "--only-show-errors", "s3://${var.menu_bucket}/${var.menu_key}", local.menu]
+      environment = [
+        { name = "AWS_REGION", value = data.aws_region.current.region },
+        { name = "HOME", value = "/tmp" },
+      ]
+      mountPoints = [{ sourceVolume = "brain", containerPath = "/data/brain", readOnly = false }]
+      logConfiguration = {
+        logDriver = "awslogs"
+        options = {
+          awslogs-group         = aws_cloudwatch_log_group.this.name
+          awslogs-region        = data.aws_region.current.region
+          awslogs-stream-prefix = "menu"
+        }
+      }
+    },
+  ] : []))
 
   tags = { brain = var.name }
 }
@@ -85,10 +128,9 @@ resource "aws_lb_target_group" "this" {
   vpc_id               = var.vpc_id
   deregistration_delay = 30
 
-  # No health check can send the token, and the token check comes before routing: 401 proves the process is up,
-  # parses HTTP and has its brain token (403 would mean the secret is missing, so it is not healthy).
+  # See local.health_path: 401 means up and holding its token.
   health_check {
-    path                = "/v1/health"
+    path                = local.health_path
     matcher             = "401"
     protocol            = "HTTP"
     port                = "traffic-port"
@@ -102,7 +144,7 @@ resource "aws_lb_target_group" "this" {
 }
 
 resource "aws_lb_listener_rule" "this" {
-  listener_arn = var.https_listener_arn
+  listener_arn = var.listener_arn
   priority     = var.listener_priority
 
   action {
@@ -110,9 +152,34 @@ resource "aws_lb_listener_rule" "this" {
     target_group_arn = aws_lb_target_group.this.arn
   }
 
-  condition {
-    host_header {
-      values = [local.host]
+  # With a domain the host picks the brain; behind CloudFront the header its distribution adds does.
+  dynamic "condition" {
+    for_each = local.tls ? [1] : []
+    content {
+      host_header {
+        values = [local.host]
+      }
+    }
+  }
+
+  dynamic "condition" {
+    for_each = local.tls ? [] : [1]
+    content {
+      http_header {
+        http_header_name = "X-Neurons-Brain"
+        values           = [var.name]
+      }
+    }
+  }
+
+  # A consult brain exposes the consult edge only; its other routes (the floor waiter, /admin, /staff) answer the
+  # listener's 404.
+  dynamic "condition" {
+    for_each = local.consult ? [1] : []
+    content {
+      path_pattern {
+        values = ["/consult", "/consult/*"]
+      }
     }
   }
 
@@ -142,10 +209,11 @@ resource "aws_ecs_service" "this" {
   enable_execute_command            = false
   propagate_tags                    = "SERVICE"
 
-  # A new token version (token_generation bumped) restarts the task so it reads the new value.
+  # A new token version (token_generation bumped) or a new menu restarts the task so it reads the new value.
   force_new_deployment = true
   triggers = {
-    tokens = sha256(join(",", [aws_secretsmanager_secret_version.brain.version_id, aws_secretsmanager_secret_version.admin.version_id]))
+    tokens = sha256(join(",", concat([aws_secretsmanager_secret_version.brain.version_id], aws_secretsmanager_secret_version.admin[*].version_id)))
+    menu   = coalesce(var.menu_version, "none")
   }
 
   network_configuration {
@@ -166,6 +234,8 @@ resource "aws_ecs_service" "this" {
 }
 
 resource "aws_route53_record" "this" {
+  count = local.tls ? 1 : 0
+
   zone_id = var.hosted_zone_id
   name    = local.host
   type    = "A"
@@ -175,4 +245,55 @@ resource "aws_route53_record" "this" {
     zone_id                = var.alb_zone_id
     evaluate_target_health = true
   }
+}
+
+# Without a domain: https://<id>.cloudfront.net, through the shared VPC origin. Nothing is cached (see the edge
+# module's cache policy); the X-Neurons-Brain header, set here and never taken from the viewer, routes to this brain.
+resource "aws_cloudfront_distribution" "this" {
+  count = local.tls ? 0 : 1
+
+  enabled         = true
+  comment         = "${var.name_prefix} ${var.name} brain"
+  price_class     = "PriceClass_100"
+  http_version    = "http2"
+  is_ipv6_enabled = true
+
+  origin {
+    origin_id   = "alb"
+    domain_name = var.alb_dns_name
+
+    vpc_origin_config {
+      vpc_origin_id            = var.vpc_origin_id
+      origin_read_timeout      = 30
+      origin_keepalive_timeout = 5
+    }
+
+    custom_header {
+      name  = "X-Neurons-Brain"
+      value = var.name
+    }
+  }
+
+  default_cache_behavior {
+    target_origin_id       = "alb"
+    viewer_protocol_policy = "https-only"
+    allowed_methods        = ["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"]
+    cached_methods         = ["GET", "HEAD"]
+    cache_policy_id        = var.cache_policy_id
+    # Managed AllViewerExceptHostHeader: everything the viewer sent (but Host) reaches the server.
+    origin_request_policy_id = "b689b0a8-53d0-40ab-baf2-68738e2966ac"
+    compress                 = false
+  }
+
+  restrictions {
+    geo_restriction {
+      restriction_type = "none"
+    }
+  }
+
+  viewer_certificate {
+    cloudfront_default_certificate = true
+  }
+
+  tags = { brain = var.name }
 }

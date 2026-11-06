@@ -1,8 +1,10 @@
-# One image repository for every brain: each service runs <repository>:<image_tag>. Immutable tags, so a tag always
-# means the same image; push a new version under a new tag.
+# One image repository per kind of brain: episode brains run server:<image_tag> (Dockerfile), consult brains run
+# consult:<consult_image_tag> (Dockerfile.consult). Immutable tags, so a tag always means the same image; push a new
+# version under a new tag.
 resource "aws_ecr_repository" "server" {
   name                 = "${local.name_prefix}-server"
   image_tag_mutability = "IMMUTABLE"
+  force_delete         = var.force_destroy
 
   image_scanning_configuration {
     scan_on_push = true
@@ -42,4 +44,23 @@ resource "aws_ecr_lifecycle_policy" "server" {
       },
     ]
   })
+}
+
+resource "aws_ecr_repository" "consult" {
+  name                 = "${local.name_prefix}-consult"
+  image_tag_mutability = "IMMUTABLE"
+  force_delete         = var.force_destroy
+
+  image_scanning_configuration {
+    scan_on_push = true
+  }
+
+  encryption_configuration {
+    encryption_type = "AES256"
+  }
+}
+
+resource "aws_ecr_lifecycle_policy" "consult" {
+  repository = aws_ecr_repository.consult.name
+  policy     = aws_ecr_lifecycle_policy.server.policy
 }

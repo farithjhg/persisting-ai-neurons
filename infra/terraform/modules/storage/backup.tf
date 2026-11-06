@@ -7,6 +7,8 @@ resource "aws_backup_vault" "this" {
 
   name        = "${var.name_prefix}-brains"
   kms_key_arn = aws_kms_key.efs.arn
+  # A destroy otherwise fails while the vault holds recovery points.
+  force_destroy = var.force_destroy
 }
 
 resource "aws_backup_plan" "this" {

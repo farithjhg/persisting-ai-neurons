@@ -1,0 +1,49 @@
+# The waiter consult server (python -m waiter_brain.server): the /consult edge a host such as ai-waiter-pro calls.
+# One container serves one restaurant's menu.
+#
+# Only the consult edge is meant to be reached: the load balancer forwards /consult and /consult/* (see
+# infra/terraform/modules/brain_service). The token comes only from the environment at run time,
+# WAITER_CONSULT_TOKEN (ECS injects it from Secrets Manager); without it every /consult route answers 403.
+#
+# The image holds code only, no business data: not even a menu. Pass one at run time with --menu <path on the brain
+# volume>; on AWS a "menu" container copies it from a private S3 bucket to /data/brain/menu.json first
+# (infra/terraform/root/menus.tf). The consult session is built from the menu in memory; /data/brain also holds the
+# floor waiter's brain and the answers learned from the host (consult-answers.jsonl), which survive a restart.
+#
+#   podman build -f Dockerfile.consult -t neurons-consult:dev .
+#   podman run --rm -p 8000:8000 -e WAITER_CONSULT_TOKEN -v ./deploy/menus:/menus:ro -v consult:/data/brain \
+#     neurons-consult:dev --menu /menus/menu-restaurant-1.neurons.json
+FROM docker.io/library/python:3.12.12-slim-trixie
+
+LABEL org.opencontainers.image.source="https://github.com/farithjhg/persisting-ai-neurons" \
+      org.opencontainers.image.title="neurons-consult" \
+      org.opencontainers.image.description="The waiter consult edge (POST /consult) over HTTP, one menu per container" \
+      org.opencontainers.image.version="0.3.0"
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONPATH=/app
+
+# uid/gid 10001: the EFS access point (infra/terraform/modules/storage) uses the same numbers.
+RUN groupadd --system --gid 10001 neurons \
+ && useradd --system --uid 10001 --gid 10001 --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin neurons
+
+WORKDIR /app
+# python-dotenv is needed at startup; the Anthropic SDK only when a MISS is resolved on the server (no key: the
+# server logs one line and answers with its model-free fallback).
+COPY requirements.txt /app/requirements.txt
+RUN pip install --no-cache-dir --disable-pip-version-check -r /app/requirements.txt
+
+# Root-owned, so the app user can read the code but not change it.
+COPY neurons/ /app/neurons/
+COPY waiter_brain/ /app/waiter_brain/
+
+RUN mkdir -p /data/brain && chown 10001:10001 /data/brain && chmod 0750 /data/brain
+
+USER 10001:10001
+EXPOSE 8000
+
+# --nlu rules: no LLM per turn. The floor waiter's brain lives in /data/brain/waiter so the learned answers file sits
+# next to it, not inside the event-log directory. --menu comes from the task (the command).
+ENTRYPOINT ["python", "-m", "waiter_brain.server", "--host", "0.0.0.0", "--port", "8000", "--nlu", "rules", \
+            "--brain", "/data/brain/waiter", "--consult-answers", "/data/brain/consult-answers.jsonl"]
