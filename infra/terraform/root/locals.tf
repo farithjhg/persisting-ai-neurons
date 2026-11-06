@@ -10,6 +10,6 @@ locals {
   cloudfront = var.domain_name == null
 
   # The image each kind of brain runs.
-  repositories = { episode = aws_ecr_repository.server, consult = aws_ecr_repository.consult }
-  image_tags   = { episode = var.image_tag, consult = var.consult_image_tag }
+  repositories = { episode = aws_ecr_repository.server, consult = aws_ecr_repository.consult, console = aws_ecr_repository.console }
+  image_tags   = { episode = var.image_tag, consult = var.consult_image_tag, console = var.console_image_tag }
 }

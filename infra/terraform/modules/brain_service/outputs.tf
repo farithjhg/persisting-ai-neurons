@@ -1,6 +1,6 @@
 output "url" {
   description = "Base URL of the brain (its API is under /v1/brains/<name>)."
-  value       = local.tls ? "https://${local.host}" : "https://${aws_cloudfront_distribution.this[0].domain_name}"
+  value       = !local.public ? null : local.tls ? "https://${local.host}" : "https://${aws_cloudfront_distribution.this[0].domain_name}"
 }
 
 output "brain_token_secret_arn" {
@@ -25,5 +25,5 @@ output "log_group_name" {
 
 output "target_group_arn" {
   description = "ARN of the brain's target group."
-  value       = aws_lb_target_group.this.arn
+  value       = one(aws_lb_target_group.this[*].arn)
 }

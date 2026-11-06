@@ -1,10 +1,20 @@
 # Allowlist: Dockerfile needs only the neurons package; Dockerfile.consult also needs waiter_brain and its
-# requirements. No menu or other business data ever enters an image.
+# requirements; Dockerfile.console the console app and the TypeScript client's source. No menu, local configuration or
+# other business data ever enters an image.
 *
 !neurons/
 !neurons/**
 !waiter_brain/
 !waiter_brain/**
 !requirements.txt
+!apps/console/package.json
+!apps/console/package-lock.json
+!apps/console/*.mjs
+!apps/console/public/
+!apps/console/public/**
+!clients/typescript/package.json
+!clients/typescript/src/
+!clients/typescript/src/**
 **/__pycache__
 **/*.pyc
+**/node_modules

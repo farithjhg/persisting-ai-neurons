@@ -64,3 +64,22 @@ resource "aws_ecr_lifecycle_policy" "consult" {
   repository = aws_ecr_repository.consult.name
   policy     = aws_ecr_lifecycle_policy.server.policy
 }
+
+resource "aws_ecr_repository" "console" {
+  name                 = "${local.name_prefix}-console"
+  image_tag_mutability = "IMMUTABLE"
+  force_delete         = var.force_destroy
+
+  image_scanning_configuration {
+    scan_on_push = true
+  }
+
+  encryption_configuration {
+    encryption_type = "AES256"
+  }
+}
+
+resource "aws_ecr_lifecycle_policy" "console" {
+  repository = aws_ecr_repository.console.name
+  policy     = aws_ecr_lifecycle_policy.server.policy
+}

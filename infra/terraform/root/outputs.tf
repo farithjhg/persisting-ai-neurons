@@ -26,6 +26,16 @@ output "consult_ecr_repository_url" {
   value       = aws_ecr_repository.consult.repository_url
 }
 
+output "console_ecr_repository_url" {
+  description = "URL of the console image repository (podman push <url>:<tag>)."
+  value       = aws_ecr_repository.console.repository_url
+}
+
+output "console_brains" {
+  description = "Console brains (no public URL): open one with deploy/open-console.ps1 -Brain <name>."
+  value       = [for name, b in var.brains : name if b.kind == "console"]
+}
+
 output "ecs_cluster_name" {
   description = "Name of the ECS cluster."
   value       = aws_ecs_cluster.this.name

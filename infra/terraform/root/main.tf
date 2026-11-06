@@ -54,7 +54,9 @@ module "brain" {
   memory      = each.value.memory
   # Until an image is pushed and its tag set, the services exist with 0 tasks.
   image = "${local.repositories[each.value.kind].repository_url}:${coalesce(local.image_tags[each.value.kind], "unset")}"
-  run   = local.image_tags[each.value.kind] != null
+  run   = local.image_tags[each.value.kind] != null && (each.value.kind != "console" || var.image_tag != null)
+  # A console brain's own episode server.
+  brain_image = "${aws_ecr_repository.server.repository_url}:${coalesce(var.image_tag, "unset")}"
 
   cluster_arn       = aws_ecs_cluster.this.arn
   vpc_id            = module.network.vpc_id

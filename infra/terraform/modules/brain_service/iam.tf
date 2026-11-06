@@ -92,6 +92,14 @@ resource "aws_iam_role_policy" "task" {
         Action   = "s3:GetObject"
         Resource = "arn:${data.aws_partition.current.partition}:s3:::${var.menu_bucket}/${var.menu_key}"
       },
+      ] : [], local.console ? [
+      # ECS Exec: the SSM channels the port-forwarding tunnel to the console runs over.
+      {
+        Sid      = "EcsExec"
+        Effect   = "Allow"
+        Action   = ["ssmmessages:CreateControlChannel", "ssmmessages:CreateDataChannel", "ssmmessages:OpenControlChannel", "ssmmessages:OpenDataChannel"]
+        Resource = "*"
+      },
     ] : [])
   })
 }

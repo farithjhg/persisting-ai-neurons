@@ -53,12 +53,12 @@ run "one_writer_service_behind_its_host_rule" {
   }
 
   assert {
-    condition     = aws_lb_target_group.this.health_check[0].path == "/v1/health" && aws_lb_target_group.this.health_check[0].matcher == "401"
+    condition     = aws_lb_target_group.this[0].health_check[0].path == "/v1/health" && aws_lb_target_group.this[0].health_check[0].matcher == "401"
     error_message = "The health check hits /v1/health and expects 401 (up, with its brain token)."
   }
 
   assert {
-    condition     = aws_lb_target_group.this.target_type == "ip" && aws_lb_target_group.this.port == 8000 && aws_lb_target_group.this.deregistration_delay == "30"
+    condition     = aws_lb_target_group.this[0].target_type == "ip" && aws_lb_target_group.this[0].port == 8000 && aws_lb_target_group.this[0].deregistration_delay == "30"
     error_message = "The target group sends to the task IP on 8000 and drains in 30 s."
   }
 
@@ -121,7 +121,7 @@ run "one_writer_service_behind_its_host_rule" {
   }
 
   assert {
-    condition     = one(aws_lb_listener_rule.this.condition).host_header[0].values == toset(["tutor.brains.example.com"]) && aws_lb_listener_rule.this.priority == 10
+    condition     = one(aws_lb_listener_rule.this[0].condition).host_header[0].values == toset(["tutor.brains.example.com"]) && aws_lb_listener_rule.this[0].priority == 10
     error_message = "The listener rule routes tutor.brains.example.com at its priority."
   }
 
@@ -241,14 +241,14 @@ run "consult_brain_serves_only_the_consult_edge" {
   }
 
   assert {
-    condition     = aws_lb_target_group.this.health_check[0].path == "/consult/metrics" && aws_lb_target_group.this.health_check[0].matcher == "401"
+    condition     = aws_lb_target_group.this[0].health_check[0].path == "/consult/metrics" && aws_lb_target_group.this[0].health_check[0].matcher == "401"
     error_message = "The health check hits /consult/metrics and expects 401 (up, with its consult token)."
   }
 
   assert {
     condition = (
-      one([for c in aws_lb_listener_rule.this.condition : c.path_pattern[0].values if length(c.path_pattern) > 0]) == toset(["/consult", "/consult/*"]) &&
-      one([for c in aws_lb_listener_rule.this.condition : c.host_header[0].values if length(c.host_header) > 0]) == toset(["nano.brains.example.com"])
+      one([for c in aws_lb_listener_rule.this[0].condition : c.path_pattern[0].values if length(c.path_pattern) > 0]) == toset(["/consult", "/consult/*"]) &&
+      one([for c in aws_lb_listener_rule.this[0].condition : c.host_header[0].values if length(c.host_header) > 0]) == toset(["nano.brains.example.com"])
     )
     error_message = "Only nano.brains.example.com/consult and /consult/* reach the consult server (no floor waiter, /admin or /staff)."
   }
@@ -303,9 +303,67 @@ run "without_a_domain_the_brain_gets_its_own_cloudfront_distribution" {
 
   assert {
     condition = (
-      one([for c in aws_lb_listener_rule.this.condition : c.http_header[0].values if length(c.http_header) > 0]) == toset(["tutor"]) &&
-      length([for c in aws_lb_listener_rule.this.condition : c if length(c.host_header) > 0]) == 0
+      one([for c in aws_lb_listener_rule.this[0].condition : c.http_header[0].values if length(c.http_header) > 0]) == toset(["tutor"]) &&
+      length([for c in aws_lb_listener_rule.this[0].condition : c if length(c.host_header) > 0]) == 0
     )
     error_message = "Behind CloudFront the listener rule matches X-Neurons-Brain, not a host."
+  }
+}
+
+run "console_brain_is_private_and_reached_through_ecs_exec" {
+  command = apply
+
+  module {
+    source = "../modules/brain_service"
+  }
+
+  variables {
+    name               = "lab"
+    kind               = "console"
+    image              = "123456789012.dkr.ecr.us-east-1.amazonaws.com/neurons-prod-console:0.1.0"
+    brain_image        = "123456789012.dkr.ecr.us-east-1.amazonaws.com/neurons-prod-server:0.3.0"
+    ecr_repository_arn = "arn:aws:ecr:us-east-1:123456789012:repository/neurons-prod-console"
+  }
+
+  assert {
+    condition = (
+      length(aws_lb_target_group.this) == 0 && length(aws_lb_listener_rule.this) == 0 &&
+      length(aws_route53_record.this) == 0 && length(aws_cloudfront_distribution.this) == 0 &&
+      length(aws_ecs_service.this.load_balancer) == 0 && output.url == null
+    )
+    error_message = "A console brain has no target group, listener rule, DNS name, distribution or URL."
+  }
+
+  assert {
+    condition     = aws_ecs_service.this.enable_execute_command && aws_ecs_service.this.desired_count == 1
+    error_message = "A console brain runs one task with ECS Exec on (the SSM tunnel)."
+  }
+
+  assert {
+    condition = (
+      jsondecode(aws_ecs_task_definition.this.container_definitions)[0].name == "server" &&
+      jsondecode(aws_ecs_task_definition.this.container_definitions)[0].image == "123456789012.dkr.ecr.us-east-1.amazonaws.com/neurons-prod-server:0.3.0" &&
+      jsondecode(aws_ecs_task_definition.this.container_definitions)[0].command == ["--name", "lab"] &&
+      jsondecode(aws_ecs_task_definition.this.container_definitions)[0].readonlyRootFilesystem
+    )
+    error_message = "The task runs the episode server for the brain named lab, on a read-only root."
+  }
+
+  assert {
+    condition = (
+      jsondecode(aws_ecs_task_definition.this.container_definitions)[1].name == "console" &&
+      jsondecode(aws_ecs_task_definition.this.container_definitions)[1].image == "123456789012.dkr.ecr.us-east-1.amazonaws.com/neurons-prod-console:0.1.0" &&
+      jsondecode(aws_ecs_task_definition.this.container_definitions)[1].environment == [
+        { name = "CONSOLE_BRAIN_NAME", value = "lab" },
+        { name = "CONSOLE_BRAIN_URL", value = "http://127.0.0.1:8000" },
+      ] &&
+      sort([for s in jsondecode(aws_ecs_task_definition.this.container_definitions)[1].secrets : s.name]) == tolist(["NEURONS_ADMIN_TOKEN", "NEURONS_BRAIN_TOKEN"])
+    )
+    error_message = "The console runs next to it, pointed at the brain on localhost, with the brain's two tokens."
+  }
+
+  assert {
+    condition     = one([for s in jsondecode(aws_iam_role_policy.task.policy).Statement : s.Action if s.Sid == "EcsExec"]) == ["ssmmessages:CreateControlChannel", "ssmmessages:CreateDataChannel", "ssmmessages:OpenControlChannel", "ssmmessages:OpenDataChannel"]
+    error_message = "The task role holds only the SSM channels ECS Exec needs, on top of its own mount."
   }
 }

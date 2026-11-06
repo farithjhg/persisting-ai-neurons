@@ -139,3 +139,31 @@ run "rejects_latest_consult_image_tag" {
 
   expect_failures = [var.consult_image_tag]
 }
+
+run "console_brain_next_to_the_others" {
+  command = apply
+
+  variables {
+    brains = {
+      tutor = { priority = 10 }
+      lab   = { priority = 30, kind = "console" }
+    }
+    image_tag         = "0.3.0"
+    console_image_tag = "0.1.0"
+  }
+
+  assert {
+    condition     = output.brain_urls["lab"] == null && output.console_brains == ["lab"]
+    error_message = "A console brain has no URL and is listed for the SSM tunnel."
+  }
+
+  assert {
+    condition     = aws_ecr_repository.console.name == "neurons-prod-console" && aws_ecr_repository.console.image_tag_mutability == "IMMUTABLE"
+    error_message = "Console images have their own immutable repository."
+  }
+
+  assert {
+    condition     = output.admin_token_secret_arns["lab"] != null
+    error_message = "A console brain keeps its admin token (the console declares knowledge with it)."
+  }
+}

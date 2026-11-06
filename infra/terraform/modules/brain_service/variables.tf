@@ -4,13 +4,13 @@ variable "name" {
 }
 
 variable "kind" {
-  description = "What the task serves: episode (neurons.server, the brain and admin tokens, /v1/...) or consult (waiter_brain.server, one consult token, only /consult and /consult/* routed)."
+  description = "What the task serves: episode (neurons.server, the brain and admin tokens, /v1/...), consult (waiter_brain.server, one consult token, only /consult and /consult/* routed) or console (the Brain Console next to its own episode server, private, reached through an SSM tunnel)."
   type        = string
   default     = "episode"
 
   validation {
-    condition     = contains(["episode", "consult"], var.kind)
-    error_message = "kind must be episode or consult."
+    condition     = contains(["episode", "consult", "console"], var.kind)
+    error_message = "kind must be episode, consult or console."
   }
 }
 
@@ -56,6 +56,12 @@ variable "memory" {
 variable "image" {
   description = "Server image reference (<repository url>:<tag>)."
   type        = string
+}
+
+variable "brain_image" {
+  description = "console only: the episode server image (<repository url>:<tag>) that runs next to the console."
+  type        = string
+  default     = null
 }
 
 variable "run" {

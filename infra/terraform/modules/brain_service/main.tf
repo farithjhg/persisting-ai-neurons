@@ -5,6 +5,10 @@
 # the image: a short-lived "menu" container copies it from S3 onto the brain's volume before the server starts.
 #
 # Without a domain the brain is served by its own CloudFront distribution instead of <name>.<domain_name>.
+#
+# kind = "console" is private: the episode server (var.brain_image) and the Brain Console (var.image) share one task,
+# the console reaching the brain on localhost. There is no target group, listener rule, DNS name or distribution;
+# ECS Exec is on and the console is reached through an SSM port-forwarding tunnel (deploy/open-console.ps1).
 
 data "aws_region" "current" {}
 
@@ -12,6 +16,8 @@ locals {
   tls     = var.domain_name != null
   host    = local.tls ? "${var.name}.${var.domain_name}" : null
   consult = var.kind == "consult"
+  console = var.kind == "console"
+  public  = !local.console
   menu    = "/data/brain/menu.json"
 
   secrets = local.consult ? [
@@ -69,7 +75,7 @@ resource "aws_ecs_task_definition" "this" {
   container_definitions = jsonencode(concat([
     {
       name                   = "server"
-      image                  = var.image
+      image                  = local.console ? var.brain_image : var.image
       essential              = true
       command                = local.command
       user                   = "${var.posix_uid}:${var.posix_uid}"
@@ -115,12 +121,37 @@ resource "aws_ecs_task_definition" "this" {
         }
       }
     },
+    ] : [], local.console ? [
+    # The Brain Console, on 127.0.0.1:5173 only. Its root filesystem stays writable: ECS Exec's agent writes there.
+    {
+      name                   = "console"
+      image                  = var.image
+      essential              = true
+      user                   = "${var.posix_uid}:${var.posix_uid}"
+      readonlyRootFilesystem = false
+      environment = [
+        { name = "CONSOLE_BRAIN_NAME", value = var.name },
+        { name = "CONSOLE_BRAIN_URL", value = "http://127.0.0.1:${var.container_port}" },
+      ]
+      secrets   = local.secrets
+      dependsOn = [{ containerName = "server", condition = "START" }]
+      logConfiguration = {
+        logDriver = "awslogs"
+        options = {
+          awslogs-group         = aws_cloudwatch_log_group.this.name
+          awslogs-region        = data.aws_region.current.region
+          awslogs-stream-prefix = "console"
+        }
+      }
+    },
   ] : []))
 
   tags = { brain = var.name }
 }
 
 resource "aws_lb_target_group" "this" {
+  count = local.public ? 1 : 0
+
   name                 = "${var.name_prefix}-${var.name}"
   port                 = var.container_port
   protocol             = "HTTP"
@@ -144,12 +175,14 @@ resource "aws_lb_target_group" "this" {
 }
 
 resource "aws_lb_listener_rule" "this" {
+  count = local.public ? 1 : 0
+
   listener_arn = var.listener_arn
   priority     = var.listener_priority
 
   action {
     type             = "forward"
-    target_group_arn = aws_lb_target_group.this.arn
+    target_group_arn = aws_lb_target_group.this[0].arn
   }
 
   # With a domain the host picks the brain; behind CloudFront the header its distribution adds does.
@@ -205,8 +238,8 @@ resource "aws_ecs_service" "this" {
     rollback = true
   }
 
-  health_check_grace_period_seconds = 60
-  enable_execute_command            = false
+  health_check_grace_period_seconds = local.public ? 60 : null
+  enable_execute_command            = local.console
   propagate_tags                    = "SERVICE"
 
   # A new token version (token_generation bumped) or a new menu restarts the task so it reads the new value.
@@ -222,10 +255,13 @@ resource "aws_ecs_service" "this" {
     assign_public_ip = var.assign_public_ip
   }
 
-  load_balancer {
-    target_group_arn = aws_lb_target_group.this.arn
-    container_name   = "server"
-    container_port   = var.container_port
+  dynamic "load_balancer" {
+    for_each = local.public ? [1] : []
+    content {
+      target_group_arn = aws_lb_target_group.this[0].arn
+      container_name   = "server"
+      container_port   = var.container_port
+    }
   }
 
   tags = { brain = var.name }
@@ -234,7 +270,7 @@ resource "aws_ecs_service" "this" {
 }
 
 resource "aws_route53_record" "this" {
-  count = local.tls ? 1 : 0
+  count = local.tls && local.public ? 1 : 0
 
   zone_id = var.hosted_zone_id
   name    = local.host
@@ -250,7 +286,7 @@ resource "aws_route53_record" "this" {
 # Without a domain: https://<id>.cloudfront.net, through the shared VPC origin. Nothing is cached (see the edge
 # module's cache policy); the X-Neurons-Brain header, set here and never taken from the viewer, routes to this brain.
 resource "aws_cloudfront_distribution" "this" {
-  count = local.tls ? 0 : 1
+  count = !local.tls && local.public ? 1 : 0
 
   enabled         = true
   comment         = "${var.name_prefix} ${var.name} brain"
@@ -296,4 +332,15 @@ resource "aws_cloudfront_distribution" "this" {
   }
 
   tags = { brain = var.name }
+}
+
+# The target group and listener rule became optional (a console brain has neither): keep an existing brain's.
+moved {
+  from = aws_lb_target_group.this
+  to   = aws_lb_target_group.this[0]
+}
+
+moved {
+  from = aws_lb_listener_rule.this
+  to   = aws_lb_listener_rule.this[0]
 }

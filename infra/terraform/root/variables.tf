@@ -87,7 +87,8 @@ variable "brains" {
     to rotate that token. kind "consult" serves the waiter consult edge (/consult) from the consult image instead of
     the episode API, with one consult token; menu is then the path of its menu JSON on this machine (relative to
     infra/terraform/root), uploaded to a private S3 bucket and copied onto the brain's volume at start, never put in
-    an image.
+    an image. kind "console" runs the Brain Console (Dockerfile.console) next to its own episode server, privately:
+    no public URL (its priority is unused), reached through an SSM tunnel (deploy/open-console.ps1).
   EOT
   type = map(object({
     priority               = number
@@ -136,8 +137,8 @@ variable "brains" {
   }
 
   validation {
-    condition     = alltrue([for b in values(var.brains) : contains(["episode", "consult"], b.kind)])
-    error_message = "Each brain's kind must be episode or consult."
+    condition     = alltrue([for b in values(var.brains) : contains(["episode", "consult", "console"], b.kind)])
+    error_message = "Each brain's kind must be episode, consult or console."
   }
 
   validation {
@@ -185,6 +186,22 @@ variable "consult_image_tag" {
   validation {
     condition     = var.consult_image_tag != "latest"
     error_message = "consult_image_tag must not be 'latest': the repository is immutable, use a version such as 0.3.0-r1."
+  }
+}
+
+variable "console_image_tag" {
+  description = "Tag of the console image (Dockerfile.console) in the console ECR repository. A console brain runs once both this and image_tag are set."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.console_image_tag == null || can(regex("^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$", var.console_image_tag))
+    error_message = "console_image_tag must be a valid image tag (letters, digits, '_', '.', '-'; at most 128 characters)."
+  }
+
+  validation {
+    condition     = var.console_image_tag != "latest"
+    error_message = "console_image_tag must not be 'latest': the repository is immutable, use a version such as 0.1.0."
   }
 }
 

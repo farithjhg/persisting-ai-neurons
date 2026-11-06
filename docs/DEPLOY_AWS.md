@@ -250,6 +250,57 @@ another POSIX shell.
    `NEURONS_CONSULT_URL=<URL>` and `NEURONS_CONSULT_TOKEN=<the consult token>`. Then run its
    `scripts/neurons/demo-shift.ps1` as described in its `DEMO.md`.
 
+## A console brain: try a brain without an application
+
+A brain of `kind = "console"` runs the [Brain Console](../apps/console/README.md) (`Dockerfile.console`) next to its
+own episode server, in one task. In the browser you import a JSON knowledge seed (facts, relationships, rules, learning
+signals), chat with the brain through the console's deterministic chatbot, and call any of the 29 API operations from
+the explorer. The console's own DEMO workflows (returns, waiter) run too, on disposable brains inside the task.
+
+The console is a local, single-user tool with no login: it listens on `127.0.0.1` only and refuses any other `Host`.
+So a console brain is **private**: no target group, listener rule, DNS name or CloudFront distribution, and no
+public URL (`brain_urls` shows `null`; its `priority` is unused). You reach it through an **SSM port-forwarding
+tunnel** (ECS Exec): only someone who can sign in to the AWS account can open it. Its knowledge lives on the brain's
+own EFS access point and is backed up like any other brain; the console's conversations are in memory and reset on
+restart. It needs no model key: the chat answers from the brain's facts and ranking only.
+
+1. **Declare it** next to the others in `terraform.tfvars`, and apply (it waits at 0 tasks until both images exist):
+
+   ```hcl
+   brains = {
+     nano = { priority = 20, kind = "consult", menu = "../../../deploy/menus/menu-restaurant-1.neurons.json" }
+     lab  = { priority = 30, kind = "console" }
+   }
+   ```
+
+2. **Push both images**: the episode server (`Dockerfile`) and the console (`Dockerfile.console`).
+
+   ```sh
+   SERVER=$(terraform -chdir=infra/terraform/root output -raw ecr_repository_url)
+   CONSOLE=$(terraform -chdir=infra/terraform/root output -raw console_ecr_repository_url)
+   aws ecr get-login-password --region eu-central-1 | podman login --username AWS --password-stdin "${SERVER%%/*}"
+   podman build --platform linux/amd64 -t "$SERVER:0.3.0" . && podman push "$SERVER:0.3.0"
+   podman build --platform linux/amd64 -f Dockerfile.console -t "$CONSOLE:0.1.0" . && podman push "$CONSOLE:0.1.0"
+   ```
+
+3. **Run it:** set `image_tag = "0.3.0"` and `console_image_tag = "0.1.0"`, and apply. (`image_tag` also starts any
+   other episode brain you have declared.)
+
+4. **Open it** (needs the AWS CLI's Session Manager plugin), then browse to <http://localhost:5173>:
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File deploy/open-console.ps1 -Brain lab -AwsProfile <profile>
+   ```
+
+   The local port must stay 5173: the console checks that the `Host` is `localhost:5173`. Keep the window open while
+   you work; Ctrl+C closes the tunnel.
+
+5. **Use it:** in **Knowledge / Import**, paste or upload a seed (start from
+   [support.seed.json](../apps/console/public/examples/support.seed.json); the format is
+   [seed.schema.json](../apps/console/public/contracts/seed.schema.json)), preview, then import. In **Chat**, ask a
+   question that matches the seed's facts, give feedback, and watch the learned weights change on the next
+   conversation. The import replaces properties of existing facts only after you approve it; nothing deletes facts.
+
 ## Operations
 
 **Adding a brain.** Add an entry to `brains` with a priority no other brain uses, and apply. The wildcard certificate
@@ -358,6 +409,7 @@ Approximate, us-east-1, on-demand, one brain with the defaults (no NAT gateway, 
 | Secrets Manager | $0.80 per brain |
 | KMS keys (state, EFS) | $1 per key |
 | Route 53 hosted zone (with a domain) | $0.50 |
+| Console brain: two containers in one 0.5 vCPU / 1 GB task (set `cpu = 512, memory = 1024`), plus its public IP | about $24 |
 | CloudFront (without a domain; the internal ALB then has no public addresses) | about $0 at POC traffic (free tier: 1 TB and 10 million requests a month) |
 | NAT gateway, only with `use_nat_gateway = true` | $33 plus $0.045 per GB |
 
