@@ -11,6 +11,8 @@ through ``waiter_brain.consult_api``):
 - ``waiter_consult`` {visit_id?, message, table?} -> the Consult result (HIT costs 0 LLM;
   a novel question MISSes and costs 1; an allergen turn is always a HIT with 0 LLM).
 - ``waiter_consult_metrics`` -> aggregate + per-visit metrics for the falling-LLM trend.
+- ``waiter_consult_learn`` {learn_key, answer} -> keep the host's answer to a learnable MISS.
+- ``waiter_consult_outcome`` {learn_key, event_id, verdict, source} -> report whether a learned answer was right.
 
 Run:  python -m waiter_brain.mcp [--menu docs/brunchit-waiter-menu.json] [--consult-model claude-haiku-5-5]
       python -m waiter_brain.mcp --url https://<deployed brain>   # the same tools against a running consult server
@@ -26,8 +28,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from .answer_memory import OutcomeConflict
 from .consult import LearnRefused
-from .consult_api import CONSULT_TOKEN_ENV, consult_learn, consult_metrics, consult_turn
+from .consult_api import CONSULT_TOKEN_ENV, consult_learn, consult_metrics, consult_outcome, consult_turn
 from .waiter import VisitClosed
 
 PROTOCOL_VERSION = "2024-11-05"
@@ -70,6 +73,24 @@ TOOLS = [
             "additionalProperties": False,
         },
     },
+    {
+        "name": "waiter_consult_outcome",
+        "description": ("Report whether a learned answer was right, by the learn_key it was learned under. verdict is "
+                        "confirmed or wrong; source is guest, staff or audit; event_id makes the report idempotent. "
+                        "A staff correction, more wrongs than confirmations, or two wrongs within 30 days withdraw "
+                        "the answer: the next ask is a learnable MISS again."),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "learn_key": {"type": "string"},
+                "event_id": {"type": "string"},
+                "verdict": {"type": "string", "enum": ["confirmed", "wrong"]},
+                "source": {"type": "string", "enum": ["guest", "staff", "audit"]},
+            },
+            "required": ["learn_key", "event_id", "verdict", "source"],
+            "additionalProperties": False,
+        },
+    },
 ]
 
 
@@ -105,6 +126,14 @@ class ConsultBackend:
                     raise McpToolError("conflict", "unknown or already learned learn_key") from None
                 except LearnRefused as exc:
                     raise McpToolError("refused", f"{exc.code}: {exc}") from None
+            if tool == "waiter_consult_outcome":
+                try:
+                    return consult_outcome(self.session, args.get("learn_key"), args.get("event_id"),
+                                           args.get("verdict"), args.get("source"))
+                except KeyError:
+                    raise McpToolError("not_found", "no live learned answer under this learn_key") from None
+                except OutcomeConflict as exc:
+                    raise McpToolError("conflict", str(exc)) from None
             raise McpToolError("not_found", f"unknown tool {tool!r}")
         except KeyError as exc:
             raise McpToolError("not_found", f"unknown visit {exc.args[0]!r}") from None
@@ -120,7 +149,8 @@ class HttpConsultBackend:
     JSON unchanged; its error statuses map onto the in-process backend's codes."""
 
     ROUTES = {"waiter_consult": ("POST", "/consult"), "waiter_consult_metrics": ("GET", "/consult/metrics"),
-              "waiter_consult_learn": ("POST", "/consult/learn")}
+              "waiter_consult_learn": ("POST", "/consult/learn"),
+              "waiter_consult_outcome": ("POST", "/consult/outcome")}
     CODES = {400: "bad_request", 401: "unauthorized", 403: "forbidden", 404: "not_found", 409: "conflict",
              422: "refused"}
 

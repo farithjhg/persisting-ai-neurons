@@ -77,6 +77,14 @@ def consult_forget(session, learn_key):
     return {"forgotten": session.forget(learn_key), "key": learn_key}
 
 
+def consult_outcome(session, learn_key, event_id, verdict, source):
+    """Report whether a learned answer was right. ``ValueError``: bad input; ``KeyError``: no live answer under
+    ``learn_key``; ``OutcomeConflict``: ``event_id`` already reported with another verdict."""
+    if not isinstance(learn_key, str) or not learn_key:
+        raise ValueError("'learn_key' is required")
+    return session.outcome(learn_key, event_id, verdict, source)
+
+
 def consult_metrics(session):
     """Assemble the aggregate + per-visit metrics the UI charts as a falling-LLM trend."""
     visits = sorted(session._turns)

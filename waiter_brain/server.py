@@ -28,9 +28,11 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import admin, consult_api, staff
+from .answer_memory import OutcomeConflict
 from .consolidation import learned_synapses
 from .consult import LearnRefused
-from .consult_api import consult_answers, consult_forget, consult_learn, consult_metrics, consult_turn
+from .consult_api import (consult_answers, consult_forget, consult_learn, consult_metrics, consult_outcome,
+                          consult_turn)
 from .orchestrator import Orchestrator
 from .proactive import tick_all
 from .restaurant import TABLES, qr_payload
@@ -98,6 +100,15 @@ def make_handler(waiter, admin_token=None, orchestrator=None, staff_token=None, 
                     except LearnRefused as exc:
                         code, payload = 422, {"error": str(exc), "refused": exc.code}
                     return self._send(code, payload)
+                if self.path == "/consult/outcome":
+                    try:
+                        payload = consult_outcome(consult, body.get("learn_key"), body.get("event_id"),
+                                                  body.get("verdict"), body.get("source"))
+                    except KeyError:
+                        return self._send(404, {"error": "no live learned answer under this learn_key"})
+                    except OutcomeConflict as exc:
+                        return self._send(409, {"error": str(exc)})
+                    return self._send(200, payload)
                 if self.path == "/consult/forget":
                     return self._send(200, consult_forget(consult, body.get("learn_key")))
                 code, payload = 200, consult_turn(consult, body.get("message"), body.get("visit_id"),
@@ -166,7 +177,7 @@ def make_handler(waiter, admin_token=None, orchestrator=None, staff_token=None, 
                 return self._admin("POST")
             if self.path.startswith("/staff/"):
                 return self._staff("POST")
-            if self.path in ("/consult", "/consult/learn", "/consult/forget"):
+            if self.path in ("/consult", "/consult/learn", "/consult/forget", "/consult/outcome"):
                 return self._consult("POST")
             try:
                 body = self._body()
