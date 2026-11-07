@@ -18,9 +18,13 @@ A pack is ``{"schema": "neurons.pack/1", "id", "version", "description"?, "facts
 Ownership. A brain keeps one manifest per loaded pack: the FACT neuron ``pack:<id>`` naming everything the pack
 declared. A pack may not declare what another pack owns, and may only take over a declaration nobody owns with
 ``adopt``. Loading again with identical content writes nothing. :func:`plan` lists what :func:`load` would do and
-writes nothing; :func:`load` refuses the whole plan when it holds a refusal, and removing an enforced constraint or a
-catalogue rule the pack used to declare needs ``allow_remove_rule``. :func:`export` writes a pack's declarations back
-out, never what was learned. :func:`check` loads a pack into a throwaway in-memory brain.
+writes nothing; :func:`load` refuses the whole plan when it holds a refusal. Changing or removing a rule (an
+enforced constraint, a catalogue, a catalogue rule, the learn policy) needs ``allow_rule_changes``, so a new version
+can't weaken one silently. :func:`export` writes a pack's declarations back out, never what was learned.
+:func:`check` loads a pack into a throwaway in-memory brain.
+
+Exit codes of the command line: 0 done, 1 the plan holds refusals (nothing was written), 2 the pack, the brain or the
+connection refused (``PackError``), 3 anything unexpected.
 
 Run::
 
@@ -118,13 +122,18 @@ def validate(pack):
         fid = _text(f.get("id"), "a fact's id")
         if fid.startswith("pack:"):
             raise PackError("invalid", f"{fid!r}: ids starting with 'pack:' are the manifests'")
+        if "|" in fid:
+            raise PackError("invalid", f"{fid!r}: a fact id can't contain '|'")
         if fid in seen:
             raise PackError("invalid", f"fact {fid!r} is declared twice")
         seen.add(fid)
         props = f.get("props", {})
         if not isinstance(props, dict):
             raise PackError("invalid", f"fact {fid!r}: 'props' must be an object")
-        facts.append({"id": fid, "type": _text(f.get("type"), f"fact {fid!r}'s type"), "props": props})
+        kind = _text(f.get("type"), f"fact {fid!r}'s type")
+        if kind == MANIFEST_TYPE:
+            raise PackError("invalid", f"fact {fid!r}: the type {MANIFEST_TYPE!r} is the manifests'")
+        facts.append({"id": fid, "type": kind, "props": props})
     out["facts"] = facts
 
     synapses, keys = [], set()
@@ -132,6 +141,8 @@ def validate(pack):
         if set(s) - {"src", "rel", "dst", "weight", "props"}:
             raise PackError("invalid", "a synapse is {src, rel, dst, weight?, props?}")
         src, rel, dst = (_text(s.get(k), f"a synapse's {k}") for k in ("src", "rel", "dst"))
+        if "|" in rel:
+            raise PackError("invalid", f"synapse {src} -{rel}-> {dst}: a relation can't contain '|'")
         for end in (src, dst):
             if end not in seen:
                 raise PackError("invalid", f"synapse {src} -{rel}-> {dst}: {end!r} is not a fact of the pack")
@@ -233,8 +244,16 @@ def _q(value):
 
 
 def _manifests(admin):
+    """The loaded packs' manifests by pack id: only ``pack:<id>`` facts that name their own id and own a map; any
+    other fact of the manifests' type is ignored (a pack can't declare one, see :func:`validate`)."""
     listed = admin.call("GET", f"/facts?type={MANIFEST_TYPE}&limit=1000")
-    return {f["props"]["pack"]: f["props"] for f in listed["facts"]}
+    out = {}
+    for f in listed["facts"]:
+        props = f.get("props") or {}
+        pid = props.get("pack")
+        if f["id"] == f"pack:{pid}" and isinstance(props.get("owns"), dict):
+            out[pid] = props
+    return out
 
 
 def _owner_of(manifests, kind, nid):
@@ -244,17 +263,23 @@ def _owner_of(manifests, kind, nid):
     return None
 
 
-def _same(wanted, existing, ignore=()):
-    """True when every field the pack declares has that value in the brain (fields the brain adds are ignored)."""
-    return all(existing.get(k) == v for k, v in wanted.items() if k not in ignore)
+def _same(wanted, existing, added=()):
+    """True when the brain holds exactly the declaration: every field the pack declares, and no other field than
+    those the brain adds itself (``added``, compared only when the pack declares them). A field that is None counts
+    as absent on both sides."""
+    want = {k: v for k, v in wanted.items() if v is not None}
+    have = {k: v for k, v in existing.items() if v is not None and (k not in added or k in want)}
+    return want == have
 
 
-def plan(pack, admin, adopt=False, allow_remove_rule=False):
+def plan(pack, admin, adopt=False, allow_rule_changes=False):
     """What :func:`load` would do: ``{"pack", "version", "hash", "steps", "refusals"}``. Nothing is written.
 
     A step is ``{"do": create|replace|remove|keep, "kind", "id"}``. A refusal names a declaration the pack may not
-    make: one another pack owns, one nobody owns (without ``adopt``), or an enforced rule it would remove (without
-    ``allow_remove_rule``)."""
+    make: one another pack owns, one nobody owns (without ``adopt``), a fact it would remove that something else
+    still links to, or (without ``allow_rule_changes``) a change to the rules: an enforced constraint replaced or
+    removed, a catalogue rule changed or dropped, a catalogue or the learn policy changed or removed. Loading the
+    same content again is answered from the manifest's hash: changes made to the brain by hand are not looked for."""
     pack = validate(pack)
     pid, digest = pack["id"], content_hash(pack)
     manifests = _manifests(admin)
@@ -262,7 +287,11 @@ def plan(pack, admin, adopt=False, allow_remove_rule=False):
     result = {"pack": pid, "version": pack["version"], "hash": digest, "steps": [], "refusals": []}
     if previous is not None and previous.get("hash") == digest:
         return result
-    owned = previous["owns"] if previous else {}
+    owned = dict(previous["owns"]) if previous else {}
+    if previous is not None and previous.get("pending"):
+        # A load that stopped halfway: what it was about to declare is this pack's too.
+        for kind, ids in previous["pending"].items():
+            owned[kind] = sorted(set(owned.get(kind, [])) | set(ids))
     steps, refusals = result["steps"], result["refusals"]
 
     def claim(kind, nid, exists):
@@ -291,9 +320,11 @@ def plan(pack, admin, adopt=False, allow_remove_rule=False):
     for c in pack["constraints"]:
         existing = rules.get(c["id"])
         claim("constraint", c["id"], existing is not None)
-        same = existing is not None and _same(c, existing)
+        same = existing is not None and _same(c, existing, added=("enforced",))
         steps.append({"do": "keep" if same else ("replace" if existing else "create"), "kind": "constraint",
                       "id": c["id"]})
+        if existing is not None and not same and existing.get("enforced", True) and not allow_rule_changes:
+            refusals.append(f"constraint {c['id']!r} is enforced and would change: load with allow_rule_changes")
     signals = {s["id"]: s for s in admin.call("GET", "/signals")["signals"]}
     for s in pack["signals"]:
         existing = signals.get(s["id"])
@@ -307,12 +338,17 @@ def plan(pack, admin, adopt=False, allow_remove_rule=False):
         same = existing is not None and existing.get("version") == catalogue_version(pack, name)
         steps.append({"do": "keep" if same else ("replace" if existing else "create"), "kind": "catalogue",
                       "id": name})
-        if existing is not None and not allow_remove_rule:
-            kept = {r.get("name") for r in cat.get("rules", [])}
+        if existing is not None and not allow_rule_changes:
+            declared = {r.get("name"): dict(r, unknown=r.get("unknown", "unsafe"),
+                                            paths=[list(x) for x in r.get("paths", [])])
+                        for r in cat.get("rules", [])}
             for rule in existing.get("rules", []):
-                if rule["name"] not in kept:
+                if rule["name"] not in declared:
                     refusals.append(f"catalogue {name!r} would lose its rule {rule['name']!r}: load with "
-                                    "allow_remove_rule")
+                                    "allow_rule_changes")
+                elif declared[rule["name"]] != rule:
+                    refusals.append(f"catalogue {name!r} would change its rule {rule['name']!r}: load with "
+                                    "allow_rule_changes")
     if "learn_policy" in pack:
         existing = admin.call("GET", "/consult/policy", missing_ok=True)
         if existing is not None and existing.get("owner") not in (None, f"pack:{pid}"):
@@ -320,42 +356,62 @@ def plan(pack, admin, adopt=False, allow_remove_rule=False):
         same = existing is not None and existing.get("policy") == pack["learn_policy"]
         steps.append({"do": "keep" if same else "replace" if existing else "create", "kind": "learn_policy",
                       "id": "learn_policy"})
+        if existing is not None and not same and not allow_rule_changes:
+            refusals.append("learn_policy would change: load with allow_rule_changes")
 
     # What the previous version declared and this one no longer does.
     wanted = {"fact": {f["id"] for f in pack["facts"]},
               "synapse": {f"{s['src']}|{s['rel']}|{s['dst']}" for s in pack["synapses"]},
               "constraint": {c["id"] for c in pack["constraints"]}, "signal": {s["id"] for s in pack["signals"]},
-              "catalogue": set(pack["catalogues"]), "learn_policy": {"learn_policy"} if "learn_policy" in pack else set()}
+              "catalogue": set(pack["catalogues"]),
+              "learn_policy": {"learn_policy"} if "learn_policy" in pack else set()}
+    leaving = {k: [n for n in owned.get(k, []) if n not in wanted[k]] for k in wanted}
     for kind in ("synapse", "signal", "constraint", "catalogue", "learn_policy", "fact"):
-        for nid in owned.get(kind, []):
-            if nid in wanted[kind]:
-                continue
+        for nid in leaving[kind]:
             steps.append({"do": "remove", "kind": kind, "id": nid})
             enforced = kind == "constraint" and rules.get(nid, {}).get("enforced", True) and nid in rules
-            if (enforced or kind in ("catalogue", "learn_policy")) and not allow_remove_rule:
-                refusals.append(f"{kind} {nid!r} would be removed: load with allow_remove_rule")
+            if (enforced or kind in ("catalogue", "learn_policy")) and not allow_rule_changes:
+                refusals.append(f"{kind} {nid!r} would be removed: load with allow_rule_changes")
+    # A fact is removed only when nothing but the synapses this pack owns still links to it.
+    ours = set(owned.get("synapse", [])) | wanted["synapse"]
+    for nid in leaving["fact"]:
+        read = admin.call("GET", f"/facts/{_q(nid)}", missing_ok=True)
+        if read is None:
+            continue
+        links = [f"{nid}|{e['rel']}|{e['dst']}" for e in read.get("out", [])] + \
+                [f"{e['src']}|{e['rel']}|{nid}" for e in read.get("in", [])]
+        if any(link not in ours for link in links):
+            refusals.append(f"fact {nid!r} would be removed but other declarations still link to it")
     return result
 
 
-def _manifest_props(pack, digest):
-    return {"pack": pack["id"], "version": pack["version"], "hash": digest, "owns": {
-        "fact": [f["id"] for f in pack["facts"]],
-        "synapse": [f"{s['src']}|{s['rel']}|{s['dst']}" for s in pack["synapses"]],
-        "constraint": [c["id"] for c in pack["constraints"]], "signal": [s["id"] for s in pack["signals"]],
-        "catalogue": sorted(pack["catalogues"]), "learn_policy": ["learn_policy"] if "learn_policy" in pack else []}}
+def _owns(pack):
+    return {"fact": [f["id"] for f in pack["facts"]],
+            "synapse": [f"{s['src']}|{s['rel']}|{s['dst']}" for s in pack["synapses"]],
+            "constraint": [c["id"] for c in pack["constraints"]], "signal": [s["id"] for s in pack["signals"]],
+            "catalogue": sorted(pack["catalogues"]), "learn_policy": ["learn_policy"] if "learn_policy" in pack else []}
 
 
-def load(pack, admin, adopt=False, allow_remove_rule=False):
-    """Apply :func:`plan`, or refuse it whole (``PackError`` ``refused``) when it holds a refusal. Declarations go
-    first, removals next, the manifest last: a load the brain stops halfway is planned again from the old manifest.
+def load(pack, admin, adopt=False, allow_rule_changes=False):
+    """Apply :func:`plan`, or refuse it whole (``PackError`` ``refused``) when it holds a refusal. Before the first
+    write the manifest records what the load is about to declare (``pending``); declarations go first, removals next,
+    the final manifest last. A load the brain stops halfway can therefore be loaded again, fixed, without ``adopt``.
     Returns the plan it applied."""
     pack = validate(pack)
-    steps = plan(pack, admin, adopt=adopt, allow_remove_rule=allow_remove_rule)
+    steps = plan(pack, admin, adopt=adopt, allow_rule_changes=allow_rule_changes)
     if steps["refusals"]:
         raise PackError("refused", f"the plan for pack {pack['id']!r} holds {len(steps['refusals'])} refusal(s)",
                         steps["refusals"])
     if not steps["steps"]:
         return steps
+    manifest = f"/facts/{_q('pack:' + pack['id'])}"
+    previous = _manifests(admin).get(pack["id"]) or {}
+    pending = dict(previous.get("pending") or {})
+    for kind, ids in _owns(pack).items():
+        pending[kind] = sorted(set(pending.get(kind, [])) | set(ids))
+    admin.call("PUT", manifest, {"type": MANIFEST_TYPE, "props": {
+        "pack": pack["id"], "version": previous.get("version"), "hash": None, "owns": previous.get("owns", {}),
+        "pending": pending}})
     todo = {(s["kind"], s["id"]) for s in steps["steps"] if s["do"] in ("create", "replace")}
     for f in pack["facts"]:
         if ("fact", f["id"]) in todo:
@@ -397,8 +453,8 @@ def load(pack, admin, adopt=False, allow_remove_rule=False):
             admin.call("DELETE", f"/consult/catalogues/{_q(nid)}")
         elif kind == "learn_policy":
             admin.call("DELETE", "/consult/policy")
-    admin.call("PUT", f"/facts/{_q('pack:' + pack['id'])}",
-               {"type": MANIFEST_TYPE, "props": _manifest_props(pack, steps["hash"])})
+    admin.call("PUT", manifest, {"type": MANIFEST_TYPE, "props": {"pack": pack["id"], "version": pack["version"],
+                                                                  "hash": steps["hash"], "owns": _owns(pack)}})
     return steps
 
 
@@ -480,7 +536,7 @@ def main(argv=None):
         p = sub.add_parser(name, help=f"{name} a pack against a running brain")
         p.add_argument("file")
         p.add_argument("--adopt", action="store_true", help="take over declarations no pack owns")
-        p.add_argument("--allow-remove-rule", action="store_true",
+        p.add_argument("--allow-rule-changes", action="store_true",
                        help="let the pack remove enforced constraints, catalogues or catalogue rules")
     p = sub.add_parser("export", help="write a loaded pack's declarations as JSON")
     p.add_argument("pack")
@@ -499,14 +555,19 @@ def main(argv=None):
             print(json.dumps(export(args.pack, admin), indent=2, ensure_ascii=False))
             return 0
         pack = _read(args.file)
-        fn = plan if args.command == "plan" else load
-        result = fn(pack, admin, adopt=args.adopt, allow_remove_rule=args.allow_remove_rule)
+        result = plan(pack, admin, adopt=args.adopt, allow_rule_changes=args.allow_rule_changes)
+        if args.command == "load" and not result["refusals"]:
+            result = load(pack, admin, adopt=args.adopt, allow_rule_changes=args.allow_rule_changes)
         print(json.dumps(result, indent=2, ensure_ascii=False))
         return 1 if result["refusals"] else 0
     except PackError as exc:
         print(json.dumps({"ok": False, "code": exc.code, "error": str(exc), "details": exc.details},
                          ensure_ascii=False), file=sys.stderr)
-        return 2
+        return 1 if exc.code == "refused" else 2
+    except Exception as exc:  # a bug, not a refusal: say so distinctly
+        print(json.dumps({"ok": False, "code": "unexpected", "error": f"{type(exc).__name__}: {exc}"},
+                         ensure_ascii=False), file=sys.stderr)
+        return 3
 
 
 if __name__ == "__main__":
