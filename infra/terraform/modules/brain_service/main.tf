@@ -18,7 +18,9 @@ locals {
   consult = var.kind == "consult"
   console = var.kind == "console"
   public  = !local.console
-  menu    = "/data/brain/menu.json"
+  # The trust layer's independent credentials (connector and verifier tokens, report key): episode and console brains.
+  trust = !local.consult && var.trust_credentials
+  menu  = "/data/brain/menu.json"
 
   secrets = local.consult ? [
     { name = "WAITER_CONSULT_TOKEN", valueFrom = aws_secretsmanager_secret.brain.arn },
@@ -26,14 +28,18 @@ locals {
     { name = "NEURONS_BRAIN_TOKEN", valueFrom = aws_secretsmanager_secret.brain.arn },
     { name = "NEURONS_ADMIN_TOKEN", valueFrom = aws_secretsmanager_secret.admin[0].arn },
   ]
+  trust_secrets = [for name, secret in aws_secretsmanager_secret.trust : { name = local.trust_env[name], valueFrom = secret.arn }]
+  # The console calls the connector and verifier routes; only the server verifies signed reports.
+  console_secrets = concat(local.secrets, [for item in local.trust_secrets : item if item.name != "NEURONS_REPORT_KEY"])
 
   # Each image's ENTRYPOINT sets host, port and the brain directory. Episode: the name is the brain's URL segment.
   # Consult: the menu the menu container copied onto the volume.
   command = local.consult ? ["--menu", local.menu] : ["--name", var.name]
 
-  # Neither health check can send the token, and both servers check it before anything else: 401 proves the process
-  # is up, parses HTTP and has its token (403 would mean the secret is missing, so it is not healthy).
-  health_path = local.consult ? "/consult/metrics" : "/v1/health"
+  # No health check can send the token, and both servers check it before anything else: 401 proves the process is
+  # up, parses HTTP and has its token (403 would mean the secret is missing, so it is not healthy). The episode server
+  # answers /v1/health without a token (200 either way), so its check reads the brain's status route instead.
+  health_path = local.consult ? "/consult/metrics" : "/v1/brains/${var.name}"
 }
 
 # As private as the brain directory: neurons.errors tracebacks can hold request data (never tokens).
@@ -83,7 +89,7 @@ resource "aws_ecs_task_definition" "this" {
       portMappings           = [{ containerPort = var.container_port, protocol = "tcp" }]
       mountPoints            = [{ sourceVolume = "brain", containerPath = "/data/brain", readOnly = false }]
       # The tokens come from Secrets Manager only; there is no environment entry.
-      secrets   = local.secrets
+      secrets   = concat(local.secrets, local.trust_secrets)
       dependsOn = local.consult ? [{ containerName = "menu", condition = "SUCCESS" }] : []
       # The server finishes the requests in flight and flushes the brain on SIGTERM.
       stopTimeout = 30
@@ -133,7 +139,7 @@ resource "aws_ecs_task_definition" "this" {
         { name = "CONSOLE_BRAIN_NAME", value = var.name },
         { name = "CONSOLE_BRAIN_URL", value = "http://127.0.0.1:${var.container_port}" },
       ]
-      secrets   = local.secrets
+      secrets   = local.console_secrets
       dependsOn = [{ containerName = "server", condition = "START" }]
       logConfiguration = {
         logDriver = "awslogs"
@@ -245,8 +251,9 @@ resource "aws_ecs_service" "this" {
   # A new token version (token_generation bumped) or a new menu restarts the task so it reads the new value.
   force_new_deployment = true
   triggers = {
-    tokens = sha256(join(",", concat([aws_secretsmanager_secret_version.brain.version_id], aws_secretsmanager_secret_version.admin[*].version_id)))
-    menu   = coalesce(var.menu_version, "none")
+    tokens = sha256(join(",", concat([aws_secretsmanager_secret_version.brain.version_id], aws_secretsmanager_secret_version.admin[*].version_id,
+    [for name in sort(keys(aws_secretsmanager_secret_version.trust)) : aws_secretsmanager_secret_version.trust[name].version_id])))
+    menu = coalesce(var.menu_version, "none")
   }
 
   network_configuration {

@@ -5,7 +5,7 @@ a brain with the systems that use it. The decision and the alternatives are reco
 [adr/0002-aws-deployment.md](adr/0002-aws-deployment.md) (status: proposed).
 
 The short version: every brain is one ECS Fargate service running exactly one container, with its brain directory on
-an encrypted EFS access point, its own pair of tokens in Secrets Manager and its own HTTPS host name,
+an encrypted EFS access point, its own tokens in Secrets Manager and its own HTTPS host name,
 `https://<brain>.<domain>`, behind one shared load balancer. You share a brain by giving a consumer that URL and the
 brain token, delivered out of band.
 
@@ -43,7 +43,7 @@ What gets created:
 | VPC in two zones | `modules/network` | Public subnets; with `use_nat_gateway = true`, private subnets and one NAT gateway. Three security groups: ALB, tasks (port 8000 from the ALB only), EFS (NFS from the tasks only) |
 | EFS file system | `modules/storage` | Customer-managed KMS key, elastic throughput, TLS-only policy, one access point per brain at `/brains/<brain>` as uid/gid 10001, daily AWS Backup |
 | Load balancer | `modules/edge` | Wildcard certificate `*.<domain_name>`, HTTP 301 to HTTPS, TLS 1.2/1.3 policy, unknown hosts get 404. Optional WAF and access logs |
-| One brain | `modules/brain_service` | ECS service and task definition, two tokens, execution and task roles scoped to that brain, log group, target group, host rule, DNS record |
+| One brain | `modules/brain_service` | ECS service and task definition, brain and admin tokens plus the trust credentials (connector token, verifier token, report key), execution and task roles scoped to that brain, log group, target group, host rule, DNS record |
 | Image repository | `root/ecr.tf` | One repository for all brains, immutable tags, scan on push |
 
 ## Prerequisites
@@ -125,17 +125,24 @@ Commands run from the repository root.
    `.../admin-token`. Reading one prints it to your terminal, so don't do this in a recorded session, and keep it
    out of shell history (a leading space with `HISTCONTROL=ignorespace`, or read it into a variable).
 
+   An episode brain also has the trust layer's credentials (`trust_secret_arns`): `.../connector-token`
+   (`NEURONS_CONNECTOR_TOKEN`, source-of-record reads, E2), `.../verifier-token` (`NEURONS_VERIFIER_TOKEN`, grounding
+   and verification, E1/E3) and `.../report-key` (`NEURONS_REPORT_KEY`, signs the reports that let a caller's outcome
+   weigh more than 0.25). Give each only to the system that plays that role; set `trust_credentials = false` on a
+   brain that does not use them (those routes then answer 403), and bump `trust_token_generation` to rotate all three.
+
    ```sh
    aws secretsmanager get-secret-value --secret-id neurons-prod/tutor/brain-token --query SecretString --output text
    ```
 
-7. **Smoke test.** Without a token the health route answers 401 (that is what the load balancer's health check
-   expects); with the brain token it answers 200.
+7. **Smoke test.** The health route needs no token. The brain's status route without a token answers 401: that is
+   what the load balancer's health check expects (a 403 would mean the task has no token). With the token it answers
+   200.
 
    ```sh
    TOKEN=$(aws secretsmanager get-secret-value --secret-id neurons-prod/tutor/brain-token --query SecretString --output text)
-   curl -s -o /dev/null -w '%{http_code}\n' https://tutor.brains.example.com/v1/health                                   # 401
-   curl -s -H "Authorization: Bearer $TOKEN" https://tutor.brains.example.com/v1/health                                 # {"ok": true}
+   curl -s https://tutor.brains.example.com/v1/health                                                                   # {"ok": true}
+   curl -s -o /dev/null -w '%{http_code}\n' https://tutor.brains.example.com/v1/brains/tutor                             # 401
    curl -s -H "Authorization: Bearer $TOKEN" https://tutor.brains.example.com/v1/brains/tutor
    ```
 
@@ -254,8 +261,11 @@ another POSIX shell.
 
 A brain of `kind = "console"` runs the [Brain Console](../apps/console/README.md) (`Dockerfile.console`) next to its
 own episode server, in one task. In the browser you import a JSON knowledge seed (facts, relationships, rules, learning
-signals), chat with the brain through the console's deterministic chatbot, and call any of the 29 API operations from
-the explorer. The console's own DEMO workflows (returns, waiter) run too, on disposable brains inside the task.
+signals), chat with the brain through the console's deterministic chatbot, and call any of the 41 API operations from
+the explorer, trust included. The chatbot records its answers in the trust layer: each answer becomes a claim, an
+accepted or rejected answer a customer outcome, and the inspector shows the claim's state and the evidence it still
+needs. The console holds every credential but the report key, so the explorer can also submit grounding (E1) and
+source-of-record reads (E2). The console's own DEMO workflows (returns, waiter) run too, on disposable brains inside the task.
 
 The console is a local, single-user tool with no login: it listens on `127.0.0.1` only and refuses any other `Host`.
 So a console brain is **private**: no target group, listener rule, DNS name or CloudFront distribution, and no
@@ -341,7 +351,7 @@ the old token stops working within the deploy's 1-3 minutes. Deliver the new tok
 how you revoke a consumer.
 
 **Logs.** Each brain logs to `/<project>-<environment>/<brain>`: one JSON line per request (`brain`, `episode`, `op`,
-`status`, `ms`, `replayed`), never a body, data or token. Each health check adds an `op=health status=401` line.
+`status`, `ms`, `replayed`), never a body, data or token. Each health check adds an `op=brain status=401` line.
 Tracebacks from `neurons.errors` can hold request data, so the log group is as private as the brain itself.
 
 **Restoring a brain from backup.** AWS Backup takes a daily recovery point of the whole file system and keeps it

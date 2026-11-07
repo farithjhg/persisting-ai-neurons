@@ -3,7 +3,8 @@ export function createExplorer(ui) {
   const stores = new Map();
   let catalog = [];
   let schemas = {};
-  const groups = { connection: 'Connection', facts: 'Facts', relationships: 'Relationships', constraints: 'Constraints', signals: 'Signals', episodes: 'Episodes', knowledge: 'Reusable knowledge' };
+  const groups = { connection: 'Connection', facts: 'Facts', relationships: 'Relationships', constraints: 'Constraints', signals: 'Signals', episodes: 'Episodes', query: 'Query', knowledge: 'Reusable knowledge', trust: 'Trust' };
+  const credentials = { brain: ['Brain token', 'NEURONS_BRAIN_TOKEN'], admin: ['Admin token', 'NEURONS_ADMIN_TOKEN'], connector: ['Connector token', 'NEURONS_CONNECTOR_TOKEN'], verifier: ['Verifier token', 'NEURONS_VERIFIER_TOKEN'], none: ['No token', null] };
   const templates = {
     OpenEpisode: { kind: 'test', context: {} }, RecordInput: { kind: 'context', data: {}, mentions: [] },
     SuggestInput: { need: 'item', for: 'source:example', candidates: [{ item: 'item:example', prior: 1 }] },
@@ -151,19 +152,19 @@ export function createExplorer(ui) {
     return element('section', { class: 'operation-input' },
       element('label', { for: 'operation-select' }, 'Operation'), element('select', { id: 'operation-select', disabled: ui.busy(), onchange: event => choose(catalog.find(item => item.id === event.target.value), scope) }, Object.entries(groups).map(([group, label]) => element('optgroup', { label }, options.filter(item => item.group === group).map(item => element('option', { value: item.id, selected: item.id === operation.id }, `${item.method} ${item.summary}`))))),
       element('code', { class: 'request-route' }, `${operation.method} ${operation.path}`),
-      element('div', { class: 'operation-flags' }, badge(operation.auth === 'admin' ? 'Admin token' : 'Brain token'), operation.keyed && badge('Idempotency-Key'), operation.method === 'PUT' && badge('Replaces', 'warn'), operation.method === 'DELETE' && badge('Deletes', 'error')),
+      element('div', { class: 'operation-flags' }, badge(credentials[operation.auth][0]), operation.keyed && badge('Idempotency-Key'), operation.method === 'PUT' && badge('Replaces', 'warn'), operation.method === 'DELETE' && badge('Deletes', 'error')),
       pathFields.length > 0 && element('section', { class: 'op-section' }, element('h3', {}, 'Path parameters'), pathFields.map(parameter => scalarField(`path.${parameter.name}`, draft.path[parameter.name], value => { draft.path[parameter.name] = value; }, { list: 'resource-ids' }))),
       queryFields.length > 0 && element('section', { class: 'op-section' }, element('h3', {}, 'Query parameters'), queryFields.map(parameter => scalarField(`query.${parameter.name}`, draft.query[parameter.name] ?? '', value => { draft.query[parameter.name] = value; }, { values: parameter.schema.enum ? ['', ...parameter.schema.enum] : parameter.schema.type === 'boolean' ? ['', 'true', 'false'] : undefined }))),
       operation.parameters.some(parameter => parameter.name === 'props.<key>') && scalarField('Context filters JSON', draft.extraQuery, value => { draft.extraQuery = value; }, { json: true }),
       bodyFields(operation, draft),
       operation.method === 'PUT' && operation.path.endsWith('/{id}') && button('download', 'Load existing declaration', () => run(() => loadExisting(operation, draft))),
-      element('section', { class: 'op-section' }, scalarField('Authentication', draft.auth, value => { draft.auth = value; }, { values: ['auto', 'brain', 'admin', 'none'] }),
+      element('section', { class: 'op-section' }, scalarField('Authentication', draft.auth, value => { draft.auth = value; }, { values: ['auto', 'brain', 'admin', 'connector', 'verifier', 'none'] }),
         element('label', { class: 'check' }, element('input', { type: 'checkbox', checked: draft.sendKey, disabled: ui.busy(), onchange: event => { draft.sendKey = event.target.checked; render(); } }), 'Send Idempotency-Key'),
         draft.sendKey && element('div', { class: 'key-input' }, scalarField('Idempotency-Key', draft.key, value => { draft.key = value; }), button('rotate-cw', 'Generate new idempotency key', () => { draft.key = crypto.randomUUID(); render(); }, { iconOnly: true }))),
       element('div', { class: 'editor-actions' }, button('play', 'Execute request', () => executeClick(operation, draft), { class: 'primary' }), button('download', 'Export request example', () => {
         try {
           const input = buildInput(operation, draft);
-          download('brain-request.json', { connection: ui.connection(), execute: input, method: operation.method, route: operation.path, authorization: operation.auth === 'admin' ? 'Bearer <NEURONS_ADMIN_TOKEN>' : 'Bearer <NEURONS_BRAIN_TOKEN>' });
+          download('brain-request.json', { connection: ui.connection(), execute: input, method: operation.method, route: operation.path, authorization: credentials[operation.auth][1] ? `Bearer <${credentials[operation.auth][1]}>` : null });
         } catch (error) { run(() => { throw error; }); }
       }, { iconOnly: true })),
       Object.keys(state.ids).length > 0 && element('details', { class: 'captured-ids' }, element('summary', {}, 'Returned IDs'), element('pre', {}, pretty(state.ids))),

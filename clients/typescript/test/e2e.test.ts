@@ -369,9 +369,10 @@ test("a visit end to end: a veto, a declined and a lapsed suggestion, a replayed
   assert.equal(info.open_episodes, 0);
 });
 
-test("without the right token nothing is served, and the brain token opens no admin route", async () => {
+test("without the right token nothing but health is served, and the brain token opens no admin route", async () => {
   const stranger = new BrainClient({ baseUrl, brain: "cafe", token: "not-the-token", adminToken: "nor-this", retries: 0 });
-  for (const call of [() => stranger.health(), () => stranger.openEpisode("visit"), () => stranger.episodes(),
+  assert.deepEqual(await stranger.health(), { ok: true });  // liveness needs no token
+  for (const call of [() => stranger.brainInfo(), () => stranger.openEpisode("visit"), () => stranger.episodes(),
     () => stranger.facts(), () => stranger.declareFact("drink:tea", { type: "drink" })]) {
     await assert.rejects(call(), (err: unknown) => err instanceof BrainError && err.status === 401 &&
       err.code === "unauthorized");

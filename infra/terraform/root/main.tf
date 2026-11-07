@@ -90,4 +90,6 @@ module "brain" {
   secret_recovery_window_days = var.force_destroy ? 0 : var.secret_recovery_window_days
   token_generation            = each.value.token_generation
   admin_token_generation      = each.value.admin_token_generation
+  trust_credentials           = each.value.trust_credentials
+  trust_token_generation      = each.value.trust_token_generation
 }

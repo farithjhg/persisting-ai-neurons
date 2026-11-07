@@ -53,8 +53,8 @@ run "one_writer_service_behind_its_host_rule" {
   }
 
   assert {
-    condition     = aws_lb_target_group.this[0].health_check[0].path == "/v1/health" && aws_lb_target_group.this[0].health_check[0].matcher == "401"
-    error_message = "The health check hits /v1/health and expects 401 (up, with its brain token)."
+    condition     = aws_lb_target_group.this[0].health_check[0].path == "/v1/brains/tutor" && aws_lb_target_group.this[0].health_check[0].matcher == "401"
+    error_message = "The health check reads the brain's status without a token and expects 401 (up, with its brain token): /v1/health answers 200 without one."
   }
 
   assert {
@@ -83,13 +83,13 @@ run "one_writer_service_behind_its_host_rule" {
   }
 
   assert {
-    condition     = sort([for s in jsondecode(aws_ecs_task_definition.this.container_definitions)[0].secrets : s.name]) == tolist(["NEURONS_ADMIN_TOKEN", "NEURONS_BRAIN_TOKEN"])
-    error_message = "The container gets exactly the two tokens as secrets."
+    condition     = sort([for s in jsondecode(aws_ecs_task_definition.this.container_definitions)[0].secrets : s.name]) == tolist(["NEURONS_ADMIN_TOKEN", "NEURONS_BRAIN_TOKEN", "NEURONS_CONNECTOR_TOKEN", "NEURONS_REPORT_KEY", "NEURONS_VERIFIER_TOKEN"])
+    error_message = "The container gets the two tokens and the three trust credentials as secrets."
   }
 
   assert {
-    condition     = toset([for s in jsondecode(aws_ecs_task_definition.this.container_definitions)[0].secrets : s.valueFrom]) == toset([aws_secretsmanager_secret.brain.arn, aws_secretsmanager_secret.admin[0].arn])
-    error_message = "The secrets come from this brain's two Secrets Manager secrets."
+    condition     = toset([for s in jsondecode(aws_ecs_task_definition.this.container_definitions)[0].secrets : s.valueFrom]) == toset(concat([aws_secretsmanager_secret.brain.arn, aws_secretsmanager_secret.admin[0].arn], [for s in aws_secretsmanager_secret.trust : s.arn]))
+    error_message = "The secrets come from this brain's own Secrets Manager secrets."
   }
 
   assert {
@@ -149,8 +149,18 @@ run "one_writer_service_behind_its_host_rule" {
   }
 
   assert {
-    condition     = toset(one([for s in jsondecode(aws_iam_role_policy.execution.policy).Statement : s.Resource if s.Sid == "Tokens"])) == toset([aws_secretsmanager_secret.brain.arn, aws_secretsmanager_secret.admin[0].arn])
-    error_message = "The execution role reads only this brain's two secrets."
+    condition     = toset(one([for s in jsondecode(aws_iam_role_policy.execution.policy).Statement : s.Resource if s.Sid == "Tokens"])) == toset(concat([aws_secretsmanager_secret.brain.arn, aws_secretsmanager_secret.admin[0].arn], [for s in aws_secretsmanager_secret.trust : s.arn]))
+    error_message = "The execution role reads only this brain's own secrets."
+  }
+
+  assert {
+    condition = (
+      aws_secretsmanager_secret.trust["connector"].name == "neurons-prod/tutor/connector-token" &&
+      aws_secretsmanager_secret.trust["verifier"].name == "neurons-prod/tutor/verifier-token" &&
+      aws_secretsmanager_secret.trust["report"].name == "neurons-prod/tutor/report-key" &&
+      random_password.trust["report"].length == 64 && random_password.trust["connector"].length == 48
+    )
+    error_message = "Each brain has its own connector token, verifier token and 64-character report key."
   }
 }
 
@@ -194,8 +204,8 @@ run "consult_brain_serves_only_the_consult_edge" {
   }
 
   assert {
-    condition     = length(aws_secretsmanager_secret.admin) == 0 && length(random_password.admin) == 0 && output.admin_token_secret_arn == null
-    error_message = "A consult brain has no admin token."
+    condition     = length(aws_secretsmanager_secret.admin) == 0 && length(random_password.admin) == 0 && output.admin_token_secret_arn == null && length(aws_secretsmanager_secret.trust) == 0
+    error_message = "A consult brain has no admin token and no trust credentials."
   }
 
   assert {
@@ -357,13 +367,30 @@ run "console_brain_is_private_and_reached_through_ecs_exec" {
         { name = "CONSOLE_BRAIN_NAME", value = "lab" },
         { name = "CONSOLE_BRAIN_URL", value = "http://127.0.0.1:8000" },
       ] &&
-      sort([for s in jsondecode(aws_ecs_task_definition.this.container_definitions)[1].secrets : s.name]) == tolist(["NEURONS_ADMIN_TOKEN", "NEURONS_BRAIN_TOKEN"])
+      sort([for s in jsondecode(aws_ecs_task_definition.this.container_definitions)[1].secrets : s.name]) == tolist(["NEURONS_ADMIN_TOKEN", "NEURONS_BRAIN_TOKEN", "NEURONS_CONNECTOR_TOKEN", "NEURONS_VERIFIER_TOKEN"])
     )
-    error_message = "The console runs next to it, pointed at the brain on localhost, with the brain's two tokens."
+    error_message = "The console runs next to it, pointed at the brain on localhost, with every credential but the report key."
   }
 
   assert {
     condition     = one([for s in jsondecode(aws_iam_role_policy.task.policy).Statement : s.Action if s.Sid == "EcsExec"]) == ["ssmmessages:CreateControlChannel", "ssmmessages:CreateDataChannel", "ssmmessages:OpenControlChannel", "ssmmessages:OpenDataChannel"]
     error_message = "The task role holds only the SSM channels ECS Exec needs, on top of its own mount."
+  }
+}
+
+run "trust_credentials_can_be_turned_off" {
+  command = plan
+
+  module {
+    source = "../modules/brain_service"
+  }
+
+  variables {
+    trust_credentials = false
+  }
+
+  assert {
+    condition     = length(aws_secretsmanager_secret.trust) == 0 && sort([for s in jsondecode(aws_ecs_task_definition.this.container_definitions)[0].secrets : s.name]) == tolist(["NEURONS_ADMIN_TOKEN", "NEURONS_BRAIN_TOKEN"])
+    error_message = "Without trust credentials the server gets only its two tokens."
   }
 }

@@ -3,18 +3,14 @@
   "info": {
     "title": "Neurons Brain Server",
     "version": "0.3.0",
-    "description": "Existing HTTP API. One process hosts one Brain. Request bodies are limited to 64 KB. Admin PUT replaces declarations; admin writes reject Idempotency-Key. Constraints other than path absent/path_hits_record are stored but not enforced. Responses are extensible."
+    "description": "Existing HTTP API. One process hosts one Brain. Request bodies are limited to 64 KB. Admin PUT replaces declarations; admin writes reject Idempotency-Key. Constraints other than path absent/path_hits_record are stored but not enforced. GET /v1/health needs no token. Trust (policy trust/1) takes event ids instead of Idempotency-Key; independent evidence has its own credentials. Responses are extensible."
   },
   "paths": {
     "/v1/health": {
       "get": {
-        "summary": "Check liveness",
+        "summary": "Check liveness (no token needed)",
         "operationId": "get__v1_health",
-        "security": [
-          {
-            "BrainToken": []
-          }
-        ],
+        "security": [],
         "parameters": [],
         "responses": {
           "200": {
@@ -682,6 +678,121 @@
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/brains/{brain}/episodes/{episode}/advance": {
+      "post": {
+        "summary": "Advance episode to its next task (or to_task)",
+        "operationId": "post__v1_brains_brain_episodes_episode_advance",
+        "security": [
+          {
+            "BrainToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "brain",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "episode",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Episode"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error: bad_request, unauthorized, forbidden, not_found, timeout, conflict, vetoed, too_large, unknown_neuron, bad_prior, internal or busy. See the server guide for the full code table.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdvanceInput"
+              }
+            }
+          }
+        },
+        "description": "Needs a current task or a unique root task neuron; 400 otherwise."
+      }
+    },
+    "/v1/brains/{brain}/query": {
+      "post": {
+        "summary": "Query the graph (read-only)",
+        "operationId": "post__v1_brains_brain_query",
+        "security": [
+          {
+            "BrainToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "brain",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error: bad_request, unauthorized, forbidden, not_found, timeout, conflict, vetoed, too_large, unknown_neuron, bad_prior, internal or busy. See the server guide for the full code table.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QueryInput"
               }
             }
           }
@@ -1753,6 +1864,535 @@
           }
         }
       }
+    },
+    "/v1/brains/{brain}/trust/capture": {
+      "post": {
+        "summary": "Capture an answer as a claim (never trusted by being captured)",
+        "operationId": "post__v1_brains_brain_trust_capture",
+        "security": [
+          {
+            "BrainToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "brain",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrustClaimView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error: bad_request, unauthorized, forbidden, not_found, timeout, conflict, vetoed, too_large, unknown_neuron, bad_prior, internal or busy. See the server guide for the full code table.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrustCaptureInput"
+              }
+            }
+          }
+        },
+        "description": "Trust policy trust/1. Every write carries an event_id, so a retry is replayed, never applied twice; Idempotency-Key is rejected. Personal data (email, phone, card numbers) is refused with 422 personal_data. The Brain token submits E0 and E4 only, with weight at most 0.25 unless the request is a signed report (the explorer does not sign)."
+      }
+    },
+    "/v1/brains/{brain}/trust/evidence": {
+      "post": {
+        "summary": "Add same-model verification (E0) or a customer outcome (E4)",
+        "operationId": "post__v1_brains_brain_trust_evidence",
+        "security": [
+          {
+            "BrainToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "brain",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrustClaimView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error: bad_request, unauthorized, forbidden, not_found, timeout, conflict, vetoed, too_large, unknown_neuron, bad_prior, internal or busy. See the server guide for the full code table.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrustEvidenceInput"
+              }
+            }
+          }
+        },
+        "description": "Trust policy trust/1. Every write carries an event_id, so a retry is replayed, never applied twice; Idempotency-Key is rejected. Personal data (email, phone, card numbers) is refused with 422 personal_data. The Brain token submits E0 and E4 only, with weight at most 0.25 unless the request is a signed report (the explorer does not sign)."
+      }
+    },
+    "/v1/brains/{brain}/trust/answer": {
+      "post": {
+        "summary": "Resolve before calling a model: trusted, provisional, clarify, miss, unknown or refused",
+        "operationId": "post__v1_brains_brain_trust_answer",
+        "security": [
+          {
+            "BrainToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "brain",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrustAnswer"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error: bad_request, unauthorized, forbidden, not_found, timeout, conflict, vetoed, too_large, unknown_neuron, bad_prior, internal or busy. See the server guide for the full code table.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrustAnswerInput"
+              }
+            }
+          }
+        },
+        "description": "Trust policy trust/1. Every write carries an event_id, so a retry is replayed, never applied twice; Idempotency-Key is rejected. Personal data (email, phone, card numbers) is refused with 422 personal_data. The Brain token submits E0 and E4 only, with weight at most 0.25 unless the request is a signed report (the explorer does not sign)."
+      }
+    },
+    "/v1/brains/{brain}/trust/claim": {
+      "post": {
+        "summary": "Read a claim and the evidence that would advance it",
+        "operationId": "post__v1_brains_brain_trust_claim",
+        "security": [
+          {
+            "BrainToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "brain",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrustClaimView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error: bad_request, unauthorized, forbidden, not_found, timeout, conflict, vetoed, too_large, unknown_neuron, bad_prior, internal or busy. See the server guide for the full code table.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrustClaimInput"
+              }
+            }
+          }
+        },
+        "description": "Trust policy trust/1. Every write carries an event_id, so a retry is replayed, never applied twice; Idempotency-Key is rejected. Personal data (email, phone, card numbers) is refused with 422 personal_data. The Brain token submits E0 and E4 only, with weight at most 0.25 unless the request is a signed report (the explorer does not sign)."
+      }
+    },
+    "/v1/brains/{brain}/trust/stats": {
+      "get": {
+        "summary": "Trust statistics: keys, documents, claim states, promotions, answers",
+        "operationId": "get__v1_brains_brain_trust_stats",
+        "security": [
+          {
+            "BrainToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "brain",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrustStats"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error: bad_request, unauthorized, forbidden, not_found, timeout, conflict, vetoed, too_large, unknown_neuron, bad_prior, internal or busy. See the server guide for the full code table.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/brains/{brain}/admin/trust/keys": {
+      "post": {
+        "summary": "Declare or revise a catalogue key",
+        "operationId": "post__v1_brains_brain_admin_trust_keys",
+        "security": [
+          {
+            "AdminToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "brain",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrustDeclared"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error: bad_request, unauthorized, forbidden, not_found, timeout, conflict, vetoed, too_large, unknown_neuron, bad_prior, internal or busy. See the server guide for the full code table.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrustKeyInput"
+              }
+            }
+          }
+        },
+        "description": "Trust policy trust/1. Every write carries an event_id, so a retry is replayed, never applied twice; Idempotency-Key is rejected. Personal data (email, phone, card numbers) is refused with 422 personal_data. The Brain token submits E0 and E4 only, with weight at most 0.25 unless the request is a signed report (the explorer does not sign)."
+      }
+    },
+    "/v1/brains/{brain}/admin/trust/documents": {
+      "post": {
+        "summary": "Store a document for grounding (E1)",
+        "operationId": "post__v1_brains_brain_admin_trust_documents",
+        "security": [
+          {
+            "AdminToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "brain",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrustGrounded"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error: bad_request, unauthorized, forbidden, not_found, timeout, conflict, vetoed, too_large, unknown_neuron, bad_prior, internal or busy. See the server guide for the full code table.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrustDocumentInput"
+              }
+            }
+          }
+        },
+        "description": "Trust policy trust/1. Every write carries an event_id, so a retry is replayed, never applied twice; Idempotency-Key is rejected. Personal data (email, phone, card numbers) is refused with 422 personal_data. The Brain token submits E0 and E4 only, with weight at most 0.25 unless the request is a signed report (the explorer does not sign)."
+      }
+    },
+    "/v1/brains/{brain}/admin/trust/evidence": {
+      "post": {
+        "summary": "Any evidence kind, including the E5 review",
+        "operationId": "post__v1_brains_brain_admin_trust_evidence",
+        "security": [
+          {
+            "AdminToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "brain",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrustClaimView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error: bad_request, unauthorized, forbidden, not_found, timeout, conflict, vetoed, too_large, unknown_neuron, bad_prior, internal or busy. See the server guide for the full code table.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrustEvidenceInput"
+              }
+            }
+          }
+        },
+        "description": "Trust policy trust/1. Every write carries an event_id, so a retry is replayed, never applied twice; Idempotency-Key is rejected. Personal data (email, phone, card numbers) is refused with 422 personal_data. The Brain token submits E0 and E4 only, with weight at most 0.25 unless the request is a signed report (the explorer does not sign)."
+      }
+    },
+    "/v1/brains/{brain}/trust/connector/evidence": {
+      "post": {
+        "summary": "Source-of-record read (E2)",
+        "operationId": "post__v1_brains_brain_trust_connector_evidence",
+        "security": [
+          {
+            "ConnectorToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "brain",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrustClaimView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error: bad_request, unauthorized, forbidden, not_found, timeout, conflict, vetoed, too_large, unknown_neuron, bad_prior, internal or busy. See the server guide for the full code table.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrustEvidenceInput"
+              }
+            }
+          }
+        },
+        "description": "Trust policy trust/1. Every write carries an event_id, so a retry is replayed, never applied twice; Idempotency-Key is rejected. Personal data (email, phone, card numbers) is refused with 422 personal_data. The Brain token submits E0 and E4 only, with weight at most 0.25 unless the request is a signed report (the explorer does not sign). The key must name the connector."
+      }
+    },
+    "/v1/brains/{brain}/trust/verifier/evidence": {
+      "post": {
+        "summary": "Grounding (E1) or cross-family verification (E3)",
+        "operationId": "post__v1_brains_brain_trust_verifier_evidence",
+        "security": [
+          {
+            "VerifierToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "brain",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrustClaimView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error: bad_request, unauthorized, forbidden, not_found, timeout, conflict, vetoed, too_large, unknown_neuron, bad_prior, internal or busy. See the server guide for the full code table.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrustEvidenceInput"
+              }
+            }
+          }
+        },
+        "description": "Trust policy trust/1. Every write carries an event_id, so a retry is replayed, never applied twice; Idempotency-Key is rejected. Personal data (email, phone, card numbers) is refused with 422 personal_data. The Brain token submits E0 and E4 only, with weight at most 0.25 unless the request is a signed report (the explorer does not sign)."
+      }
     }
   },
   "components": {
@@ -1766,6 +2406,16 @@
         "type": "http",
         "scheme": "bearer",
         "description": "NEURONS_ADMIN_TOKEN; distinct from the Brain token"
+      },
+      "ConnectorToken": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "NEURONS_CONNECTOR_TOKEN; source-of-record reads (E2) only"
+      },
+      "VerifierToken": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "NEURONS_VERIFIER_TOKEN; grounding and verification (E1, E3) only"
       }
     },
     "schemas": {
@@ -3328,6 +3978,25 @@
             "type": "number",
             "minimum": 0.5,
             "maximum": 1
+          },
+          "trust": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "key",
+              "field"
+            ],
+            "description": "Optional: record answers in the trust layer under this catalogue key, with the source fact's id as the value of field.",
+            "properties": {
+              "key": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$"
+              },
+              "field": {
+                "type": "string",
+                "pattern": "^[a-z_][a-z0-9_]{0,63}$"
+              }
+            }
           }
         }
       },
@@ -3502,6 +4171,16 @@
           "error": {
             "type": "object",
             "additionalProperties": true
+          },
+          "trust": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TurnTrust"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -5645,6 +6324,8 @@
               "auto",
               "brain",
               "admin",
+              "connector",
+              "verifier",
               "none"
             ]
           },
@@ -5840,6 +6521,614 @@
         },
         "required": [
           "operations"
+        ],
+        "additionalProperties": true
+      },
+      "QueryInput": {
+        "type": "object",
+        "properties": {
+          "start": {},
+          "traverse": {},
+          "select": {},
+          "limit": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "QueryResult": {
+        "type": "object",
+        "properties": {
+          "select": {
+            "type": "string"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
+          "count": {
+            "type": "number"
+          },
+          "total": {
+            "type": "number"
+          }
+        },
+        "required": [],
+        "additionalProperties": true
+      },
+      "AdvanceInput": {
+        "type": "object",
+        "properties": {
+          "to_task": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "TrustCaptureInput": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "conditions": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                }
+              ]
+            }
+          },
+          "answer": {},
+          "origin": {
+            "type": "string",
+            "enum": [
+              "model",
+              "seed",
+              "connector"
+            ]
+          },
+          "subject": {
+            "type": "string"
+          },
+          "event_id": {
+            "type": "string"
+          },
+          "weight": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "key",
+          "conditions",
+          "answer",
+          "origin",
+          "subject",
+          "event_id"
+        ],
+        "additionalProperties": false
+      },
+      "TrustEvidenceInput": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "E0",
+              "E1",
+              "E2",
+              "E3",
+              "E4",
+              "E5"
+            ]
+          },
+          "event_id": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "verdict": {
+            "type": "string",
+            "enum": [
+              "pass",
+              "fail",
+              "unsure"
+            ]
+          },
+          "document": {
+            "type": "string"
+          },
+          "quote": {
+            "type": "string"
+          },
+          "conditions": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "answer": {},
+          "connector": {
+            "type": "string"
+          },
+          "value": {},
+          "generator": {
+            "type": "string"
+          },
+          "verifier": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "accept",
+              "reject",
+              "reopen",
+              "escalate",
+              "correct"
+            ]
+          },
+          "weight": {
+            "type": "number"
+          },
+          "decision": {
+            "type": "string",
+            "enum": [
+              "approve",
+              "reject"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "event_id",
+          "subject"
+        ],
+        "additionalProperties": false
+      },
+      "TrustAnswerInput": {
+        "type": "object",
+        "properties": {
+          "subject": {
+            "type": "string"
+          },
+          "question": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "context": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "episode": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject"
+        ],
+        "additionalProperties": false
+      },
+      "TrustClaimInput": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "subject"
+        ],
+        "additionalProperties": false
+      },
+      "TrustKeyInput": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "risk": {
+            "type": "string",
+            "enum": [
+              "low",
+              "medium",
+              "grants",
+              "high"
+            ]
+          },
+          "grants": {
+            "type": "boolean"
+          },
+          "connector": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "tenant",
+              "subject"
+            ]
+          },
+          "patterns": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "template": {
+            "type": "string"
+          },
+          "ttl_days": {
+            "type": "number"
+          },
+          "constraints": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "item": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "fields",
+          "risk"
+        ],
+        "additionalProperties": false
+      },
+      "TrustDocumentInput": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "source_of_record": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "revision",
+          "text"
+        ],
+        "additionalProperties": false
+      },
+      "TrustClaimView": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "conditions": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "answer": {},
+          "origin": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "observed",
+              "provisional",
+              "trusted",
+              "stale",
+              "withdrawn",
+              "review"
+            ]
+          },
+          "basis": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "next": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "key",
+          "state",
+          "next"
+        ],
+        "additionalProperties": true
+      },
+      "TrustAnswer": {
+        "type": "object",
+        "properties": {
+          "decision": {
+            "type": "string",
+            "enum": [
+              "trusted",
+              "provisional",
+              "clarify",
+              "miss",
+              "unknown",
+              "refused"
+            ]
+          },
+          "key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "claim": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TrustClaimView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "missing": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "decision"
+        ],
+        "additionalProperties": true
+      },
+      "TrustStats": {
+        "type": "object",
+        "properties": {
+          "policy": {
+            "type": "string"
+          },
+          "keys": {
+            "type": "number"
+          },
+          "documents": {
+            "type": "number"
+          },
+          "claims": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "number"
+            }
+          },
+          "promotions": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "number"
+            }
+          },
+          "answers": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "number"
+            }
+          }
+        },
+        "required": [
+          "policy",
+          "keys",
+          "documents",
+          "claims",
+          "promotions",
+          "answers"
+        ],
+        "additionalProperties": true
+      },
+      "TrustDeclared": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "number"
+          },
+          "replayed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "key",
+          "revision",
+          "replayed"
+        ],
+        "additionalProperties": true
+      },
+      "TrustGrounded": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "replayed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "revision",
+          "replayed"
+        ],
+        "additionalProperties": true
+      },
+      "TrustProfile": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$"
+          },
+          "field": {
+            "type": "string",
+            "pattern": "^[a-z_][a-z0-9_]{0,63}$"
+          }
+        },
+        "required": [
+          "key",
+          "field"
+        ],
+        "additionalProperties": false
+      },
+      "TurnTrust": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "decision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "served": {
+            "type": "boolean"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "claim": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TrustClaimView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "key",
+          "decision",
+          "served",
+          "claim",
+          "error"
         ],
         "additionalProperties": true
       }

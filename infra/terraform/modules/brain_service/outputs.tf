@@ -27,3 +27,8 @@ output "target_group_arn" {
   description = "ARN of the brain's target group."
   value       = one(aws_lb_target_group.this[*].arn)
 }
+
+output "trust_secret_arns" {
+  description = "Secrets Manager ARNs of the trust credentials (connector, verifier, report), empty without them."
+  value       = { for name, secret in aws_secretsmanager_secret.trust : name => secret.arn }
+}

@@ -4,10 +4,10 @@ import SwaggerParser from '@apidevtools/swagger-parser';
 import { brainOpenApi, adapterOpenApi, assertSchema } from '../contracts.mjs';
 import { defaultProfile } from '../chat.mjs';
 
-test('published OpenAPI documents validate and cover all 29 Brain operations', async () => {
+test('published OpenAPI documents validate and cover all 41 Brain operations', async () => {
   await SwaggerParser.validate(structuredClone(brainOpenApi));
   await SwaggerParser.validate(structuredClone(adapterOpenApi));
-  assert.equal(Object.values(brainOpenApi.paths).reduce((count, path) => count + Object.keys(path).length, 0), 29);
+  assert.equal(Object.values(brainOpenApi.paths).reduce((count, path) => count + Object.keys(path).length, 0), 41);
   for (const [operation, admin] of [['observe', false], ['resolve', false], ['feedback', false], ['publish', true], ['revoke', true]]) {
     const route = brainOpenApi.paths[`/v1/brains/{brain}/${admin ? 'admin/' : ''}knowledge/${operation}`].post;
     assert.deepEqual(route.security, [{ [admin ? 'AdminToken' : 'BrainToken']: [] }]);

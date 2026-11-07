@@ -2,10 +2,17 @@ import { randomUUID } from 'node:crypto';
 import { brainOpenApi, assertSchema } from './contracts.mjs';
 import { InputError } from './seed.mjs';
 
+// The credential each route takes; GET /v1/health takes none.
+const authOf = security => {
+  const scheme = Object.keys(security[0] ?? {})[0];
+  return { AdminToken: 'admin', ConnectorToken: 'connector', VerifierToken: 'verifier', BrainToken: 'brain' }[scheme] ?? 'none';
+};
+const tokenOf = (connection, auth) => ({ brain: connection.token, admin: connection.adminToken, connector: connection.connectorToken, verifier: connection.verifierToken })[auth];
+
 export const operations = Object.entries(brainOpenApi.paths).flatMap(([path, methods]) => Object.entries(methods).map(([method, operation]) => ({
   id: operation.operationId, method: method.toUpperCase(), path, summary: operation.summary,
-  group: path.includes('/knowledge/') ? 'knowledge' : path.includes('/synapses/') ? 'relationships' : path.includes('/admin/facts') ? 'facts' : path.includes('/constraints') ? 'constraints' : path.includes('/signals') ? 'signals' : path.includes('/episodes') ? 'episodes' : 'connection',
-  auth: operation.security[0].AdminToken ? 'admin' : 'brain', parameters: operation.parameters,
+  group: path.includes('/trust/') ? 'trust' : path.endsWith('/query') ? 'query' : path.includes('/knowledge/') ? 'knowledge' : path.includes('/synapses/') ? 'relationships' : path.includes('/admin/facts') ? 'facts' : path.includes('/constraints') ? 'constraints' : path.includes('/signals') ? 'signals' : path.includes('/episodes') ? 'episodes' : 'connection',
+  auth: authOf(operation.security), parameters: operation.parameters,
   body_schema: operation.requestBody?.content['application/json'].schema ?? null,
   keyed: operation.parameters.some(parameter => parameter.name === 'Idempotency-Key'),
 })));
@@ -44,7 +51,9 @@ export function prepareOperation(connection, input) {
 export async function executeOperation(connection, input, transport = fetch) {
   const prepared = prepareOperation(connection, input);
   const { operation, auth, url, path, headers, body } = prepared;
-  const credentials = auth === 'none' ? {} : { Authorization: `Bearer ${auth === 'admin' ? connection.adminToken : connection.token}` };
+  // A credential the connection does not hold is simply not sent: the Brain answers 401/403 as it would to anyone.
+  const token = auth === 'none' ? undefined : tokenOf(connection, auth);
+  const credentials = token ? { Authorization: `Bearer ${token}` } : {};
   const result = {
     id: randomUUID(), brain_id: connection.id, operation_id: operation.id, at: new Date().toISOString(),
     request: { method: operation.method, url, path, auth, headers, body: body ?? null },

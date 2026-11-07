@@ -84,7 +84,8 @@ variable "brains" {
     The brains to serve, one ECS service, one EFS access point, one pair of tokens and one host name each, keyed by the
     brain's name (a DNS label: lowercase letters, digits, '-'). priority is the brain's ALB listener rule priority:
     unique and never changed once set. cpu/memory are a Fargate size. Bump token_generation or admin_token_generation
-    to rotate that token. kind "consult" serves the waiter consult edge (/consult) from the consult image instead of
+    to rotate that token. Episode and console brains also get the trust layer's connector token, verifier token and
+    report key (trust_credentials, rotated together with trust_token_generation). kind "consult" serves the waiter consult edge (/consult) from the consult image instead of
     the episode API, with one consult token; menu is then the path of its menu JSON on this machine (relative to
     infra/terraform/root), uploaded to a private S3 bucket and copied onto the brain's volume at start, never put in
     an image. kind "console" runs the Brain Console (Dockerfile.console) next to its own episode server, privately:
@@ -93,6 +94,8 @@ variable "brains" {
   type = map(object({
     priority               = number
     kind                   = optional(string, "episode")
+    trust_credentials      = optional(bool, true)
+    trust_token_generation = optional(number, 1)
     menu                   = optional(string)
     cpu                    = optional(number, 256)
     memory                 = optional(number, 512)
@@ -152,7 +155,7 @@ variable "brains" {
   }
 
   validation {
-    condition     = alltrue([for b in values(var.brains) : b.token_generation >= 1 && b.admin_token_generation >= 1])
+    condition     = alltrue([for b in values(var.brains) : b.token_generation >= 1 && b.admin_token_generation >= 1 && b.trust_token_generation >= 1])
     error_message = "token_generation and admin_token_generation must be 1 or more."
   }
 }

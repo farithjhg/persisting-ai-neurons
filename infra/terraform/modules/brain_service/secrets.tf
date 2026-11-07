@@ -79,3 +79,52 @@ moved {
   from = aws_secretsmanager_secret_version.admin
   to   = aws_secretsmanager_secret_version.admin[0]
 }
+
+# The trust layer's independent credentials. The connector token submits source-of-record reads (E2), the verifier
+# token grounding and cross-family verification (E1, E3); the report key (64 characters, at least the 32 bytes the
+# server needs) verifies signed reports, the only way a caller's outcome weighs more than 0.25. Without them those
+# routes answer 403 to everyone. Bump trust_token_generation to rotate all three.
+locals {
+  trust_env = {
+    connector = "NEURONS_CONNECTOR_TOKEN"
+    verifier  = "NEURONS_VERIFIER_TOKEN"
+    report    = "NEURONS_REPORT_KEY"
+  }
+  trust_lengths = { connector = 48, verifier = 48, report = 64 }
+}
+
+resource "random_password" "trust" {
+  for_each = local.trust ? local.trust_lengths : {}
+
+  length  = each.value
+  special = false
+
+  keepers = {
+    generation = var.trust_token_generation
+  }
+}
+
+resource "aws_secretsmanager_secret" "trust" {
+  for_each = random_password.trust
+
+  name                    = "${var.name_prefix}/${var.name}/${each.key}-${each.key == "report" ? "key" : "token"}"
+  description             = "${local.trust_env[each.key]} of the ${var.name} brain (trust layer)."
+  recovery_window_in_days = var.secret_recovery_window_days
+
+  tags = { brain = var.name }
+}
+
+resource "aws_secretsmanager_secret_version" "trust" {
+  for_each = random_password.trust
+
+  secret_id     = aws_secretsmanager_secret.trust[each.key].id
+  secret_string = each.value.result
+
+  lifecycle {
+    # The server refuses to start when two credentials are equal.
+    precondition {
+      condition     = !contains(concat([random_password.brain.result], random_password.admin[*].result), each.value.result)
+      error_message = "A trust credential equals the brain or admin token: bump trust_token_generation."
+    }
+  }
+}

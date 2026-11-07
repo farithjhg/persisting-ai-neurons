@@ -194,3 +194,15 @@ variable "admin_token_generation" {
   type        = number
   default     = 1
 }
+
+variable "trust_credentials" {
+  description = "Give an episode or console brain the trust layer's connector token, verifier token and report key (ignored for consult)."
+  type        = bool
+  default     = true
+}
+
+variable "trust_token_generation" {
+  description = "Generation of the trust credentials; changing it creates new ones and redeploys."
+  type        = number
+  default     = 1
+}

@@ -16,6 +16,11 @@ output "admin_token_secret_arns" {
   value       = { for name, b in module.brain : name => b.admin_token_secret_arn }
 }
 
+output "trust_secret_arns" {
+  description = "Secrets Manager ARNs of each brain's trust credentials: connector (NEURONS_CONNECTOR_TOKEN, E2), verifier (NEURONS_VERIFIER_TOKEN, E1/E3) and report (NEURONS_REPORT_KEY, signed reports)."
+  value       = { for name, b in module.brain : name => b.trust_secret_arns }
+}
+
 output "ecr_repository_url" {
   description = "URL of the server image repository (podman push <url>:<tag>)."
   value       = aws_ecr_repository.server.repository_url

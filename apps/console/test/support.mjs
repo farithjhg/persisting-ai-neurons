@@ -28,7 +28,9 @@ export async function fixture({ demoModel = null, realDemoRuntime = false, clien
   const waiterDirectory = mkdtempSync(join(tmpdir(), 'neurons-waiter-'));
   const token = randomUUID();
   const adminToken = randomUUID();
-  const child = spawn(python, ['-u', '-m', 'neurons.server', '--brain', directory, '--name', 'test', '--port', '0'], { cwd: repo, env: { ...process.env, NEURONS_BRAIN_TOKEN: token, NEURONS_ADMIN_TOKEN: adminToken }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const connectorToken = randomUUID();
+  const verifierToken = randomUUID();
+  const child = spawn(python, ['-u', '-m', 'neurons.server', '--brain', directory, '--name', 'test', '--port', '0'], { cwd: repo, env: { ...process.env, NEURONS_BRAIN_TOKEN: token, NEURONS_ADMIN_TOKEN: adminToken, NEURONS_CONNECTOR_TOKEN: connectorToken, NEURONS_VERIFIER_TOKEN: verifierToken }, stdio: ['ignore', 'pipe', 'pipe'] });
   const waiterChild = demoModel && !realDemoRuntime ? spawn(python, ['-u', '-m', 'neurons.server', '--brain', waiterDirectory, '--name', 'waiter-demo', '--port', '0'], { cwd: repo, env: { ...process.env, NEURONS_BRAIN_TOKEN: token, NEURONS_ADMIN_TOKEN: adminToken }, stdio: ['ignore', 'pipe', 'pipe'] }) : null;
   let server;
   let demoRuntime;
@@ -39,7 +41,7 @@ export async function fixture({ demoModel = null, realDemoRuntime = false, clien
     if (failure) throw failure.reason;
     const listening = readiness[0].value;
     const waiterListening = waiterChild ? readiness[1].value : listening;
-    const connection = { id: 'test', label: 'Test Brain', brain: 'test', base_url: listening, token, adminToken };
+    const connection = { id: 'test', label: 'Test Brain', brain: 'test', base_url: listening, token, adminToken, connectorToken, verifierToken };
     const supportDemo = { ...connection, id: 'support-demo', label: 'E-commerce & Support Brain', use_case: 'support' };
     const waiterDemo = { id: 'waiter-demo', label: 'Virtual Waiter Brain', use_case: 'waiter', brain: 'waiter-demo', base_url: waiterListening, token, adminToken };
     demoRuntime = realDemoRuntime ? await createDemoRuntime() : demoModel ? {

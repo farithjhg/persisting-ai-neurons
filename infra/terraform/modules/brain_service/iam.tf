@@ -57,7 +57,7 @@ resource "aws_iam_role_policy" "execution" {
         Sid      = "Tokens"
         Effect   = "Allow"
         Action   = "secretsmanager:GetSecretValue"
-        Resource = concat([aws_secretsmanager_secret.brain.arn], aws_secretsmanager_secret.admin[*].arn)
+        Resource = concat([aws_secretsmanager_secret.brain.arn], aws_secretsmanager_secret.admin[*].arn, [for secret in aws_secretsmanager_secret.trust : secret.arn])
       },
     ]
   })
