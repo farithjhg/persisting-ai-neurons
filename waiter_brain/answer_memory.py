@@ -163,6 +163,7 @@ class AnswerMemory:
         self._lock = threading.Lock()
         self._answers = {}      # key -> the live entry
         self._withdrawn = {}    # key -> withdrawn entries, oldest first
+        self._events = {}       # key -> {event_id: (verdict, entry)}, across every entry learned under the key
         self.totals = {"confirmed": 0, "wrong": 0, "audits": 0, "audit_disagreements": 0, "withdrawn": 0}
         if path and os.path.exists(path):
             with open(path, encoding="utf-8") as fh:
@@ -174,7 +175,8 @@ class AnswerMemory:
                         rec = json.loads(line)
                     except json.JSONDecodeError:
                         continue  # a torn last line from a crash: skip it, the rest is intact
-                    self._apply(rec)
+                    if isinstance(rec, dict):
+                        self._apply(rec)
 
     def __len__(self):
         return len(self._answers)
@@ -215,30 +217,29 @@ class AnswerMemory:
             self._apply(rec)
 
     def outcome(self, key, event_id, verdict, source):
-        """Record whether the live answer under ``key`` was right; idempotent on ``event_id``.
+        """Record whether the live answer under ``key`` was right; idempotent on ``(key, event_id)``.
 
-        Returns the entry's counters and state with ``replayed``; retrying the outcome that withdrew the answer is a
-        replay too. Raises ``ValueError`` for bad input, ``KeyError`` when no live answer has this key (never
-        learned, forgotten or withdrawn) and :class:`OutcomeConflict` when ``event_id`` was already reported with
-        another verdict."""
+        Returns the entry's counters and state with ``replayed``. An ``event_id`` already reported under this key is
+        a replay of the entry it was reported for, even when that entry was withdrawn or replaced since. Raises
+        ``ValueError`` for bad input, ``KeyError`` when no live answer has this key (never learned, forgotten or
+        withdrawn) and :class:`OutcomeConflict` when ``event_id`` was already reported with another verdict."""
         if not isinstance(event_id, str) or not event_id.strip() or len(event_id) > MAX_EVENT_ID_CHARS:
             raise ValueError(f"'event_id' must be a non-blank string of at most {MAX_EVENT_ID_CHARS} characters")
         if verdict not in VERDICTS:
             raise ValueError(f"'verdict' must be one of {', '.join(VERDICTS)}")
         if source not in SOURCES:
             raise ValueError(f"'source' must be one of {', '.join(SOURCES)}")
+        if not isinstance(key, str):
+            raise KeyError(key)
         with self._lock:
-            entry = self._answers.get(key) if isinstance(key, str) else None
-            if entry is None:
-                last = (self._withdrawn.get(key) or [None])[-1] if isinstance(key, str) else None
-                if last is None or event_id not in last["events"]:
-                    raise KeyError(key)
-                entry = last
-            seen = entry["events"].get(event_id)
+            seen = self._events.get(key, {}).get(event_id)
             if seen is not None:
-                if seen != verdict:
-                    raise OutcomeConflict(f"event {event_id!r} was already reported as {seen!r}")
-                return dict(public(entry), replayed=True)
+                if seen[0] != verdict:
+                    raise OutcomeConflict(f"event {event_id!r} was already reported as {seen[0]!r}")
+                return dict(public(seen[1]), replayed=True)
+            entry = self._answers.get(key)
+            if entry is None:
+                raise KeyError(key)
             rec = {"op": "outcome", "key": key, "event_id": event_id, "verdict": verdict, "source": source,
                    "at": self.clock()}
             if verdict == "wrong":
@@ -259,23 +260,25 @@ class AnswerMemory:
         if op is None:
             if key and rec.get("text"):
                 self._answers[key] = {**rec, "served": 0, "confirmed": 0, "wrong": 0, "last_served": None,
-                                      "state": "live", "withdrawn_reason": None, "events": {}, "wrong_at": []}
+                                      "state": "live", "withdrawn_reason": None, "wrong_at": []}
             return
         entry = self._answers.get(key)
-        if entry is None:
+        # A hand-edited or foreign line without a usable time or event id is skipped, never fatal.
+        if entry is None or isinstance(rec.get("at"), bool) or not isinstance(rec.get("at"), (int, float)):
             return
         if op == "served":
             entry["served"] += 1
-            entry["last_served"] = rec.get("at")
-        elif op == "outcome" and rec.get("verdict") in VERDICTS and rec.get("event_id") not in entry["events"]:
+            entry["last_served"] = rec["at"]
+        elif (op == "outcome" and rec.get("verdict") in VERDICTS and isinstance(rec.get("event_id"), str)
+              and rec["event_id"] not in self._events.get(key, {})):
             verdict, audit = rec["verdict"], rec.get("source") == "audit"
-            entry["events"][rec["event_id"]] = verdict
+            self._events.setdefault(key, {})[rec["event_id"]] = (verdict, entry)
             entry[verdict] += 1
             self.totals[verdict] += 1
             if audit:
                 self.totals["audits"] += 1
             if verdict == "wrong":
-                entry["wrong_at"].append(rec.get("at"))
+                entry["wrong_at"].append(rec["at"])
                 if audit:
                     self.totals["audit_disagreements"] += 1
             if rec.get("withdraw"):

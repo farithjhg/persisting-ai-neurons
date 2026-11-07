@@ -594,7 +594,8 @@ An optional host-injected auditor checks a learned-answer HIT against a fresh an
 - **Outcome evidence on learned answers is tested offline only.**
   - No host sends `/consult/outcome` yet.
   - No model-backed auditor is wired into the server CLI, so `wrong_rate_upper_95` stays 1.0 until outcomes arrive.
-  - `wrong_rate` is wrong / (confirmed + wrong) over reported outcomes, not over serves. Guest and staff reports are self-selected; only audit outcomes are a random sample.
+  - `wrong_rate` is wrong / (confirmed + wrong) over reported outcomes, not over serves. Guest and staff reports are self-selected; only the Brain's own audits are a random sample (a host can also report `source: audit`).
+  - Every learned-answer HIT appends a `served` line to the answer log, and nothing compacts it yet.
   - The consult session has no lock under the threaded server. That is unchanged by this feature, but concurrent turns on the same learned answer can interleave.
 
 - **Claude hasn't been tested live.** This environment has no Anthropic credentials. The LLM path is tested with a fake client and through the real SDK against a local stand-in server. Next step: run `simulate.py --llm-customer --llm-waiter` with a key, and measure accuracy on real customer phrasings.

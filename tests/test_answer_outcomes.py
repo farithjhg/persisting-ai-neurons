@@ -224,6 +224,31 @@ class WithdrawalTest(OutcomeTestCase):
         with self.assertRaises(KeyError):
             self.session.outcome(CROQUE_KEY, "s2", "wrong", "staff")
 
+    def test_an_event_id_counts_once_per_key_across_relearned_answers(self):
+        self.learn()
+        self.session.outcome(CROQUE_KEY, "e1", "wrong", "guest")      # withdraws the first answer
+        self.learn(answer="A better answer.")
+        for session in (self.session, self.make()):
+            retry = session.outcome(CROQUE_KEY, "e1", "wrong", "guest")
+            self.assertEqual((retry["replayed"], retry["state"]), (True, "withdrawn"))
+            self.assertEqual(self.counters(session), (0, 0, 0, "live"))
+            with self.assertRaises(OutcomeConflict):
+                session.outcome(CROQUE_KEY, "e1", "confirmed", "guest")
+        self.assertEqual(consult_api.consult_metrics(self.make())["outcomes_wrong"], 1)
+
+    def test_a_hand_edited_log_with_malformed_counter_lines_still_loads(self):
+        self.learn()
+        with open(self.path, "a", encoding="utf-8") as fh:
+            for rec in ({"op": "outcome", "key": CROQUE_KEY, "event_id": ["x"], "verdict": "wrong", "at": 1.0},
+                        {"op": "outcome", "key": CROQUE_KEY, "event_id": "y", "verdict": "wrong"},
+                        {"op": "served", "key": CROQUE_KEY, "at": "noon"}):
+                fh.write(json.dumps(rec) + "\n")
+        s = self.make()
+        self.assertEqual(self.counters(s), (0, 0, 0, "live"))
+        s.outcome(CROQUE_KEY, "z", "confirmed", "guest")
+        s.outcome(CROQUE_KEY, "w", "wrong", "guest")
+        self.assertEqual(self.counters(s), (0, 1, 1, "live"))
+
     def test_a_withdrawn_answer_is_not_served_and_the_question_is_learnable_again(self):
         self.learn()
         self.session.outcome(CROQUE_KEY, "s1", "wrong", "staff")

@@ -66,7 +66,7 @@ The critical invariant: **learning can only reinforce or weaken connections betw
 
    `GET /consult/metrics` reports `wrong_rate` and its one-sided 95% Clopper-Pearson upper bound `wrong_rate_upper_95`, the same bound the pilot replay uses.
    - `wrong_rate` is wrong / (confirmed + wrong) over reported outcomes from all sources, not over serves.
-   - Guest and staff reports are self-selected; only audit outcomes are a random sample. Read the rate with that in mind.
+   - Guest and staff reports are self-selected; only the Brain's own audits (event ids `audit#…`) are a random sample. A host may also report `source: audit`, which counts in `audits`. Read the rate with that in mind.
 
 ### 1.4 How a MISS becomes a HIT over time
 
@@ -296,7 +296,7 @@ GET /consult/metrics       → {"total_llm_calls", "hit_rate", "avg_llm_calls_pe
                               "wrong_rate", "wrong_rate_upper_95", "per_visit": {visit_id: {"llm_calls"}}}
 ```
 
-Outcomes. An `event_id` counts once: sending it again with the same verdict returns `replayed: true`, even when that outcome withdrew the answer. `total_llm_calls` includes audit calls. An auditor reply that is not `{"agree": bool, "answer": str}` (an answer is required when it disagrees) raises before any outcome is recorded (its LLM call is still counted), and an auditor exception propagates like a resolver failure (no LLM call counted). The outcome counters and metrics are rebuilt from the answer log after a restart. A crash may lose a serve count but never an outcome, because outcomes are fsynced and serves are only flushed. The 30-day window is `neurons.trust.NEGATIVE_WINDOW`; the MCP tool description quotes it as text.
+Outcomes. An `event_id` counts once per `learn_key`: sending it again with the same verdict returns `replayed: true` with the counters of the answer it was reported for, even when that answer was withdrawn or learned again since. Answer-log lines without a numeric time or a string event id are skipped on load. `total_llm_calls` includes audit calls. An auditor reply that is not `{"agree": bool, "answer": str}` (an answer is required when it disagrees) raises before any outcome is recorded (its LLM call is still counted), and an auditor exception propagates like a resolver failure (no LLM call counted). The outcome counters and metrics are rebuilt from the answer log after a restart. A crash may lose a serve count but never an outcome, because outcomes are fsynced and serves are only flushed. The 30-day window is `neurons.trust.NEGATIVE_WINDOW`; the MCP tool description quotes it as text. Every learned-answer HIT appends one `served` line to the answer log, and nothing compacts that file yet. Re-learning a stale answer (its menu facts changed) replaces the entry, so its per-answer counters leave `/consult/answers` while the totals keep them. On a disagreement the auditor's answer is served as given, like a resolver's: the allergen-claim and personal-data filters apply only when an answer is learned.
 
 Omitting `visit_id` opens a new visit; send the returned `visit_id` with the next message from the same table so the Brain keeps the table's declared allergies. Start the server with `--consult-token` (or `WAITER_CONSULT_TOKEN`), `--nlu rules`, `--menu <file>` and `--consult-answers <file.jsonl>` (or `WAITER_CONSULT_ANSWERS`) to keep learned answers across restarts.
 

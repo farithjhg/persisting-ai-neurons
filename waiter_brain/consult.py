@@ -243,14 +243,20 @@ class ConsultSession:
             # Minted here, never by a host: unique per audit, so concurrent audits never collide.
             event = f"audit#{secrets.token_hex(8)}"
             if not agree:
-                result = self.answers.outcome(key, event, "wrong", "audit")
+                try:
+                    state = self.answers.outcome(key, event, "wrong", "audit")["state"]
+                except KeyError:  # forgotten or withdrawn by a concurrent turn since it was read
+                    state = "withdrawn"
                 learn_key = None
-                if result["state"] == "withdrawn":
+                if state == "withdrawn":
                     learn_key = key
                     self._issue(key)
                 return Consult("MISS", verdict["answer"], "audit-disagreement", vid, llm_calls=1,
                                context_slice=slice_, learn_key=learn_key, audited=True)
-            self.answers.outcome(key, event, "confirmed", "audit")
+            try:
+                self.answers.outcome(key, event, "confirmed", "audit")
+            except KeyError:  # withdrawn by a concurrent turn: the auditor still agreed with what is served now
+                pass
         self.answers.served(key)
         self._answer_hits += 1
         self._hits[vid] = self._hits.get(vid, 0) + 1
