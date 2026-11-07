@@ -55,6 +55,18 @@ The critical invariant: **learning can only reinforce or weaken connections betw
 3. If the intent is an allergen question or declaration, a price, a service-flow step, or a pairing learned above the confidence line: **HIT** — a deterministic answer with its `reason` (`allergen-guard`, `menu-fact`, `service-flow`, `learned-pairing`), plus `vetoed` (the allergen path) and `safe_alternatives` when a dish conflicts with the table's declared allergies. Zero LLM calls.
 4. If not: **MISS** — the consult layer builds a compressed context slice (the named dishes and their allergens, the stage, the table's allergies). Over HTTP the **Brain server resolves the MISS itself** with its own resolver (Anthropic model, or a no-cost counting fallback when the model is unavailable) and returns that `answer` together with the `context_slice`; the MISS counts one LLM call. A host that answers with its own LLM sends `"resolve": false`: the Brain then does not call its resolver, returns `answer: null`, and counts the one LLM call the host pays.
 5. **Learn → reuse.** A MISS on a knowledge question also returns a `learn_key`. The host answers with its own flow and posts that answer to `POST /consult/learn`; the next guest asking the same question gets it as a HIT (`reason: learned-answer`, 0 LLM). "The same question" is the Brain's understanding of it: the dishes it names, its content words without filler (word order and phrasings like "what is" / "tell me about" / "¿qué es?" do not matter; negations do), and the answer language. An answer about a dish carries a fingerprint of that dish's name, description and price; when the menu changes, the answer is stale and the question is learned again. Never learnable: allergen topics (the guard owns them), live state, service-flow turns, follow-ups that point back without naming a dish ("is it spicy?"), questions with personal data. Never learned: answers that make an allergen claim or carry personal data (refused with 422). Learned answers are kept in an append-only file (`--consult-answers`) and survive restarts; staff can list them (`GET /consult/answers`) and drop one (`POST /consult/forget`).
+6. **Outcome evidence → withdrawal.** Each learned answer counts how often it was served and how often it was confirmed or marked wrong. The host reports outcomes with `POST /consult/outcome {learn_key, event_id, verdict: confirmed|wrong, source: guest|staff|audit}`, once per `event_id`. An answer is withdrawn, never served again, when:
+   - staff mark it wrong (`staff-correction`);
+   - it has more wrongs than confirmations (`net-wrong`);
+   - two wrongs arrive less than 30 days apart, the trust ladder's negative window (`two-wrong-in-window`).
+
+   The next guest asking that question gets a learnable MISS again, and the withdrawn answer stays listed with its reason. A host can also inject an **auditor**, a callable like the resolver. When one is injected, a learned-answer HIT is checked against a fresh answer with probability `max(0.05, 1 / (1 + confirmed))`: every new answer is checked the first time it is served, and a well-confirmed one about one time in twenty.
+   - If the auditor agrees, the answer is confirmed and served; the turn reports `audited: true` and 1 LLM call.
+   - If it disagrees, the answer is marked wrong, and the auditor's answer is served as a MISS with `reason: audit-disagreement`. The withdrawal rules then apply: a first disagreement on a never-confirmed answer withdraws it (`net-wrong`), and that turn carries a `learn_key` so the auditor's answer can be learned.
+
+   `GET /consult/metrics` reports `wrong_rate` and its one-sided 95% Clopper-Pearson upper bound `wrong_rate_upper_95`, the same bound the pilot replay uses.
+   - `wrong_rate` is wrong / (confirmed + wrong) over reported outcomes from all sources, not over serves.
+   - Guest and staff reports are self-selected; only audit outcomes are a random sample. Read the rate with that in mind.
 
 ### 1.4 How a MISS becomes a HIT over time
 
@@ -108,6 +120,7 @@ Consolidation runs when a visit **closes**. In the floor waiter a visit closes o
 | Consult layer (`waiter_brain/consult.py`) | ✅ Shipped | HIT/MISS model, per-visit LLM counter, compressed context slice |
 | Consult over HTTP (`POST /consult`, `GET /consult/metrics`) | ✅ Shipped | Dedicated scoped consult token (not staff/admin) |
 | Learn loop: host answers → learn → reuse (`POST /consult/learn`, `GET /consult/answers`, `POST /consult/forget`, MCP `waiter_consult_learn`) | ✅ Shipped (`feat/consult-learn`) | Host-resolved MISS (`resolve: false`), per-language keys, menu fingerprints, allergen-claim and personal-data refusal, persisted answers. Verified through ai-waiter-pro: app LLM calls per visit 3 → 0 → 0 (Part 9) |
+| Outcome evidence on learned answers (`POST /consult/outcome`, MCP `waiter_consult_outcome`, optional host auditor) | ✅ Shipped (offline tests only) | Per-answer served/confirmed/wrong counters persisted in the answer log; withdrawal rules `staff-correction`, `net-wrong`, `two-wrong-in-window`; audit sampling; metrics `audits`, `audit_disagreements`, `answers_withdrawn`, `outcomes_confirmed`, `outcomes_wrong`, `wrong_rate`, `wrong_rate_upper_95`. No model-backed auditor is wired into the server CLI yet, and no live host has sent outcomes |
 | Consult over MCP (`waiter_consult`, `waiter_consult_metrics` tools) | ✅ Shipped | Same scoped token; admin tools off by default |
 | Falling-LLM hero metric (proven in tests) | ✅ Shipped | avg LLM/visit: 0.33 early → 0.0 later, in-process with closed visits. `allergen_llm_calls` is 0 by construction (no code path increments it), so it cannot reveal an allergen question the understander misread as a MISS |
 | First external host: ai-waiter-pro (Next.js + Firestore + Genkit) | 🧪 Demo | Host-side adapter behind a flag, menu exporter from Firestore, metrics proxy, HIT/MISS badge; recorded runs in ai-waiter-pro's `DEMO.md` (branch `claude/neurons-joint-demo-d8b35c`). See Part 9 |
@@ -232,7 +245,7 @@ These are honest gaps, not deferred "nice to haves." They are required for a pro
 | **Report key rotation** | One static report key per brain; no rotation mechanism. |
 | **Operational metrics and alerts** | No readiness checks, metrics per brain, or alert on evidence-poisoning patterns, trust withdrawal spikes, or WAL growth. |
 | **Input spotlighting on MISS** | The context slice handed to the host LLM has no explicit provenance delimiter. A prompt-injection in seed text could influence a MISS reply (the Brain's own decision path is unaffected, but the guest-facing reply could be manipulated). |
-| **Learned-answer quality review** | The Brain reuses whatever the host answered. In the ai-waiter-pro run the host answered "Do you have wifi?" with the restaurant's description, and that answer was learned and replayed. `GET /consult/answers` and `POST /consult/forget` let staff review and drop answers, but there is no review queue or thumbs-down signal yet. (Host-resolved MISS, the earlier gap here, is built: `resolve: false`.) |
+| **Learned-answer quality review** | The Brain reuses whatever the host answered. In the ai-waiter-pro run the host answered "Do you have wifi?" with the restaurant's description, and that answer was learned and replayed. `GET /consult/answers` and `POST /consult/forget` let staff review and drop answers. `POST /consult/outcome` now carries thumbs-up/down and staff corrections, and withdraws wrong answers, and an injected auditor can spot-check them. There is still no review queue, and no host sends outcomes yet. (Host-resolved MISS, the earlier gap here, is built: `resolve: false`.) |
 | **Knowledge vs. transactional HITs** | `service-flow` HITs (order, bill, pay) answer from the Brain's own visit state; for an external host that owns the cart, "Here is your bill: €0.00" is wrong. The response has a `reason` but no intent, so hosts must relay only knowledge reasons (`allergen-guard`, `menu-fact`, `learned-pairing`). The consult reply should carry the intent and a "host owns this" flag. |
 | **Menu sync for the consult session** | `reseed_from_json` exists but no API exposes it to the consult session. A host's menu change reaches the Brain only through a re-export and a server restart (which also loses what was learned). |
 | **Non-English answers** | HIT answers are English strings. A host serving Spanish guests either shows English text or translates it, and translating a safety sentence with a model reintroduces the risk the Brain removes. Answers should come as structured verdicts plus per-locale templates. |
@@ -261,18 +274,29 @@ POST /consult              Authorization: Bearer <consult token>
   → 200 {"outcome": "HIT"|"MISS", "answer": str|null, "reason": str, "visit_id": str,
          "llm_calls": 0|1, "context_slice": {...}|null, "live_state_required": bool,
          "vetoed": {item: {allergen: [sources]}}|null, "safe_alternatives": [item ids]|null,
-         "learn_key": str|null}
+         "learn_key": str|null, "audited": bool}
   → 400 blank message / bad language / bad resolve · 401 wrong token · 403 consult token not set
     · 404 unknown visit · 409 visit closed
 POST /consult/learn        {"learn_key": "...", "answer": "..."}
   → 201 {"learned": true, "key", "learned_at"} · 409 key not issued or already learned
     · 422 {"refused": "allergen-claim"|"personal-data"|"empty"|"too-long"}
-GET /consult/answers       → {"answers": [{"key", "text", "source", "learned_at", "stale"}]}
+POST /consult/outcome      {"learn_key": "...", "event_id": "...", "verdict": "confirmed"|"wrong",
+                            "source": "guest"|"staff"|"audit"}
+  → 200 {"key", "served", "confirmed", "wrong", "last_served", "state": "live"|"withdrawn",
+         "withdrawn_reason": "staff-correction"|"net-wrong"|"two-wrong-in-window"|null, "replayed": bool}
+  → 400 bad input (event_id blank or over 200 characters, unknown verdict or source; checked before the key)
+    · 404 no live answer under learn_key · 409 event_id already reported with another verdict
+GET /consult/answers       → {"answers": [{"key", "text", "source", "learned_at", "stale", "served", "confirmed",
+                                           "wrong", "last_served", "state", "withdrawn_reason"}]}
+                              (withdrawn answers are listed before the live one under the same key)
 POST /consult/forget       {"learn_key": "..."} → {"forgotten": bool, "key"}
 GET /consult/metrics       → {"total_llm_calls", "hit_rate", "avg_llm_calls_per_visit", "visits_seen",
-                              "allergen_llm_calls", "answer_hits", "answers_learned",
-                              "per_visit": {visit_id: {"llm_calls"}}}
+                              "allergen_llm_calls", "answer_hits", "answers_learned", "audits",
+                              "audit_disagreements", "answers_withdrawn", "outcomes_confirmed", "outcomes_wrong",
+                              "wrong_rate", "wrong_rate_upper_95", "per_visit": {visit_id: {"llm_calls"}}}
 ```
+
+Outcomes. An `event_id` counts once: sending it again with the same verdict returns `replayed: true`, even when that outcome withdrew the answer. `total_llm_calls` includes audit calls. An auditor reply that is not `{"agree": bool, "answer": str}` (an answer is required when it disagrees) raises before any outcome is recorded (its LLM call is still counted), and an auditor exception propagates like a resolver failure (no LLM call counted). The outcome counters and metrics are rebuilt from the answer log after a restart. A crash may lose a serve count but never an outcome, because outcomes are fsynced and serves are only flushed. The 30-day window is `neurons.trust.NEGATIVE_WINDOW`; the MCP tool description quotes it as text.
 
 Omitting `visit_id` opens a new visit; send the returned `visit_id` with the next message from the same table so the Brain keeps the table's declared allergies. Start the server with `--consult-token` (or `WAITER_CONSULT_TOKEN`), `--nlu rules`, `--menu <file>` and `--consult-answers <file.jsonl>` (or `WAITER_CONSULT_ANSWERS`) to keep learned answers across restarts.
 

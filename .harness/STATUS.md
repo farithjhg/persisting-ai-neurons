@@ -1,5 +1,5 @@
 State: IN_PROGRESS
-Step: 5/6 (2-3 merged) - Base: feat/live-brain-observability@f8769fa
+Step: 6/6 (2-3 merged) - Base: feat/live-brain-observability@f8769fa
 Task: Outcome evidence on learned answers (proposal 1 of docs/LESSONS_FROM_MEMORY_PROJECTS.md).
 Previous task: Pilot replay, COMPLETE, archived in .harness/archive/pilot-replay/.
 Last verify (plan): bash .harness/dod.sh on Base f8769fa -> "DOD FAIL: waiter_brain/stats.py is missing" (exit 1). Scope guard passed first. The embedded probe compiles (py_compile). The 93 existing consult/server/MCP tests pass on Base in about 12 s.
@@ -19,4 +19,7 @@ Last verify (steps 2-3, after review 1): test_answer_outcomes -> Ran 32 / OK. Al
 Reviewer (steps 2-3, review 2): APPROVE - rejections 1/3 - "The blocking issue from my REJECT is fixed and covered by a new test. The minors you said were applied are in the staged diff, and each new test fails when I undo its fix." Carried: map OutcomeConflict to 409 in step 4; TypeError from a broken auditor surfaces as 500.
 Last verify (step 4): all consult/server/MCP modules incl. test_answer_outcomes -> Ran 136 tests / OK. bash .harness/dod.sh -> scope guard, tests and the behavioural probe pass; stops at "DOD FAIL: docs/FUNCTIONAL-DOCUMENTATION.md does not mention '/consult/outcome'" (step 5).
 Reviewer (step 4): APPROVE - rejections 0/3 - "Step 4 meets AC2 as GOAL writes it. Its error codes match the existing learn route and the remote backend's CODES, the new route sits behind the consult token, and nothing outside the three files changed." Minor applied: import order in server.py. Carried to docs: the MCP description says 30 days (NEGATIVE_WINDOW); a bad event_id with an unknown key is 400 before 404.
-Next action: step 5 (docs).
+Last verify (step 5): bash .harness/dod.sh -> Ran 136 tests / OK, DOD PASS.
+Reviewer (step 5): REJECT 1/3 - the proposal-1 status note in docs/LESSONS_FROM_MEMORY_PROJECTS.md listed only two differences; the proposal text still described background audits, a halved standing with a strict/other threshold, and outcomes fed from the waiter's feedback. Fixed: the note now lists all five differences, and "measured in production" says the number exists only once outcomes are reported or an auditor is wired. Minors applied: wrong_rate defined (over reported outcomes; guest/staff self-selected, audits random) in both docs; the disagree bullet says the withdrawal rules apply and the turn carries a learn_key; the never-audited README row names greeting and unlearned-question turns.
+Reviewer (step 5, review 2): APPROVE - rejections 1/3 - "The step-5 docs now match the code, nothing I re-checked overclaims, and `bash .harness/dod.sh` prints DOD PASS." Nit applied: a malformed auditor reply still counts its LLM call.
+Next action: final review (step 6).

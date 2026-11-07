@@ -546,6 +546,28 @@ Four customer agents scan the QR code and dine from arrival to payment. Latest `
 | Protections hold over HTTP: allergens, dishes in history, invalid layers and ids, missing neurons, visits in service | `test_protections_hold_over_http` |
 | Run a cycle, read awareness, recall, forget | `test_cycle_awareness_recall_and_forget` |
 
+### Learned answers: outcomes, withdrawal and audit (`tests/test_answer_outcomes.py`)
+
+A consult answer learned from the host now records whether it was right. The host reports outcomes with `POST /consult/outcome` (MCP `waiter_consult_outcome`) as `confirmed` or `wrong`, from a `guest`, `staff` or `audit` source. Each `event_id` counts once.
+
+A learned answer is withdrawn, and the question becomes learnable again, on any of three rules:
+- `staff-correction`: staff mark it wrong;
+- `net-wrong`: more wrongs than confirmations;
+- `two-wrong-in-window`: two wrongs less than 30 days apart.
+
+An optional host-injected auditor checks a learned-answer HIT against a fresh answer with probability `max(0.05, 1 / (1 + confirmed))`. When the auditor disagrees, the auditor's answer is served as a MISS (`audit-disagreement`). `GET /consult/metrics` adds `audits`, `audit_disagreements`, `answers_withdrawn`, `outcomes_confirmed`, `outcomes_wrong`, `wrong_rate` and `wrong_rate_upper_95` (the one-sided 95% Clopper-Pearson bound the pilot replay uses).
+
+| Scenario | Test |
+|---|---|
+| Counters start at zero, count serves, and are rebuilt from the log after a restart (old logs load with zeros) | `CountersTest` |
+| An outcome is idempotent on its `event_id`; a different verdict is a conflict; bad input and unknown keys are refused | `OutcomeApiTest` |
+| Each withdrawal rule withdraws with its reason; wrongs outweighed by confirmations or 30 days apart do not | `WithdrawalTest` |
+| A withdrawn answer is not served, can be learned again from scratch and stays listed | `WithdrawalTest` |
+| No auditor, no audit; the audit rate follows the formula; agree, disagree and malformed auditor replies | `AuditTest` |
+| Only learned-answer HITs are audited: allergen, price, live-state, greeting and unlearned-question turns never are | `test_only_learned_answer_hits_are_audited` |
+| Metrics survive a restart; the bound matches the pilot replay | `MetricsTest` |
+| `POST /consult/outcome`: 200, 400, 401, 404, 409; the MCP tool, local and `--url` | `tests/server/test_consult_learn.py`, `tests/server/test_waiter_mcp.py` |
+
 ### Privacy (`tests/test_privacy.py`)
 
 | Scenario | Test |
@@ -568,6 +590,12 @@ Four customer agents scan the QR code and dine from arrival to payment. Latest `
 | Staff API over HTTP: tokens, fields, filters, `404`, `409`, encoded ids, alerts | `StaffApiTest`, `StaffTokenOptionTest` |
 
 ## Known limits and what is not yet validated
+
+- **Outcome evidence on learned answers is tested offline only.**
+  - No host sends `/consult/outcome` yet.
+  - No model-backed auditor is wired into the server CLI, so `wrong_rate_upper_95` stays 1.0 until outcomes arrive.
+  - `wrong_rate` is wrong / (confirmed + wrong) over reported outcomes, not over serves. Guest and staff reports are self-selected; only audit outcomes are a random sample.
+  - The consult session has no lock under the threaded server. That is unchanged by this feature, but concurrent turns on the same learned answer can interleave.
 
 - **Claude hasn't been tested live.** This environment has no Anthropic credentials. The LLM path is tested with a fake client and through the real SDK against a local stand-in server. Next step: run `simulate.py --llm-customer --llm-waiter` with a key, and measure accuracy on real customer phrasings.
 - **No printable QR images yet.** The QR code is the link only (`--print-qr`).
