@@ -56,7 +56,8 @@ module "brain" {
   image = "${local.repositories[each.value.kind].repository_url}:${coalesce(local.image_tags[each.value.kind], "unset")}"
   run   = local.image_tags[each.value.kind] != null && (each.value.kind != "console" || var.image_tag != null)
   # A console brain's own episode server.
-  brain_image = "${aws_ecr_repository.server.repository_url}:${coalesce(var.image_tag, "unset")}"
+  brain_image          = "${aws_ecr_repository.server.repository_url}:${coalesce(var.image_tag, "unset")}"
+  brain_repository_arn = aws_ecr_repository.server.arn
 
   cluster_arn       = aws_ecs_cluster.this.arn
   vpc_id            = module.network.vpc_id

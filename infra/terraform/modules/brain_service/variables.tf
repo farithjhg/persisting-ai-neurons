@@ -64,6 +64,12 @@ variable "brain_image" {
   default     = null
 }
 
+variable "brain_repository_arn" {
+  description = "console only: ARN of the ECR repository of brain_image (the execution role pulls from it too)."
+  type        = string
+  default     = null
+}
+
 variable "run" {
   description = "Run the brain's task (desired count 1); false keeps the service at 0 tasks (no image pushed yet)."
   type        = bool

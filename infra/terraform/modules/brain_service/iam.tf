@@ -42,10 +42,11 @@ resource "aws_iam_role_policy" "execution" {
         Resource = "*"
       },
       {
-        Sid      = "EcrPull"
-        Effect   = "Allow"
-        Action   = ["ecr:BatchCheckLayerAvailability", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"]
-        Resource = var.ecr_repository_arn
+        Sid    = "EcrPull"
+        Effect = "Allow"
+        Action = ["ecr:BatchCheckLayerAvailability", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"]
+        # A console brain runs two images: the console's and its episode server's.
+        Resource = compact([var.ecr_repository_arn, local.console ? var.brain_repository_arn : null])
       },
       {
         Sid      = "Logs"

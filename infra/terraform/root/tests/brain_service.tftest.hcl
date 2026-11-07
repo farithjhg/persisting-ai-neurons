@@ -328,11 +328,20 @@ run "console_brain_is_private_and_reached_through_ecs_exec" {
   }
 
   variables {
-    name               = "lab"
-    kind               = "console"
-    image              = "123456789012.dkr.ecr.us-east-1.amazonaws.com/neurons-prod-console:0.1.0"
-    brain_image        = "123456789012.dkr.ecr.us-east-1.amazonaws.com/neurons-prod-server:0.3.0"
-    ecr_repository_arn = "arn:aws:ecr:us-east-1:123456789012:repository/neurons-prod-console"
+    name                 = "lab"
+    kind                 = "console"
+    image                = "123456789012.dkr.ecr.us-east-1.amazonaws.com/neurons-prod-console:0.1.0"
+    brain_image          = "123456789012.dkr.ecr.us-east-1.amazonaws.com/neurons-prod-server:0.3.0"
+    brain_repository_arn = "arn:aws:ecr:us-east-1:123456789012:repository/neurons-prod-server"
+    ecr_repository_arn   = "arn:aws:ecr:us-east-1:123456789012:repository/neurons-prod-console"
+  }
+
+  assert {
+    condition = one([for s in jsondecode(aws_iam_role_policy.execution.policy).Statement : s.Resource if s.Sid == "EcrPull"]) == [
+      "arn:aws:ecr:us-east-1:123456789012:repository/neurons-prod-console",
+      "arn:aws:ecr:us-east-1:123456789012:repository/neurons-prod-server",
+    ]
+    error_message = "A console brain's execution role pulls both of its images: the console's and its episode server's."
   }
 
   assert {
