@@ -204,6 +204,26 @@ class WithdrawalTest(OutcomeTestCase):
         self.session.outcome(CROQUE_KEY, "c9", "confirmed", "guest")
         self.assertEqual(self.counters(), (0, 5, 2, "live"))
 
+    def test_two_wrongs_exactly_the_window_apart_do_not_withdraw_on_that_rule(self):
+        self.learn()
+        for i in range(3):
+            self.session.outcome(CROQUE_KEY, f"c{i}", "confirmed", "guest")
+        self.session.outcome(CROQUE_KEY, "w1", "wrong", "guest")
+        self.clock.now += NEGATIVE_WINDOW
+        self.session.outcome(CROQUE_KEY, "w2", "wrong", "guest")
+        self.assertEqual(self.counters(), (0, 3, 2, "live"))
+
+    def test_retrying_the_outcome_that_withdrew_the_answer_is_a_replay(self):
+        self.learn()
+        first = self.session.outcome(CROQUE_KEY, "s1", "wrong", "staff")
+        again = self.session.outcome(CROQUE_KEY, "s1", "wrong", "staff")
+        self.assertEqual((again["state"], again["wrong"], again["replayed"]), ("withdrawn", 1, True))
+        self.assertEqual(dict(again, replayed=False), first)
+        with self.assertRaises(OutcomeConflict):
+            self.session.outcome(CROQUE_KEY, "s1", "confirmed", "staff")
+        with self.assertRaises(KeyError):
+            self.session.outcome(CROQUE_KEY, "s2", "wrong", "staff")
+
     def test_a_withdrawn_answer_is_not_served_and_the_question_is_learnable_again(self):
         self.learn()
         self.session.outcome(CROQUE_KEY, "s1", "wrong", "staff")
@@ -301,6 +321,28 @@ class AuditTest(OutcomeTestCase):
         self.assertEqual(self.ask(session=s).reason, "audit-disagreement")
         e = self.entry(s)
         self.assertEqual((e["wrong"], e["state"], e["withdrawn_reason"]), (2, "withdrawn", "two-wrong-in-window"))
+
+    def test_a_malformed_auditor_reply_records_nothing(self):
+        for reply in (None, "yes", {"agree": "true", "answer": "x"}, {"agree": 1}, {"agree": False},
+                      {"agree": False, "answer": 123}, {"agree": False, "answer": "  "}):
+            auditor = type("Bad", (), {"__call__": lambda self, request: reply})()
+            s = self.make(auditor=auditor, rng=random.Random(0))
+            if not self.entries(s):
+                self.learn(s)
+            with self.assertRaises(TypeError, msg=reply):
+                self.ask(session=s)
+            self.assertEqual(self.counters(s), (0, 0, 0, "live"), reply)
+            self.assertEqual(consult_api.consult_metrics(s)["audits"], 0, reply)
+
+    def test_an_answer_withdrawn_by_an_audit_can_be_learned_from_that_turn(self):
+        s = self.make(auditor=Auditor(agree=False), rng=random.Random(1))
+        self.learn(s)
+        c = self.ask(session=s)
+        self.assertEqual(c.learn_key, CROQUE_KEY)
+        s.learn(c.learn_key, "A corrected answer.")
+        s.rng = type("Never", (), {"random": lambda self: 1.0})()
+        hit = self.ask(session=s)
+        self.assertEqual((hit.outcome, hit.answer), ("HIT", "A corrected answer."))
 
     def test_only_learned_answer_hits_are_audited(self):
         auditor = Auditor(agree=True)

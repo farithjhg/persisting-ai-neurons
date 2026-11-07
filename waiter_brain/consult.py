@@ -17,14 +17,16 @@ decisions are always served from :mod:`waiter_brain.safety` and are never resolv
 the resolver.
 """
 
+import random
+import secrets
 from collections import OrderedDict
 from dataclasses import dataclass
 
 from neurons.graph import FACT, LEARNED, Graph
 
 from . import safety
-from .answer_memory import (MAX_ANSWER_CHARS, AnswerMemory, fingerprint, has_masked_data, makes_allergen_claim,
-                            parse_key, question_key)
+from .answer_memory import (AUDIT_FLOOR, MAX_ANSWER_CHARS, AnswerMemory, fingerprint, has_masked_data,
+                            makes_allergen_claim, parse_key, public, question_key)
 from .brunchit_seed import seed_from_json
 from .graph import EPISODIC
 from .nlu import _any, normalize
@@ -91,6 +93,19 @@ class Consult:
     vetoed: dict = None             # allergen-guard: {item_id: {allergen_id: [source names]}}
     safe_alternatives: list = None  # allergen-guard: item ids safe for this table, best first
     learn_key: str = None           # on a learnable MISS: hand the host's answer back with this key
+    audited: bool = False           # a learned answer checked against the host auditor this turn (1 LLM)
+
+
+def _audit_verdict(verdict):
+    """``True`` when the auditor agrees, ``False`` when it disagrees and gave its own answer. Anything else is the
+    host's bug, not evidence about the learned answer: it raises ``TypeError`` before any outcome is recorded."""
+    if not isinstance(verdict, dict) or not isinstance(verdict.get("agree"), bool):
+        raise TypeError("the auditor must return {'agree': bool, 'answer': str}")
+    if not verdict["agree"]:
+        answer = verdict.get("answer")
+        if not isinstance(answer, str) or not answer.strip():
+            raise TypeError("a disagreeing auditor must return its own answer as a non-blank string")
+    return verdict["agree"]
 
 
 class LearnRefused(ValueError):
@@ -101,7 +116,8 @@ class LearnRefused(ValueError):
         self.code = code
 
 
-def brunchit_consult(seed_path_or_dict, *, resolver=None, understander=None, clock=None, answers=None):
+def brunchit_consult(seed_path_or_dict, *, resolver=None, understander=None, clock=None, answers=None,
+                     auditor=None, rng=None):
     """Build a :class:`ConsultSession` over a fresh Brunchit-seeded Waiter.
 
     ``seed_path_or_dict`` is passed straight to ``brunchit_seed.seed_from_json``. The
@@ -115,7 +131,7 @@ def brunchit_consult(seed_path_or_dict, *, resolver=None, understander=None, clo
     # Keep Waiter.__init__'s seed(graph) a no-op: the Brunchit menu already fills the graph.
     graph.set_props(RESTAURANT_ID, version=KNOWLEDGE_VERSION)
     waiter = Waiter(graph, understander=understander)
-    return ConsultSession(waiter, resolver=resolver, answers=answers)
+    return ConsultSession(waiter, resolver=resolver, answers=answers, auditor=auditor, rng=rng)
 
 
 class ConsultSession:
@@ -126,8 +142,10 @@ class ConsultSession:
     string. It is never called for an allergen decision.
     """
 
-    def __init__(self, waiter, resolver=None, confidence=CONFIDENCE, answers=None):
+    def __init__(self, waiter, resolver=None, confidence=CONFIDENCE, answers=None, auditor=None, rng=None):
         self.waiter = waiter
+        self.auditor = auditor      # host-injected: audits learned answers when given (see _serve_learned)
+        self.rng = rng if rng is not None else random.Random()
         self.g = waiter.g
         self.resolver = resolver
         self.confidence = confidence
@@ -162,12 +180,14 @@ class ConsultSession:
         # has since learned from the host is answered from memory, unless the menu facts it
         # was about changed since it was learned.
         key = self._learn_key(masked, intent, plan, language)
+        learned = None
         if key is not None:
             learned = self.answers.get(key)
             if learned and learned.get("fingerprint") == fingerprint(self.g, parse_key(key)[0]):
-                plan = {"outcome": "HIT", "reason": "learned-answer", "answer": learned["text"]}
-                self._answer_hits += 1
+                asked, plan = plan, {"outcome": "HIT", "reason": "learned-answer", "answer": learned["text"]}
                 key = None
+            else:
+                learned = None
 
         # A live-state question is a structural hand-off to the host's live data, not an
         # LLM text guess and never a stored/learned answer: the Waiter does not act on it
@@ -178,6 +198,9 @@ class ConsultSession:
                            live_state_required=True)
 
         reply = self.waiter.handle(vid, text)
+
+        if learned is not None:
+            return self._serve_learned(vid, learned, asked)
 
         if plan["outcome"] == "HIT":
             self._hits[vid] = self._hits.get(vid, 0) + 1
@@ -192,10 +215,7 @@ class ConsultSession:
         answer = self._resolve(plan["question"], slice_) if resolve else None
         self._llm_calls[vid] = self._llm_calls.get(vid, 0) + 1
         if key is not None:
-            self._issued[key] = True
-            self._issued.move_to_end(key)
-            while len(self._issued) > _ISSUED_MAX:
-                self._issued.popitem(last=False)
+            self._issue(key)
         # Record the resolution as episodic evidence (a learnable pairing) when there is
         # one; it rides the Waiter's own consolidation on close, never a trusted string.
         if plan.get("learn_pairing"):
@@ -204,6 +224,48 @@ class ConsultSession:
                        context_slice=slice_, live_state_required=False, learn_key=key)
 
     # ------------------------------------------------------- learned answers
+
+    def _serve_learned(self, vid, learned, asked):
+        """Serve a learned answer, or audit it first when an auditor is injected and the draw says so.
+
+        The audit asks the host's auditor for a fresh answer to the same question: agreement confirms the learned
+        answer (a HIT that paid one LLM call), disagreement marks it wrong and serves the auditor's answer as a MISS.
+        """
+        key = learned["key"]
+        audited = False
+        if self.auditor is not None and self.rng.random() < max(AUDIT_FLOOR, 1 / (1 + learned["confirmed"])):
+            audited = True
+            slice_ = self._context_slice(vid, asked["items"])
+            verdict = self.auditor({"question": asked["question"], "learned_answer": learned["text"],
+                                    "context_slice": slice_})
+            self._llm_calls[vid] = self._llm_calls.get(vid, 0) + 1
+            agree = _audit_verdict(verdict)
+            # Minted here, never by a host: unique per audit, so concurrent audits never collide.
+            event = f"audit#{secrets.token_hex(8)}"
+            if not agree:
+                result = self.answers.outcome(key, event, "wrong", "audit")
+                learn_key = None
+                if result["state"] == "withdrawn":
+                    learn_key = key
+                    self._issue(key)
+                return Consult("MISS", verdict["answer"], "audit-disagreement", vid, llm_calls=1,
+                               context_slice=slice_, learn_key=learn_key, audited=True)
+            self.answers.outcome(key, event, "confirmed", "audit")
+        self.answers.served(key)
+        self._answer_hits += 1
+        self._hits[vid] = self._hits.get(vid, 0) + 1
+        return Consult("HIT", learned["text"], "learned-answer", vid, llm_calls=1 if audited else 0,
+                       audited=audited)
+
+    def _issue(self, key):
+        self._issued[key] = True
+        self._issued.move_to_end(key)
+        while len(self._issued) > _ISSUED_MAX:
+            self._issued.popitem(last=False)
+
+    def outcome(self, key, event_id, verdict, source):
+        """Record whether the learned answer under ``key`` was right (see :meth:`AnswerMemory.outcome`)."""
+        return self.answers.outcome(key, event_id, verdict, source)
 
     def _learn_key(self, masked, intent, plan, language):
         """The key under which a host answer to this turn may be learned, or ``None``.
@@ -258,12 +320,15 @@ class ConsultSession:
         return self.answers.forget(key)
 
     def learned_answers(self):
-        """Every learned answer, flagged ``stale`` when its dishes' menu facts changed since."""
+        """Every learned answer with its counters and state, flagged ``stale`` when its dishes' menu facts changed
+        since; withdrawn answers are listed before the live one under the same key."""
+        live, withdrawn = self.answers.all(), self.answers.withdrawn()
         out = []
-        for key, rec in sorted(self.answers.all().items()):
-            out.append({"key": key, "text": rec["text"], "source": rec.get("source"),
-                        "learned_at": rec.get("learned_at"),
-                        "stale": rec.get("fingerprint") != fingerprint(self.g, parse_key(key)[0])})
+        for key in sorted(set(live) | set(withdrawn)):
+            fp = fingerprint(self.g, parse_key(key)[0])
+            for rec in withdrawn.get(key, []) + ([live[key]] if key in live else []):
+                out.append({**public(rec), "text": rec["text"], "source": rec.get("source"),
+                            "learned_at": rec.get("learned_at"), "stale": rec.get("fingerprint") != fp})
         return out
 
     # -------------------------------------------------------------- classify

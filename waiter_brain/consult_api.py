@@ -10,6 +10,7 @@ a model SDK and the consult core is never modified.
 import secrets
 
 from .admin import ApiError
+from .stats import clopper_pearson_upper
 
 DEFAULT_TABLE = "consult"
 
@@ -79,6 +80,8 @@ def consult_forget(session, learn_key):
 def consult_metrics(session):
     """Assemble the aggregate + per-visit metrics the UI charts as a falling-LLM trend."""
     visits = sorted(session._turns)
+    totals = session.answers.totals
+    labelled = totals["confirmed"] + totals["wrong"]
     return {
         "total_llm_calls": session.total_llm_calls(),
         "hit_rate": session.hit_rate(),
@@ -87,5 +90,13 @@ def consult_metrics(session):
         "allergen_llm_calls": session.allergen_llm_calls(),
         "answer_hits": session.answer_hits(),
         "answers_learned": session.answers_learned(),
+        # Outcome evidence on learned answers, from the answer log (they survive a restart).
+        "audits": totals["audits"],
+        "audit_disagreements": totals["audit_disagreements"],
+        "answers_withdrawn": totals["withdrawn"],
+        "outcomes_confirmed": totals["confirmed"],
+        "outcomes_wrong": totals["wrong"],
+        "wrong_rate": totals["wrong"] / labelled if labelled else 0.0,
+        "wrong_rate_upper_95": clopper_pearson_upper(totals["wrong"], labelled),
         "per_visit": {vid: {"llm_calls": session.llm_calls_for(vid)} for vid in visits},
     }

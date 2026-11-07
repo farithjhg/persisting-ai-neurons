@@ -25,6 +25,8 @@ import threading
 import time
 import unicodedata
 
+from neurons.trust import NEGATIVE_WINDOW
+
 # Words that carry no meaning for "is this the same question" (English and Spanish).
 # Negations ("not", "no", "sin", "without") are deliberately NOT here.
 STOPWORDS = frozenset("""
@@ -119,14 +121,49 @@ def fingerprint(graph, item_ids):
     return hashlib.sha256("\x1e".join(parts).encode("utf-8")).hexdigest()[:16]
 
 
+VERDICTS = ("confirmed", "wrong")
+SOURCES = ("guest", "staff", "audit")
+MAX_EVENT_ID_CHARS = 200
+
+# A learned-answer HIT is audited with probability max(AUDIT_FLOOR, 1 / (1 + confirmed)): every new answer is
+# checked the first time it is served, and a well-confirmed one still one time in twenty.
+AUDIT_FLOOR = 0.05
+
+
+class OutcomeConflict(Exception):
+    """The same outcome event was reported again with another verdict."""
+
+
+def withdrawal_reason(entry, source):
+    """Why a learned answer that was just marked wrong is withdrawn, or ``None`` to keep serving it.
+
+    A staff correction withdraws at once; otherwise more wrongs than confirmations (Hippo's net-wrong rule), or two
+    wrongs closer together than the trust ladder's negative window."""
+    if source == "staff":
+        return "staff-correction"
+    if entry["wrong"] - entry["confirmed"] >= 1:
+        return "net-wrong"
+    times = sorted(entry["wrong_at"])
+    if any(later - earlier < NEGATIVE_WINDOW for earlier, later in zip(times, times[1:])):
+        return "two-wrong-in-window"
+    return None
+
+
 class AnswerMemory:
-    """Learned answers by question key, optionally persisted to an append-only JSONL file."""
+    """Learned answers by question key, optionally persisted to an append-only JSONL file.
+
+    Each answer counts how often it was served and how often it was confirmed or marked wrong; a wrong answer is
+    withdrawn by :func:`withdrawal_reason`. The log holds four kinds of line: a learned answer (``key`` and
+    ``text``, which starts a new entry with zero counters), ``forget``, ``op: served`` and ``op: outcome`` (which
+    carries ``withdraw`` when the outcome withdrew the answer). The counters are rebuilt by replaying it."""
 
     def __init__(self, path=None, clock=time.time):
         self.path = path
         self.clock = clock
         self._lock = threading.Lock()
-        self._answers = {}
+        self._answers = {}      # key -> the live entry
+        self._withdrawn = {}    # key -> withdrawn entries, oldest first
+        self.totals = {"confirmed": 0, "wrong": 0, "audits": 0, "audit_disagreements": 0, "withdrawn": 0}
         if path and os.path.exists(path):
             with open(path, encoding="utf-8") as fh:
                 for line in fh:
@@ -137,10 +174,7 @@ class AnswerMemory:
                         rec = json.loads(line)
                     except json.JSONDecodeError:
                         continue  # a torn last line from a crash: skip it, the rest is intact
-                    if rec.get("forget"):
-                        self._answers.pop(rec.get("key"), None)
-                    elif rec.get("key") and rec.get("text"):
-                        self._answers[rec["key"]] = rec
+                    self._apply(rec)
 
     def __len__(self):
         return len(self._answers)
@@ -151,26 +185,117 @@ class AnswerMemory:
     def all(self):
         return dict(self._answers)
 
+    def withdrawn(self):
+        return {key: list(entries) for key, entries in self._withdrawn.items()}
+
     def put(self, key, text, fp, source="host"):
         rec = {"key": key, "text": text, "fingerprint": fp, "source": source, "learned_at": self.clock()}
         with self._lock:
             self._append(rec)
-            self._answers[key] = rec
-        return rec
+            self._apply(rec)
+            return dict(public(self._answers[key]), text=text, source=source, learned_at=rec["learned_at"])
 
     def forget(self, key):
         with self._lock:
             if key not in self._answers:
                 return False
-            self._append({"key": key, "forget": True, "at": self.clock()})
-            del self._answers[key]
+            rec = {"key": key, "forget": True, "at": self.clock()}
+            self._append(rec)
+            self._apply(rec)
             return True
 
-    def _append(self, rec):
+    def served(self, key):
+        """Count one serve of the live answer under ``key``. Flushed, not fsynced: a crash may lose a count. Nothing
+        is counted when the answer was forgotten or withdrawn since it was read (a concurrent turn)."""
+        with self._lock:
+            if key not in self._answers:
+                return
+            rec = {"op": "served", "key": key, "at": self.clock()}
+            self._append(rec, sync=False)
+            self._apply(rec)
+
+    def outcome(self, key, event_id, verdict, source):
+        """Record whether the live answer under ``key`` was right; idempotent on ``event_id``.
+
+        Returns the entry's counters and state with ``replayed``; retrying the outcome that withdrew the answer is a
+        replay too. Raises ``ValueError`` for bad input, ``KeyError`` when no live answer has this key (never
+        learned, forgotten or withdrawn) and :class:`OutcomeConflict` when ``event_id`` was already reported with
+        another verdict."""
+        if not isinstance(event_id, str) or not event_id.strip() or len(event_id) > MAX_EVENT_ID_CHARS:
+            raise ValueError(f"'event_id' must be a non-blank string of at most {MAX_EVENT_ID_CHARS} characters")
+        if verdict not in VERDICTS:
+            raise ValueError(f"'verdict' must be one of {', '.join(VERDICTS)}")
+        if source not in SOURCES:
+            raise ValueError(f"'source' must be one of {', '.join(SOURCES)}")
+        with self._lock:
+            entry = self._answers.get(key) if isinstance(key, str) else None
+            if entry is None:
+                last = (self._withdrawn.get(key) or [None])[-1] if isinstance(key, str) else None
+                if last is None or event_id not in last["events"]:
+                    raise KeyError(key)
+                entry = last
+            seen = entry["events"].get(event_id)
+            if seen is not None:
+                if seen != verdict:
+                    raise OutcomeConflict(f"event {event_id!r} was already reported as {seen!r}")
+                return dict(public(entry), replayed=True)
+            rec = {"op": "outcome", "key": key, "event_id": event_id, "verdict": verdict, "source": source,
+                   "at": self.clock()}
+            if verdict == "wrong":
+                trial = dict(entry, wrong=entry["wrong"] + 1, wrong_at=entry["wrong_at"] + [rec["at"]])
+                reason = withdrawal_reason(trial, source)
+                if reason:
+                    rec["withdraw"] = reason
+            self._append(rec)
+            self._apply(rec)
+            return dict(public(entry), replayed=False)
+
+    def _apply(self, rec):
+        key = rec.get("key")
+        if rec.get("forget"):
+            self._answers.pop(key, None)
+            return
+        op = rec.get("op")
+        if op is None:
+            if key and rec.get("text"):
+                self._answers[key] = {**rec, "served": 0, "confirmed": 0, "wrong": 0, "last_served": None,
+                                      "state": "live", "withdrawn_reason": None, "events": {}, "wrong_at": []}
+            return
+        entry = self._answers.get(key)
+        if entry is None:
+            return
+        if op == "served":
+            entry["served"] += 1
+            entry["last_served"] = rec.get("at")
+        elif op == "outcome" and rec.get("verdict") in VERDICTS and rec.get("event_id") not in entry["events"]:
+            verdict, audit = rec["verdict"], rec.get("source") == "audit"
+            entry["events"][rec["event_id"]] = verdict
+            entry[verdict] += 1
+            self.totals[verdict] += 1
+            if audit:
+                self.totals["audits"] += 1
+            if verdict == "wrong":
+                entry["wrong_at"].append(rec.get("at"))
+                if audit:
+                    self.totals["audit_disagreements"] += 1
+            if rec.get("withdraw"):
+                entry["state"], entry["withdrawn_reason"] = "withdrawn", rec["withdraw"]
+                self._withdrawn.setdefault(key, []).append(self._answers.pop(key))
+                self.totals["withdrawn"] += 1
+
+    def _append(self, rec, sync=True):
         if not self.path:
             return
         os.makedirs(os.path.dirname(os.path.abspath(self.path)), exist_ok=True)
         with open(self.path, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
             fh.flush()
-            os.fsync(fh.fileno())
+            if sync:
+                os.fsync(fh.fileno())
+
+
+def public(entry):
+    """An entry's counters and state, without its bookkeeping (event ids, wrong times)."""
+    return {"key": entry["key"], "served": entry["served"], "confirmed": entry["confirmed"], "wrong": entry["wrong"],
+            "last_served": entry["last_served"], "state": entry["state"],
+            "withdrawn_reason": entry["withdrawn_reason"]}
