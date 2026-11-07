@@ -171,6 +171,21 @@ class WaiterMcpRemoteTest(unittest.TestCase):
         self.assertEqual((denied["isError"], denied["structuredContent"]["code"]), (True, "unauthorized"))
         self.assertNotIn("not-the-token", json.dumps(denied))
 
+    def test_outcome_tool_over_http_keeps_the_backend_codes(self):
+        miss = self.tool("waiter_consult", {"message": "Do you have wifi?", "resolve": False})["structuredContent"]
+        self.tool("waiter_consult_learn", {"learn_key": miss["learn_key"], "answer": "Yes, Brunchit-Guest."})
+        args = {"learn_key": miss["learn_key"], "event_id": "g1", "verdict": "confirmed", "source": "guest"}
+        ok = self.tool("waiter_consult_outcome", args)
+        self.assertFalse(ok["isError"], ok)
+        self.assertEqual(ok["structuredContent"]["confirmed"], 1)
+        clash = self.tool("waiter_consult_outcome", dict(args, verdict="wrong"))
+        self.assertEqual((clash["isError"], clash["structuredContent"]["code"]), (True, "conflict"))
+        unknown = self.tool("waiter_consult_outcome", dict(args, learn_key="*|menu|en"))
+        self.assertEqual(unknown["structuredContent"]["code"], "not_found")
+        listed = {t["name"] for t in self.mcp.handle_message(
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/list"})["result"]["tools"]}
+        self.assertIn("waiter_consult_outcome", listed)
+
     def test_url_must_be_an_origin(self):
         from waiter_brain.mcp import HttpConsultBackend
         for bad in ("ftp://x", "https://x/consult", "https://u:p@x", "x"):

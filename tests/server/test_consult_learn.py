@@ -113,5 +113,66 @@ class ConsultLearnMcpTest(unittest.TestCase):
             self.backend.call("waiter_consult_learn", {"learn_key": miss["learn_key"], "answer": WIFI_ANSWER})
 
 
+class ConsultOutcomeHttpTest(ConsultLearnHttpTest):
+    """POST /consult/outcome: the host reports whether a learned answer was right."""
+
+    def learned(self):
+        _, miss = self.call("POST", "/consult", {"message": "Do you have wifi?", "resolve": False})
+        self.call("POST", "/consult/learn", {"learn_key": miss["learn_key"], "answer": WIFI_ANSWER})
+        return miss["learn_key"]
+
+    def outcome(self, **body):
+        return self.call("POST", "/consult/outcome", body)
+
+    def test_an_outcome_is_recorded_and_returns_the_counters(self):
+        key = self.learned()
+        self.call("POST", "/consult", {"message": "Is there wifi?"})
+        code, body = self.outcome(learn_key=key, event_id="g1", verdict="confirmed", source="guest")
+        self.assertEqual(code, 200)
+        self.assertEqual((body["served"], body["confirmed"], body["wrong"], body["state"]), (1, 1, 0, "live"))
+        _, metrics = self.call("GET", "/consult/metrics")
+        self.assertEqual((metrics["outcomes_confirmed"], metrics["wrong_rate"]), (1, 0.0))
+
+    def test_a_staff_correction_withdraws_the_answer(self):
+        key = self.learned()
+        code, body = self.outcome(learn_key=key, event_id="s1", verdict="wrong", source="staff")
+        self.assertEqual((code, body["state"], body["withdrawn_reason"]), (200, "withdrawn", "staff-correction"))
+        _, again = self.call("POST", "/consult", {"message": "Is there wifi?", "resolve": False})
+        self.assertEqual((again["outcome"], again["learn_key"]), ("MISS", key))
+        _, listing = self.call("GET", "/consult/answers")
+        self.assertEqual(listing["answers"][0]["state"], "withdrawn")
+
+    def test_outcome_errors_map_to_400_404_409(self):
+        key = self.learned()
+        self.assertEqual(self.outcome(learn_key=key, event_id="g1", verdict="maybe", source="guest")[0], 400)
+        self.assertEqual(self.outcome(event_id="g1", verdict="wrong", source="guest")[0], 400)
+        self.assertEqual(self.outcome(learn_key="*|menu|en", event_id="g1", verdict="wrong", source="guest")[0], 404)
+        self.assertEqual(self.outcome(learn_key=key, event_id="g1", verdict="confirmed", source="guest")[0], 200)
+        self.assertEqual(self.outcome(learn_key=key, event_id="g1", verdict="wrong", source="guest")[0], 409)
+
+    def test_the_outcome_route_needs_the_consult_token(self):
+        body = {"learn_key": "*|wifi|en", "event_id": "g1", "verdict": "wrong", "source": "guest"}
+        self.assertEqual(self.call("POST", "/consult/outcome", body, token=None)[0], 401)
+        self.assertEqual(self.call("POST", "/consult/outcome", body, token="wrong")[0], 401)
+
+
+class ConsultOutcomeMcpTest(unittest.TestCase):
+    def setUp(self):
+        self.backend = ConsultBackend(brunchit_consult(SEED_PATH, clock=Clock()))
+
+    def test_the_outcome_tool_mirrors_the_http_route(self):
+        miss = self.backend.call("waiter_consult", {"message": "Do you have wifi?", "resolve": False})
+        self.backend.call("waiter_consult_learn", {"learn_key": miss["learn_key"], "answer": WIFI_ANSWER})
+        args = {"learn_key": miss["learn_key"], "event_id": "g1", "verdict": "wrong", "source": "guest"}
+        body = self.backend.call("waiter_consult_outcome", args)
+        self.assertEqual((body["state"], body["withdrawn_reason"]), ("withdrawn", "net-wrong"))
+        with self.assertRaises(McpToolError) as gone:
+            self.backend.call("waiter_consult_outcome", dict(args, event_id="g2"))
+        self.assertEqual(gone.exception.code, "not_found")
+        with self.assertRaises(McpToolError) as bad:
+            self.backend.call("waiter_consult_outcome", dict(args, verdict="maybe"))
+        self.assertEqual(bad.exception.code, "bad_request")
+
+
 if __name__ == "__main__":
     unittest.main()
