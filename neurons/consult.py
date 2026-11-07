@@ -491,6 +491,38 @@ class ConsultBrain:
         with self.graph.lock:
             return self._catalogue_summary(name)
 
+    def delete_catalogue(self, name):
+        """Remove catalogue ``name`` with its items, nodes and rules. True when there was one."""
+        _short(name, "the catalogue name", limit=64)
+        with self.graph.lock:
+            meta_id = f"consult:catalogue:{name}"
+            meta = self.graph.node(meta_id)
+            if meta is None or meta.type != CATALOGUE_TYPE:
+                return False
+            prefix = f"consult:cat:{name}:"
+            for nid in [n for n in self.graph.nodes if n.startswith(prefix)]:
+                self.graph.delete_node(nid, cascade=True)
+            self.graph.delete_node(meta_id, cascade=True)
+            return True
+
+    def catalogue_content(self, name):
+        """The whole catalogue as :meth:`put_catalogue` takes it: ``{version, items, links, rules}`` (an admin read,
+        so a declaration can be compared and exported)."""
+        with self.graph.lock:
+            rules = self._rules(name)
+            meta = self.graph.node(f"consult:catalogue:{name}")
+            prefix = f"consult:cat:{name}:"
+            items, links = {}, []
+            for nid in sorted(n for n in self.graph.nodes if n.startswith(prefix)):
+                node = self.graph.node(nid)
+                if node.type == ITEM_TYPE:
+                    items[node.props["ref"]] = {"group": node.props.get("group"), "known": node.props.get("known")}
+                for e in self.graph.out(nid, layer=FACT):
+                    if e.dst.startswith(prefix):
+                        links.append([nid[len(prefix):], e.rel, e.dst[len(prefix):]])
+            return {"catalogue": name, "version": meta.props.get("version"), "items": items,
+                    "links": sorted(links), "rules": [dict(r) for r in rules]}
+
     def declare(self, session, properties):
         """``session`` excludes these properties from now on (added to what it already declared)."""
         props = _properties(properties)

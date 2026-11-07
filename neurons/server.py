@@ -259,6 +259,8 @@ class Api:
              "consult"),
             ("GET", r"/v1/brains/([^/]+)/consult/catalogues/([^/]+)", "consult.catalogue"),
             ("PUT", A + r"/consult/catalogues/([^/]+)", "admin.consult.catalogue"),
+            ("GET", A + r"/consult/catalogues/([^/]+)", "admin.consult.catalogue.read"),
+            ("DELETE", A + r"/consult/catalogues/([^/]+)", "admin.consult.catalogue.delete"),
             ("GET", r"/v1/brains/([^/]+)/consult/(answers|metrics)", "consult.read"),
             ("POST", A + r"/trust/(keys|documents|evidence)", "admin.trust"),
             ("POST", r"/v1/brains/([^/]+)/trust/(capture|evidence|answer|claim)", "trust"),
@@ -482,6 +484,15 @@ class Api:
     def op_consult_catalogue(self, request, name):
         self._query(request, ())
         return 200, self._consult(self.consult.catalogue, name)
+
+    def op_admin_consult_catalogue_delete(self, request, name):
+        self._query(request, ())
+        return 200, {"deleted": name, "existed": self._consult(self.consult.delete_catalogue, name)}
+
+    def op_admin_consult_catalogue_read(self, request, name):
+        """The whole catalogue, as it was declared (the admin token): for a pack's plan and export."""
+        self._query(request, ())
+        return 200, self._consult(self.consult.catalogue_content, name)
 
     def op_admin_consult_catalogue(self, request, name):
         """Declare or replace a catalogue of items, links and exclusion rules (curated data: the admin token)."""
