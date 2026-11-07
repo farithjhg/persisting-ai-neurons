@@ -1,0 +1,1232 @@
+{
+ "schema": "neurons.pack/1",
+ "id": "restaurant",
+ "version": "brunchit-2026-11-08",
+ "description": "Brunchit Chueca: menu, allergens, sommelier pairings and the allergen rule. Allergen data is safety-critical and must be reviewed by the restaurant before production.",
+ "facts": [
+  {
+   "id": "allergen:gluten",
+   "type": "allergen",
+   "props": {
+    "name": "gluten",
+    "label": "gluten",
+    "aliases": [
+     "gluten",
+     "wheat",
+     "trigo",
+     "celiaco",
+     "celiaca",
+     "coeliac"
+    ]
+   }
+  },
+  {
+   "id": "allergen:dairy",
+   "type": "allergen",
+   "props": {
+    "name": "dairy",
+    "label": "dairy",
+    "aliases": [
+     "dairy",
+     "milk",
+     "lactosa",
+     "lactose",
+     "leche"
+    ]
+   }
+  },
+  {
+   "id": "allergen:nuts",
+   "type": "allergen",
+   "props": {
+    "name": "nuts",
+    "label": "nut",
+    "aliases": [
+     "nut",
+     "nuts",
+     "frutos secos",
+     "nueces"
+    ]
+   }
+  },
+  {
+   "id": "allergen:egg",
+   "type": "allergen",
+   "props": {
+    "name": "egg",
+    "label": "egg",
+    "aliases": [
+     "egg",
+     "eggs",
+     "huevo",
+     "huevos"
+    ]
+   }
+  },
+  {
+   "id": "allergen:fish",
+   "type": "allergen",
+   "props": {
+    "name": "fish",
+    "label": "fish",
+    "aliases": [
+     "fish",
+     "pescado"
+    ]
+   }
+  },
+  {
+   "id": "allergen:shellfish",
+   "type": "allergen",
+   "props": {
+    "name": "shellfish",
+    "label": "shellfish",
+    "aliases": [
+     "shellfish",
+     "marisco",
+     "crustaceans"
+    ]
+   }
+  },
+  {
+   "id": "allergen:soy",
+   "type": "allergen",
+   "props": {
+    "name": "soy",
+    "label": "soy",
+    "aliases": [
+     "soy",
+     "soja"
+    ]
+   }
+  },
+  {
+   "id": "allergen:sulphites",
+   "type": "allergen",
+   "props": {
+    "name": "sulphites",
+    "label": "sulphite",
+    "aliases": [
+     "sulphite",
+     "sulphites",
+     "sulfitos",
+     "sulfito"
+    ]
+   }
+  },
+  {
+   "id": "ingredient:pan-challah",
+   "type": "ingredient",
+   "props": {
+    "name": "pan challah"
+   }
+  },
+  {
+   "id": "ingredient:pan-masa-madre",
+   "type": "ingredient",
+   "props": {
+    "name": "pan masa madre"
+   }
+  },
+  {
+   "id": "ingredient:pan-aceituna-kalamata",
+   "type": "ingredient",
+   "props": {
+    "name": "pan aceituna kalamata"
+   }
+  },
+  {
+   "id": "ingredient:bacon",
+   "type": "ingredient",
+   "props": {
+    "name": "bacon"
+   }
+  },
+  {
+   "id": "ingredient:mozzarella",
+   "type": "ingredient",
+   "props": {
+    "name": "mozzarella"
+   }
+  },
+  {
+   "id": "ingredient:cheddar",
+   "type": "ingredient",
+   "props": {
+    "name": "cheddar"
+   }
+  },
+  {
+   "id": "ingredient:crema-trufa",
+   "type": "ingredient",
+   "props": {
+    "name": "crema trufa"
+   }
+  },
+  {
+   "id": "ingredient:huevo",
+   "type": "ingredient",
+   "props": {
+    "name": "huevo"
+   }
+  },
+  {
+   "id": "ingredient:patata",
+   "type": "ingredient",
+   "props": {
+    "name": "patata"
+   }
+  },
+  {
+   "id": "ingredient:aguacate",
+   "type": "ingredient",
+   "props": {
+    "name": "aguacate"
+   }
+  },
+  {
+   "id": "ingredient:tomate",
+   "type": "ingredient",
+   "props": {
+    "name": "tomate"
+   }
+  },
+  {
+   "id": "ingredient:coliflor",
+   "type": "ingredient",
+   "props": {
+    "name": "coliflor"
+   }
+  },
+  {
+   "id": "ingredient:pipas",
+   "type": "ingredient",
+   "props": {
+    "name": "pipas"
+   }
+  },
+  {
+   "id": "ingredient:kale",
+   "type": "ingredient",
+   "props": {
+    "name": "kale"
+   }
+  },
+  {
+   "id": "ingredient:jengibre",
+   "type": "ingredient",
+   "props": {
+    "name": "jengibre"
+   }
+  },
+  {
+   "id": "ingredient:pina",
+   "type": "ingredient",
+   "props": {
+    "name": "pina"
+   }
+  },
+  {
+   "id": "ingredient:manzana",
+   "type": "ingredient",
+   "props": {
+    "name": "manzana"
+   }
+  },
+  {
+   "id": "ingredient:menta",
+   "type": "ingredient",
+   "props": {
+    "name": "menta"
+   }
+  },
+  {
+   "id": "ingredient:pimiento",
+   "type": "ingredient",
+   "props": {
+    "name": "pimiento"
+   }
+  },
+  {
+   "id": "ingredient:harissa",
+   "type": "ingredient",
+   "props": {
+    "name": "harissa"
+   }
+  },
+  {
+   "id": "ingredient:yogur-griego",
+   "type": "ingredient",
+   "props": {
+    "name": "yogur griego"
+   }
+  },
+  {
+   "id": "ingredient:tofu-ahumado",
+   "type": "ingredient",
+   "props": {
+    "name": "tofu ahumado"
+   }
+  },
+  {
+   "id": "ingredient:cafe",
+   "type": "ingredient",
+   "props": {
+    "name": "cafe"
+   }
+  },
+  {
+   "id": "ingredient:leche-avena",
+   "type": "ingredient",
+   "props": {
+    "name": "leche avena"
+   }
+  },
+  {
+   "id": "ingredient:aceite-oliva",
+   "type": "ingredient",
+   "props": {
+    "name": "aceite oliva"
+   }
+  },
+  {
+   "id": "item:croque-madame",
+   "type": "dish",
+   "props": {
+    "name": "Croque Madame",
+    "aliases": [
+     "croque",
+     "croque madame"
+    ],
+    "category": "main",
+    "price": 14.5,
+    "description": "Pan Challah artesanal, bacon, queso mozzarella, cheddar, crema de trufa y huevos al horno.",
+    "allergen_free": false
+   }
+  },
+  {
+   "id": "item:next-level-avo-toast",
+   "type": "dish",
+   "props": {
+    "name": "Next Level Avo Toast",
+    "aliases": [
+     "avo toast",
+     "avocado toast",
+     "tostada de aguacate"
+    ],
+    "category": "main",
+    "price": 12.9,
+    "description": "Pan de aceituna Kalamata, tomate, guacamole, rosa de aguacate, coliflor encurtida y pipas.",
+    "allergen_free": false
+   }
+  },
+  {
+   "id": "item:tofu-scramble",
+   "type": "dish",
+   "props": {
+    "name": "Tofu Scramble Vegano",
+    "aliases": [
+     "tofu",
+     "scramble",
+     "revuelto vegano"
+    ],
+    "category": "main",
+    "price": 11.9,
+    "description": "Revuelto de tofu ahumado con verduras de temporada sobre pan de masa madre.",
+    "allergen_free": false
+   }
+  },
+  {
+   "id": "item:shakshuka",
+   "type": "dish",
+   "props": {
+    "name": "Shakshuka",
+    "aliases": [
+     "shakshuka"
+    ],
+    "category": "main",
+    "price": 11.0,
+    "description": "Guiso de pimientos y tomate con harissa, huevos al horno, yogur griego y tosta.",
+    "allergen_free": false
+   }
+  },
+  {
+   "id": "item:huevos-rotos",
+   "type": "dish",
+   "props": {
+    "name": "Huevos Rotos con Aguacate",
+    "aliases": [
+     "huevos rotos",
+     "huevos",
+     "rotos"
+    ],
+    "category": "main",
+    "price": 12.5,
+    "description": "Huevos camperos rotos sobre patata panadera con aguacate, pimiento asado y aceite de oliva virgen extra.",
+    "allergen_free": false
+   }
+  },
+  {
+   "id": "item:pancakes",
+   "type": "dish",
+   "props": {
+    "name": "Pancakes de Masa Madre",
+    "aliases": [
+     "pancakes",
+     "tortitas"
+    ],
+    "category": "dessert",
+    "price": 9.5,
+    "description": "Torre de pancakes esponjosos con sirope de arce y frutos rojos.",
+    "allergen_free": false
+   }
+  },
+  {
+   "id": "item:zumo-green-detox",
+   "type": "drink",
+   "props": {
+    "name": "Zumo Green Detox",
+    "aliases": [
+     "green detox",
+     "zumo verde",
+     "detox"
+    ],
+    "category": "drink",
+    "price": 7.9,
+    "description": "Zumo verde funcional de kale, menta, jengibre, piña y manzana orgánica.",
+    "allergen_free": false
+   }
+  },
+  {
+   "id": "item:cafe-con-leche",
+   "type": "drink",
+   "props": {
+    "name": "Café con Leche",
+    "aliases": [
+     "cafe con leche",
+     "coffee",
+     "cafe"
+    ],
+    "category": "drink",
+    "price": 2.8,
+    "description": "Café de especialidad con leche.",
+    "allergen_free": false
+   }
+  },
+  {
+   "id": "item:flat-white-avena",
+   "type": "drink",
+   "props": {
+    "name": "Flat White con Avena",
+    "aliases": [
+     "flat white",
+     "flat white avena",
+     "cafe avena"
+    ],
+    "category": "drink",
+    "price": 3.4,
+    "description": "Flat white de especialidad con leche de avena.",
+    "allergen_free": false
+   }
+  },
+  {
+   "id": "item:agua-con-gas",
+   "type": "drink",
+   "props": {
+    "name": "Agua con Gas",
+    "aliases": [
+     "agua con gas",
+     "sparkling water",
+     "agua"
+    ],
+    "category": "drink",
+    "price": 2.5,
+    "description": "Agua mineral con gas.",
+    "allergen_free": true
+   }
+  }
+ ],
+ "synapses": [
+  {
+   "src": "ingredient:pan-challah",
+   "rel": "has_allergen",
+   "dst": "allergen:gluten"
+  },
+  {
+   "src": "ingredient:pan-challah",
+   "rel": "has_allergen",
+   "dst": "allergen:egg"
+  },
+  {
+   "src": "ingredient:pan-masa-madre",
+   "rel": "has_allergen",
+   "dst": "allergen:gluten"
+  },
+  {
+   "src": "ingredient:pan-aceituna-kalamata",
+   "rel": "has_allergen",
+   "dst": "allergen:gluten"
+  },
+  {
+   "src": "ingredient:mozzarella",
+   "rel": "has_allergen",
+   "dst": "allergen:dairy"
+  },
+  {
+   "src": "ingredient:cheddar",
+   "rel": "has_allergen",
+   "dst": "allergen:dairy"
+  },
+  {
+   "src": "ingredient:crema-trufa",
+   "rel": "has_allergen",
+   "dst": "allergen:dairy"
+  },
+  {
+   "src": "ingredient:huevo",
+   "rel": "has_allergen",
+   "dst": "allergen:egg"
+  },
+  {
+   "src": "ingredient:yogur-griego",
+   "rel": "has_allergen",
+   "dst": "allergen:dairy"
+  },
+  {
+   "src": "ingredient:tofu-ahumado",
+   "rel": "has_allergen",
+   "dst": "allergen:soy"
+  },
+  {
+   "src": "item:croque-madame",
+   "rel": "contains",
+   "dst": "ingredient:pan-challah"
+  },
+  {
+   "src": "item:croque-madame",
+   "rel": "contains",
+   "dst": "ingredient:bacon"
+  },
+  {
+   "src": "item:croque-madame",
+   "rel": "contains",
+   "dst": "ingredient:mozzarella"
+  },
+  {
+   "src": "item:croque-madame",
+   "rel": "contains",
+   "dst": "ingredient:cheddar"
+  },
+  {
+   "src": "item:croque-madame",
+   "rel": "contains",
+   "dst": "ingredient:crema-trufa"
+  },
+  {
+   "src": "item:croque-madame",
+   "rel": "contains",
+   "dst": "ingredient:huevo"
+  },
+  {
+   "src": "item:next-level-avo-toast",
+   "rel": "contains",
+   "dst": "ingredient:pan-aceituna-kalamata"
+  },
+  {
+   "src": "item:next-level-avo-toast",
+   "rel": "contains",
+   "dst": "ingredient:tomate"
+  },
+  {
+   "src": "item:next-level-avo-toast",
+   "rel": "contains",
+   "dst": "ingredient:aguacate"
+  },
+  {
+   "src": "item:next-level-avo-toast",
+   "rel": "contains",
+   "dst": "ingredient:coliflor"
+  },
+  {
+   "src": "item:next-level-avo-toast",
+   "rel": "contains",
+   "dst": "ingredient:pipas"
+  },
+  {
+   "src": "item:tofu-scramble",
+   "rel": "contains",
+   "dst": "ingredient:tofu-ahumado"
+  },
+  {
+   "src": "item:tofu-scramble",
+   "rel": "contains",
+   "dst": "ingredient:pan-masa-madre"
+  },
+  {
+   "src": "item:tofu-scramble",
+   "rel": "contains",
+   "dst": "ingredient:tomate"
+  },
+  {
+   "src": "item:shakshuka",
+   "rel": "contains",
+   "dst": "ingredient:pimiento"
+  },
+  {
+   "src": "item:shakshuka",
+   "rel": "contains",
+   "dst": "ingredient:tomate"
+  },
+  {
+   "src": "item:shakshuka",
+   "rel": "contains",
+   "dst": "ingredient:harissa"
+  },
+  {
+   "src": "item:shakshuka",
+   "rel": "contains",
+   "dst": "ingredient:huevo"
+  },
+  {
+   "src": "item:shakshuka",
+   "rel": "contains",
+   "dst": "ingredient:yogur-griego"
+  },
+  {
+   "src": "item:shakshuka",
+   "rel": "contains",
+   "dst": "ingredient:pan-masa-madre"
+  },
+  {
+   "src": "item:huevos-rotos",
+   "rel": "contains",
+   "dst": "ingredient:huevo"
+  },
+  {
+   "src": "item:huevos-rotos",
+   "rel": "contains",
+   "dst": "ingredient:patata"
+  },
+  {
+   "src": "item:huevos-rotos",
+   "rel": "contains",
+   "dst": "ingredient:aguacate"
+  },
+  {
+   "src": "item:huevos-rotos",
+   "rel": "contains",
+   "dst": "ingredient:pimiento"
+  },
+  {
+   "src": "item:huevos-rotos",
+   "rel": "contains",
+   "dst": "ingredient:aceite-oliva"
+  },
+  {
+   "src": "item:pancakes",
+   "rel": "contains",
+   "dst": "ingredient:pan-masa-madre"
+  },
+  {
+   "src": "item:pancakes",
+   "rel": "contains",
+   "dst": "ingredient:huevo"
+  },
+  {
+   "src": "item:pancakes",
+   "rel": "has_allergen",
+   "dst": "allergen:dairy"
+  },
+  {
+   "src": "item:zumo-green-detox",
+   "rel": "contains",
+   "dst": "ingredient:kale"
+  },
+  {
+   "src": "item:zumo-green-detox",
+   "rel": "contains",
+   "dst": "ingredient:menta"
+  },
+  {
+   "src": "item:zumo-green-detox",
+   "rel": "contains",
+   "dst": "ingredient:jengibre"
+  },
+  {
+   "src": "item:zumo-green-detox",
+   "rel": "contains",
+   "dst": "ingredient:pina"
+  },
+  {
+   "src": "item:zumo-green-detox",
+   "rel": "contains",
+   "dst": "ingredient:manzana"
+  },
+  {
+   "src": "item:cafe-con-leche",
+   "rel": "contains",
+   "dst": "ingredient:cafe"
+  },
+  {
+   "src": "item:cafe-con-leche",
+   "rel": "has_allergen",
+   "dst": "allergen:dairy"
+  },
+  {
+   "src": "item:flat-white-avena",
+   "rel": "contains",
+   "dst": "ingredient:cafe"
+  },
+  {
+   "src": "item:flat-white-avena",
+   "rel": "contains",
+   "dst": "ingredient:leche-avena"
+  },
+  {
+   "src": "item:croque-madame",
+   "rel": "pairs_with",
+   "dst": "item:cafe-con-leche",
+   "weight": 0.8
+  },
+  {
+   "src": "item:croque-madame",
+   "rel": "pairs_with",
+   "dst": "item:zumo-green-detox",
+   "weight": 0.5
+  },
+  {
+   "src": "item:next-level-avo-toast",
+   "rel": "pairs_with",
+   "dst": "item:zumo-green-detox",
+   "weight": 0.9
+  },
+  {
+   "src": "item:next-level-avo-toast",
+   "rel": "pairs_with",
+   "dst": "item:flat-white-avena",
+   "weight": 0.6
+  },
+  {
+   "src": "item:tofu-scramble",
+   "rel": "pairs_with",
+   "dst": "item:zumo-green-detox",
+   "weight": 0.9
+  },
+  {
+   "src": "item:tofu-scramble",
+   "rel": "pairs_with",
+   "dst": "item:flat-white-avena",
+   "weight": 0.7
+  },
+  {
+   "src": "item:shakshuka",
+   "rel": "pairs_with",
+   "dst": "item:cafe-con-leche",
+   "weight": 0.7
+  },
+  {
+   "src": "item:shakshuka",
+   "rel": "pairs_with",
+   "dst": "item:agua-con-gas",
+   "weight": 0.5
+  },
+  {
+   "src": "item:huevos-rotos",
+   "rel": "pairs_with",
+   "dst": "item:zumo-green-detox",
+   "weight": 0.8
+  },
+  {
+   "src": "item:huevos-rotos",
+   "rel": "pairs_with",
+   "dst": "item:cafe-con-leche",
+   "weight": 0.6
+  },
+  {
+   "src": "item:huevos-rotos",
+   "rel": "pairs_with",
+   "dst": "item:agua-con-gas",
+   "weight": 0.5
+  },
+  {
+   "src": "item:pancakes",
+   "rel": "pairs_with",
+   "dst": "item:cafe-con-leche",
+   "weight": 0.8
+  },
+  {
+   "src": "item:pancakes",
+   "rel": "pairs_with",
+   "dst": "item:flat-white-avena",
+   "weight": 0.6
+  }
+ ],
+ "constraints": [
+  {
+   "id": "constraint:allergens",
+   "shape": "path",
+   "expect": "absent",
+   "paths": [
+    [
+     "has_allergen"
+    ],
+    [
+     "contains",
+     "has_allergen"
+    ]
+   ],
+   "record": "declares_allergy",
+   "engine": "constraint/v1"
+  }
+ ],
+ "signals": [
+  {
+   "id": "signal:accepted",
+   "on": "accepted",
+   "relation": "pairs_with",
+   "delta": 0.2
+  },
+  {
+   "id": "signal:rejected",
+   "on": "rejected",
+   "relation": "pairs_with",
+   "delta": -0.1
+  }
+ ],
+ "catalogues": {
+  "menu": {
+   "items": {
+    "item:croque-madame": {
+     "group": "main",
+     "known": true
+    },
+    "item:next-level-avo-toast": {
+     "group": "main",
+     "known": true
+    },
+    "item:tofu-scramble": {
+     "group": "main",
+     "known": true
+    },
+    "item:shakshuka": {
+     "group": "main",
+     "known": true
+    },
+    "item:huevos-rotos": {
+     "group": "main",
+     "known": true
+    },
+    "item:pancakes": {
+     "group": "dessert",
+     "known": true
+    },
+    "item:zumo-green-detox": {
+     "group": "drink",
+     "known": true
+    },
+    "item:cafe-con-leche": {
+     "group": "drink",
+     "known": true
+    },
+    "item:flat-white-avena": {
+     "group": "drink",
+     "known": true
+    },
+    "item:agua-con-gas": {
+     "group": "drink",
+     "known": true
+    }
+   },
+   "links": [
+    [
+     "ingredient:pan-challah",
+     "has_allergen",
+     "allergen:gluten"
+    ],
+    [
+     "ingredient:pan-challah",
+     "has_allergen",
+     "allergen:egg"
+    ],
+    [
+     "ingredient:pan-masa-madre",
+     "has_allergen",
+     "allergen:gluten"
+    ],
+    [
+     "ingredient:pan-aceituna-kalamata",
+     "has_allergen",
+     "allergen:gluten"
+    ],
+    [
+     "ingredient:mozzarella",
+     "has_allergen",
+     "allergen:dairy"
+    ],
+    [
+     "ingredient:cheddar",
+     "has_allergen",
+     "allergen:dairy"
+    ],
+    [
+     "ingredient:crema-trufa",
+     "has_allergen",
+     "allergen:dairy"
+    ],
+    [
+     "ingredient:huevo",
+     "has_allergen",
+     "allergen:egg"
+    ],
+    [
+     "ingredient:yogur-griego",
+     "has_allergen",
+     "allergen:dairy"
+    ],
+    [
+     "ingredient:tofu-ahumado",
+     "has_allergen",
+     "allergen:soy"
+    ],
+    [
+     "item:croque-madame",
+     "contains",
+     "ingredient:pan-challah"
+    ],
+    [
+     "item:croque-madame",
+     "contains",
+     "ingredient:bacon"
+    ],
+    [
+     "item:croque-madame",
+     "contains",
+     "ingredient:mozzarella"
+    ],
+    [
+     "item:croque-madame",
+     "contains",
+     "ingredient:cheddar"
+    ],
+    [
+     "item:croque-madame",
+     "contains",
+     "ingredient:crema-trufa"
+    ],
+    [
+     "item:croque-madame",
+     "contains",
+     "ingredient:huevo"
+    ],
+    [
+     "item:next-level-avo-toast",
+     "contains",
+     "ingredient:pan-aceituna-kalamata"
+    ],
+    [
+     "item:next-level-avo-toast",
+     "contains",
+     "ingredient:tomate"
+    ],
+    [
+     "item:next-level-avo-toast",
+     "contains",
+     "ingredient:aguacate"
+    ],
+    [
+     "item:next-level-avo-toast",
+     "contains",
+     "ingredient:coliflor"
+    ],
+    [
+     "item:next-level-avo-toast",
+     "contains",
+     "ingredient:pipas"
+    ],
+    [
+     "item:tofu-scramble",
+     "contains",
+     "ingredient:tofu-ahumado"
+    ],
+    [
+     "item:tofu-scramble",
+     "contains",
+     "ingredient:pan-masa-madre"
+    ],
+    [
+     "item:tofu-scramble",
+     "contains",
+     "ingredient:tomate"
+    ],
+    [
+     "item:shakshuka",
+     "contains",
+     "ingredient:pimiento"
+    ],
+    [
+     "item:shakshuka",
+     "contains",
+     "ingredient:tomate"
+    ],
+    [
+     "item:shakshuka",
+     "contains",
+     "ingredient:harissa"
+    ],
+    [
+     "item:shakshuka",
+     "contains",
+     "ingredient:huevo"
+    ],
+    [
+     "item:shakshuka",
+     "contains",
+     "ingredient:yogur-griego"
+    ],
+    [
+     "item:shakshuka",
+     "contains",
+     "ingredient:pan-masa-madre"
+    ],
+    [
+     "item:huevos-rotos",
+     "contains",
+     "ingredient:huevo"
+    ],
+    [
+     "item:huevos-rotos",
+     "contains",
+     "ingredient:patata"
+    ],
+    [
+     "item:huevos-rotos",
+     "contains",
+     "ingredient:aguacate"
+    ],
+    [
+     "item:huevos-rotos",
+     "contains",
+     "ingredient:pimiento"
+    ],
+    [
+     "item:huevos-rotos",
+     "contains",
+     "ingredient:aceite-oliva"
+    ],
+    [
+     "item:pancakes",
+     "contains",
+     "ingredient:pan-masa-madre"
+    ],
+    [
+     "item:pancakes",
+     "contains",
+     "ingredient:huevo"
+    ],
+    [
+     "item:pancakes",
+     "has_allergen",
+     "allergen:dairy"
+    ],
+    [
+     "item:zumo-green-detox",
+     "contains",
+     "ingredient:kale"
+    ],
+    [
+     "item:zumo-green-detox",
+     "contains",
+     "ingredient:menta"
+    ],
+    [
+     "item:zumo-green-detox",
+     "contains",
+     "ingredient:jengibre"
+    ],
+    [
+     "item:zumo-green-detox",
+     "contains",
+     "ingredient:pina"
+    ],
+    [
+     "item:zumo-green-detox",
+     "contains",
+     "ingredient:manzana"
+    ],
+    [
+     "item:cafe-con-leche",
+     "contains",
+     "ingredient:cafe"
+    ],
+    [
+     "item:cafe-con-leche",
+     "has_allergen",
+     "allergen:dairy"
+    ],
+    [
+     "item:flat-white-avena",
+     "contains",
+     "ingredient:cafe"
+    ],
+    [
+     "item:flat-white-avena",
+     "contains",
+     "ingredient:leche-avena"
+    ]
+   ],
+   "names": {
+    "allergen:gluten": [
+     "gluten",
+     "wheat",
+     "trigo",
+     "celiaco",
+     "celiaca",
+     "coeliac",
+     "celiac",
+     "celiacs",
+     "coeliacs",
+     "celiacos",
+     "celiacas"
+    ],
+    "allergen:dairy": [
+     "dairy",
+     "milk",
+     "lactosa",
+     "lactose",
+     "leche"
+    ],
+    "allergen:nuts": [
+     "nuts",
+     "nut",
+     "frutos secos",
+     "nueces",
+     "peanut",
+     "peanuts"
+    ],
+    "allergen:egg": [
+     "egg",
+     "eggs",
+     "huevo",
+     "huevos"
+    ],
+    "allergen:fish": [
+     "fish",
+     "pescado"
+    ],
+    "allergen:shellfish": [
+     "shellfish",
+     "marisco",
+     "crustaceans"
+    ],
+    "allergen:soy": [
+     "soy",
+     "soja"
+    ],
+    "allergen:sulphites": [
+     "sulphites",
+     "sulphite",
+     "sulfitos",
+     "sulfito"
+    ],
+    "item:croque-madame": [
+     "Croque Madame",
+     "croque",
+     "croque madame"
+    ],
+    "item:next-level-avo-toast": [
+     "Next Level Avo Toast",
+     "avo toast",
+     "avocado toast",
+     "tostada de aguacate"
+    ],
+    "item:tofu-scramble": [
+     "Tofu Scramble Vegano",
+     "tofu",
+     "scramble",
+     "revuelto vegano"
+    ],
+    "item:shakshuka": [
+     "Shakshuka",
+     "shakshuka"
+    ],
+    "item:huevos-rotos": [
+     "Huevos Rotos con Aguacate",
+     "huevos rotos",
+     "huevos",
+     "rotos"
+    ],
+    "item:pancakes": [
+     "Pancakes de Masa Madre",
+     "pancakes",
+     "tortitas"
+    ],
+    "item:zumo-green-detox": [
+     "Zumo Green Detox",
+     "green detox",
+     "zumo verde",
+     "detox"
+    ],
+    "item:cafe-con-leche": [
+     "Café con Leche",
+     "cafe con leche",
+     "coffee",
+     "cafe"
+    ],
+    "item:flat-white-avena": [
+     "Flat White con Avena",
+     "flat white",
+     "flat white avena",
+     "cafe avena"
+    ],
+    "item:agua-con-gas": [
+     "Agua con Gas",
+     "agua con gas",
+     "sparkling water",
+     "agua"
+    ],
+    "allergen:any": [
+     "allergen",
+     "allergens",
+     "allergy",
+     "allergies",
+     "alergeno",
+     "alergenos",
+     "alergia",
+     "alergias",
+     "intolerance",
+     "intolerances",
+     "intolerancia",
+     "intolerancias"
+    ]
+   },
+   "rules": [
+    {
+     "name": "allergens",
+     "paths": [
+      [
+       "has_allergen"
+      ],
+      [
+       "contains",
+       "has_allergen"
+      ]
+     ],
+     "unknown": "unsafe"
+    }
+   ]
+  }
+ },
+ "learn_policy": {
+  "never_labels": [
+   "topic:allergen"
+  ],
+  "refuse_answers_mentioning": {
+   "menu": [
+    "allergen"
+   ]
+  },
+  "check_answers": "menu",
+  "max_wrong_upper": 0.02,
+  "audit_floor": 0.05
+ }
+}

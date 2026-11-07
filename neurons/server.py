@@ -12,9 +12,11 @@ The wrapper adds no behaviour the library lacks: it authenticates, validates, ma
 Consult (``neurons.consult``), brain token: ``POST /v1/brains/<name>/consult/sessions`` opens a session,
 ``GET .../consult/sessions/<s>`` reads it, ``POST .../consult/sessions/<s>/close`` closes it and learns from its
 feedback; ``POST .../consult/(recall|learn|rank|feedback|observe|forget)`` and ``GET .../consult/(answers|metrics)``.
-A refused ``learn`` is 422 with ``code`` ``empty``, ``too_long`` or ``personal_data``; a closed session is 409. The rule
-engine: ``PUT /v1/brains/<name>/admin/consult/catalogues/<catalogue>`` (admin token) declares items, links and exclusion
-rules; ``POST .../consult/(declare|check|alternatives)`` and ``GET .../consult/catalogues/<catalogue>`` use them.
+A refused ``learn`` is 422 with ``code`` ``empty``, ``too_long``, ``personal_data`` or ``refused_by_policy``; a closed
+session is 409. The rule engine: ``PUT /v1/brains/<name>/admin/consult/catalogues/<catalogue>`` (admin token) declares
+items, links, exclusion rules and names, ``GET`` and ``DELETE`` on it read and remove it; ``POST
+.../consult/(declare|check|alternatives)`` and ``GET .../consult/catalogues/<catalogue>`` use them. The learn policy:
+``PUT``, ``GET`` and ``DELETE /v1/brains/<name>/admin/consult/policy`` (admin token).
 
 Trust (``neurons.trust``): ``POST /v1/brains/<name>/trust/(capture|evidence|answer|claim)`` and
 ``GET /v1/brains/<name>/trust/stats`` take the brain token; ``POST /v1/brains/<name>/admin/trust/(keys|documents|evidence)``
@@ -261,6 +263,9 @@ class Api:
             ("PUT", A + r"/consult/catalogues/([^/]+)", "admin.consult.catalogue"),
             ("GET", A + r"/consult/catalogues/([^/]+)", "admin.consult.catalogue.read"),
             ("DELETE", A + r"/consult/catalogues/([^/]+)", "admin.consult.catalogue.delete"),
+            ("PUT", A + r"/consult/policy", "admin.consult.policy"),
+            ("GET", A + r"/consult/policy", "admin.consult.policy.read"),
+            ("DELETE", A + r"/consult/policy", "admin.consult.policy.delete"),
             ("GET", r"/v1/brains/([^/]+)/consult/(answers|metrics)", "consult.read"),
             ("POST", A + r"/trust/(keys|documents|evidence)", "admin.trust"),
             ("POST", r"/v1/brains/([^/]+)/trust/(capture|evidence|answer|claim)", "trust"),
@@ -420,7 +425,7 @@ class Api:
         "alternatives": (("catalogue", "group"), ("session", "properties", "exclude", "limit")),
     }
     CONSULT_STATUS = {"bad_request": 400, "not_found": 404, "session_closed": 409, "empty": 422, "too_long": 422,
-                      "personal_data": 422}
+                      "personal_data": 422, "refused_by_policy": 422}
 
     def _consult(self, fn, *args, **kwargs):
         """Call the consult library under the brain's lock, mapping its refusals to the error table."""
@@ -487,6 +492,7 @@ class Api:
 
     def op_admin_consult_catalogue_delete(self, request, name):
         self._query(request, ())
+        request.key("admin.consult.catalogue.delete")
         return 200, {"deleted": name, "existed": self._consult(self.consult.delete_catalogue, name)}
 
     def op_admin_consult_catalogue_read(self, request, name):
@@ -498,9 +504,25 @@ class Api:
         """Declare or replace a catalogue of items, links and exclusion rules (curated data: the admin token)."""
         self._query(request, ())
         request.key("consult")
-        body = _finite(request.body(required=("items",), optional=("links", "rules", "version")), "the body")
+        body = _finite(request.body(required=("items",), optional=("links", "rules", "version", "names")), "the body")
         return 200, self._consult(self.consult.put_catalogue, name, body["items"], body.get("links") or (),
-                                  body.get("rules") or (), body.get("version"))
+                                  body.get("rules") or (), body.get("version"), body.get("names"))
+
+    def op_admin_consult_policy(self, request):
+        """Declare or replace the consult learn policy (the admin token): what may be learned and served."""
+        self._query(request, ())
+        request.key("admin.consult.policy")
+        body = _finite(request.body(required=("policy",), optional=("owner",)), "the body")
+        return 200, self._consult(self.consult.put_policy, body["policy"], body.get("owner"))
+
+    def op_admin_consult_policy_read(self, request):
+        self._query(request, ())
+        return 200, self._consult(self.consult.policy)
+
+    def op_admin_consult_policy_delete(self, request):
+        self._query(request, ())
+        request.key("admin.consult.policy.delete")
+        return 200, {"deleted": "learn_policy", "existed": self._consult(self.consult.delete_policy)}
 
     def op_consult_read(self, request, what):
         self._query(request, ())

@@ -22,10 +22,17 @@ that feedback into LEARNED synapses (``context label -engages-> candidate``) tha
 
 The brain knows nothing about the host's business. Context labels, candidates and ``version`` are opaque strings the
 host chooses; the brain only compares them. What counts as "the same question" is generic: the context labels, the
-content words of the masked text (without the words the host lists in ``mentions``) and the answer language. Its
-only screening is generic too: personal data is masked in every text and an answer carrying any is never learned.
-Any business rule about what may be learned (a claim only the host's own rules may make, say) is the host's, checked
-before it calls ``learn``.
+content words of the masked text (without the words the host lists in ``mentions``) and the answer language.
+Personal data is masked in every text and an answer carrying any is never learned.
+
+What may be learned and served is the domain's to declare, as data: the *learn policy* (``put_policy``, an admin
+declaration, usually from a domain pack). ``never_labels`` are context labels whose questions are never learned nor
+answered from memory (the host labels a turn with a topic only its own rules may answer).
+``refuse_answers_mentioning`` names, per catalogue, kinds of node (the part of a node's id before ``:``) whose
+``names`` an answer may never contain: such an answer is refused when learned and not served if a name was added
+later. ``check_answers`` names a catalogue whose items an answer may mention: before a learned answer is served, every
+item it names is checked against what the session declared, and an answer naming an item that is not ``allowed`` is
+not served. Names match whole words, without case or accents.
 
 State lives in the graph, so it is written ahead to the event log and survives a restart: sessions are EPISODIC
 neurons, learned answers LEARNED neurons, labels and candidates the ends of LEARNED synapses. Learn keys handed out
@@ -77,6 +84,12 @@ MAX_RULES = 16
 MAX_PATH = 4                    # relations in one rule path: its hop limit
 MAX_CHECK = 200                 # items in one check
 MAX_DECLARED = 32               # properties one session may exclude
+MAX_NAMES = 32                  # names one catalogue node goes by
+POLICY = "consult:policy"
+POLICY_TYPE = "consult_policy"
+POLICY_FIELDS = ("never_labels", "refuse_answers_mentioning", "check_answers", "max_wrong_upper", "audit_floor")
+MAX_POLICY_LABELS = 64
+MAX_POLICY_KINDS = 16
 
 # Words that carry no meaning for "is this the same question" (English and Spanish). Negations ("not", "no", "sin",
 # "without") are deliberately NOT here.
@@ -210,6 +223,7 @@ class ConsultBrain:
         self.graph = graph
         self._issued = OrderedDict()   # learn_key -> version of the context it was issued for
         self._issued_lock = threading.Lock()
+        self._names = {}               # catalogue -> (its version, [(ref, kind, [name token tuples])])
 
     # ------------------------------------------------------------------ sessions
 
@@ -267,8 +281,11 @@ class ConsultBrain:
     def recall(self, text, language, context=None, session=None):
         """A HIT ``{"outcome": "HIT", "answer", "source", "key"}`` from a learned answer, or a MISS
         ``{"outcome": "MISS", "reason", "learn_key"}``. ``reason`` is ``unknown`` (never learned), ``stale`` (learned
-        for another ``version``), ``expired`` (past its ``ttl_seconds``) or ``not_learnable`` (``learn_key`` is
-        null). Without ``session`` a new one is opened; the result always names it."""
+        for another ``version``), ``expired`` (past its ``ttl_seconds``), ``not_learnable`` (``learn_key`` is null:
+        the question can't be learned, or a label is one of the learn policy's ``never_labels``), ``policy`` (the
+        learned answer names something the learn policy now refuses; it may be learned again) or ``rule`` (the learned
+        answer names an item that isn't allowed for what this session declared; ``learn_key`` is null). Without
+        ``session`` a new one is opened; the result always names it."""
         if not isinstance(text, str) or not text.strip() or len(text) > MAX_TEXT_CHARS:
             raise ConsultError("bad_request", f"'text' must be 1 to {MAX_TEXT_CHARS} characters")
         _short(language, "'language'", limit=8)
@@ -276,7 +293,9 @@ class ConsultBrain:
         with self.graph.lock:
             sid = session if session is not None else self.open_session()["session"]
             p = self._open(sid).props
-            key = answer_key(labels, mask(text), language, mentions)
+            policy = self._policy()
+            blocked = bool(set(labels) & set(policy.get("never_labels", ())))
+            key = None if blocked else answer_key(labels, mask(text), language, mentions)
             found = self.graph.node(self._answer_id(key)) if key is not None else None
             now = self.graph.clock()
             if key is None:
@@ -288,12 +307,16 @@ class ConsultBrain:
             elif found.props.get("expires_at") is not None and now >= found.props["expires_at"]:
                 reason = "expired"
             else:
-                self.graph.set_props(sid, turns=p["turns"] + 1, hits=p["hits"] + 1)
-                hits = self._state()["answer_hits"] + 1
-                self.graph.set_props(STATE, answer_hits=hits)
-                self.graph.activate(found.id)
-                return {"outcome": "HIT", "answer": found.props["text"], "source": found.props["source"],
-                        "key": key, "session": sid}
+                reason = self._screen(found.props["text"], policy, sid)
+                if reason is None:
+                    self.graph.set_props(sid, turns=p["turns"] + 1, hits=p["hits"] + 1)
+                    hits = self._state()["answer_hits"] + 1
+                    self.graph.set_props(STATE, answer_hits=hits)
+                    self.graph.activate(found.id)
+                    return {"outcome": "HIT", "answer": found.props["text"], "source": found.props["source"],
+                            "key": key, "session": sid}
+                if reason == "rule":
+                    key = None  # the answer stands for others; this session needs the host's own answer
             self.graph.set_props(sid, turns=p["turns"] + 1, misses=p["misses"] + 1)
         if key is not None:
             with self._issued_lock:
@@ -329,6 +352,12 @@ class ConsultBrain:
         if has_personal_data(text):
             raise ConsultError("personal_data", "the answer contains personal data")
         with self.graph.lock:
+            policy = self._policy()
+            labels = learn_key.split("|", 1)[0].split(",")
+            if set(labels) & set(policy.get("never_labels", ())):
+                raise ConsultError("refused_by_policy", "the learn policy never learns this question")
+            if self._refused(text, policy):
+                raise ConsultError("refused_by_policy", "the answer names something the learn policy refuses")
             now = self.graph.clock()
             expires_at = now + ttl_seconds if ttl_seconds is not None else None
             self.graph.add_node(self._answer_id(learn_key), ANSWER_TYPE, LEARNED, key=learn_key, text=text,
@@ -434,11 +463,12 @@ class ConsultBrain:
 
     # ------------------------------------------------------------------ catalogue and rules
 
-    def put_catalogue(self, name, items, links=(), rules=(), version=None):
+    def put_catalogue(self, name, items, links=(), rules=(), version=None, names=None):
         """Declare (or replace) catalogue ``name``: ``items`` ``{id: {"group", "known"}}``, ``links`` ``[[src, rel,
-        dst], ...]`` from an item or another node, and exclusion ``rules`` ``[{"name", "paths", "unknown"}]``.
-        ``known: false`` means the host has no data for the item. Sending the stored ``version`` again changes
-        nothing. Everything is FACT: curated, logged, never learned."""
+        dst], ...]`` from an item or another node, exclusion ``rules`` ``[{"name", "paths", "unknown"}]`` and the
+        ``names`` ``{id: [name, ...]}`` an item or node goes by in text (for the learn policy; a named id that is no
+        item and no link end is kept as a node of its own). ``known: false`` means the host has no data for the item.
+        Sending the stored ``version`` again changes nothing. Everything is FACT: curated, logged, never learned."""
         _short(name, "the catalogue name", limit=64)
         if ":" in name:
             raise ConsultError("bad_request", "the catalogue name can't contain ':'")
@@ -447,6 +477,7 @@ class ConsultBrain:
         items = _catalogue_items(items)
         links = _catalogue_links(links)
         rules = _catalogue_rules(rules)
+        names = _names_spec(names)
         with self.graph.lock:
             meta_id = f"consult:catalogue:{name}"
             meta = self.graph.node(meta_id)
@@ -461,6 +492,8 @@ class ConsultBrain:
             for src, _, dst in links:
                 for ref in (src, dst):
                     wanted.setdefault(prefix + ref, ("node", None))
+            for ref in names:
+                wanted.setdefault(prefix + ref, ("node", None))
             for nid in old:
                 if nid not in wanted:
                     self.graph.delete_node(nid, cascade=True)
@@ -470,16 +503,21 @@ class ConsultBrain:
                 props = dict(ref=ref, catalogue=name)
                 if kind == "item":
                     props.update(group=spec["group"], known=spec["known"])
+                if ref in names:
+                    props["names"] = names[ref]
                 node = self.graph.node(nid)
                 if node is None or node.type != type_:
                     if node is not None:
                         self.graph.delete_node(nid, cascade=True)
                     self.graph.add_node(nid, type_, FACT, **props)
                 elif node.props != props:
+                    if "names" in node.props and "names" not in props:
+                        self.graph.unset_props(nid, "names")
                     self.graph.set_props(nid, **props)
             for src, rel, dst in links:
                 self.graph.add_edge(prefix + src, rel, prefix + dst, FACT)
-            summary = dict(version=version, rules=rules, items=len(items), links=len(links))
+            revision = (meta.props.get("revision", 0) if meta is not None else 0) + 1
+            summary = dict(version=version, rules=rules, items=len(items), links=len(links), revision=revision)
             if meta is None:
                 self.graph.add_node(meta_id, CATALOGUE_TYPE, FACT, name=name, **summary)
             else:
@@ -512,16 +550,123 @@ class ConsultBrain:
             rules = self._rules(name)
             meta = self.graph.node(f"consult:catalogue:{name}")
             prefix = f"consult:cat:{name}:"
-            items, links = {}, []
+            items, links, names = {}, [], {}
             for nid in sorted(n for n in self.graph.nodes if n.startswith(prefix)):
                 node = self.graph.node(nid)
                 if node.type == ITEM_TYPE:
                     items[node.props["ref"]] = {"group": node.props.get("group"), "known": node.props.get("known")}
+                if node.props.get("names"):
+                    names[node.props["ref"]] = list(node.props["names"])
                 for e in self.graph.out(nid, layer=FACT):
                     if e.dst.startswith(prefix):
                         links.append([nid[len(prefix):], e.rel, e.dst[len(prefix):]])
             return {"catalogue": name, "version": meta.props.get("version"), "items": items,
-                    "links": sorted(links), "rules": [dict(r) for r in rules]}
+                    "links": sorted(links), "rules": [dict(r) for r in rules], "names": names}
+
+    # ------------------------------------------------------------------ learn policy
+
+    def put_policy(self, policy, owner=None):
+        """Declare (or replace) the learn policy (see the module's docstring). ``owner`` names who declared it, such
+        as ``pack:<id>``. Returns ``{"policy", "owner"}``."""
+        policy = _policy_spec(policy)
+        if owner is not None:
+            _short(owner, "'owner'")
+        with self.graph.lock:
+            node = self.graph.node(POLICY)
+            if node is not None and node.type != POLICY_TYPE:
+                raise ConsultError("bad_request", f"{POLICY!r} is taken by another neuron")
+            if node is None:
+                self.graph.add_node(POLICY, POLICY_TYPE, FACT, policy=policy, owner=owner)
+            else:
+                self.graph.set_props(POLICY, policy=policy, owner=owner)
+            return {"policy": policy, "owner": owner}
+
+    def policy(self):
+        """The learn policy as declared: ``{"policy", "owner"}``; ``not_found`` when none was declared."""
+        with self.graph.lock:
+            node = self.graph.node(POLICY)
+            if node is None or node.type != POLICY_TYPE:
+                raise ConsultError("not_found", "no learn policy is declared")
+            return {"policy": node.props["policy"], "owner": node.props.get("owner")}
+
+    def delete_policy(self):
+        """Remove the learn policy. True when there was one."""
+        with self.graph.lock:
+            node = self.graph.node(POLICY)
+            if node is None or node.type != POLICY_TYPE:
+                return False
+            self.graph.delete_node(POLICY, cascade=True)
+            return True
+
+    def _policy(self):
+        node = self.graph.node(POLICY)
+        return node.props["policy"] if node is not None and node.type == POLICY_TYPE else {}
+
+    def _catalogue_names(self, catalogue):
+        """``[(ref, kind, [name token tuples])]`` of the catalogue's named nodes, or None when it isn't declared;
+        cached per catalogue revision."""
+        meta = self.graph.node(f"consult:catalogue:{catalogue}")
+        if meta is None or meta.type != CATALOGUE_TYPE:
+            return None
+        revision = meta.props.get("revision", 0)
+        cached = self._names.get(catalogue)
+        if cached is not None and cached[0] == revision:
+            return cached[1]
+        prefix = f"consult:cat:{catalogue}:"
+        named = []
+        for nid in sorted(n for n in self.graph.nodes if n.startswith(prefix)):
+            props = self.graph.node(nid).props
+            spellings = [tuple(tokens(n)) for n in props.get("names", [])]
+            spellings = [s for s in spellings if s]
+            if spellings:
+                named.append((props["ref"], props["ref"].split(":", 1)[0], spellings))
+        self._names[catalogue] = (revision, named)
+        return named
+
+    def _named(self, catalogue, words, kinds=None):
+        """Refs of ``catalogue``'s nodes (of ``kinds`` when given) whose names occur in ``words`` as whole words;
+        None when the catalogue isn't declared."""
+        named = self._catalogue_names(catalogue)
+        if named is None:
+            return None
+        found = []
+        for ref, kind, spellings in named:
+            if kinds is not None and kind not in kinds:
+                continue
+            if any(_occurs(spelling, words) for spelling in spellings):
+                found.append(ref)
+        return found
+
+    def _refused(self, text, policy):
+        """True when ``text`` names a node the policy's ``refuse_answers_mentioning`` forbids (or names a catalogue
+        that isn't declared: unchecked is never allowed)."""
+        words = tokens(text)
+        for catalogue, kinds in policy.get("refuse_answers_mentioning", {}).items():
+            found = self._named(catalogue, words, set(kinds))
+            if found is None or found:
+                return True
+        return False
+
+    def _screen(self, text, policy, session):
+        """Why a learned answer may not be served to ``session`` now, or None: ``policy`` (it names something the
+        policy forbids) or ``rule`` (it names a ``check_answers`` item that isn't allowed for what the session
+        declared)."""
+        if self._refused(text, policy):
+            return "policy"
+        catalogue = policy.get("check_answers")
+        if catalogue:
+            excluded = list(self._node(session).props.get("declared", []))
+            if excluded:
+                named = self._named(catalogue, tokens(text))
+                if named is None:
+                    return "rule"
+                rules = self._rules(catalogue)
+                for ref in named:
+                    node = self.graph.node(f"consult:cat:{catalogue}:{ref}")
+                    if node is not None and node.type == ITEM_TYPE \
+                            and self._verdict(catalogue, rules, ref, excluded)["verdict"] != "allowed":
+                        return "rule"
+        return None
 
     def declare(self, session, properties):
         """``session`` excludes these properties from now on (added to what it already declared)."""
@@ -698,6 +843,72 @@ def _ref(value, what):
     if any(c.isspace() for c in value):
         raise ConsultError("bad_request", f"{what} can't contain whitespace")
     return value
+
+
+def _occurs(spelling, words):
+    """True when the token tuple ``spelling`` occurs in ``words`` as consecutive whole words."""
+    n = len(spelling)
+    return any(tuple(words[i:i + n]) == spelling for i in range(len(words) - n + 1))
+
+
+def _names_spec(names):
+    if names is None:
+        return {}
+    if not isinstance(names, dict) or len(names) > MAX_CATALOGUE_ITEMS:
+        raise ConsultError("bad_request", f"'names' must be an object of at most {MAX_CATALOGUE_ITEMS} id: [name, ...]")
+    out = {}
+    for ref, spellings in names.items():
+        _ref(ref, "a named id")
+        if not isinstance(spellings, (list, tuple)) or not 1 <= len(spellings) <= MAX_NAMES:
+            raise ConsultError("bad_request", f"a node goes by 1 to {MAX_NAMES} names")
+        for spelling in spellings:
+            _short(spelling, "a name")
+            if not tokens(spelling):
+                raise ConsultError("bad_request", "a name must hold at least one word")
+        out[ref] = list(dict.fromkeys(spellings))
+    return out
+
+
+def _policy_spec(policy):
+    if not isinstance(policy, dict):
+        raise ConsultError("bad_request", "the learn policy must be an object")
+    unknown = sorted(set(policy) - set(POLICY_FIELDS))
+    if unknown:
+        raise ConsultError("bad_request", f"unknown learn policy field(s): {', '.join(unknown)}")
+    out = {}
+    if "never_labels" in policy:
+        raw = policy["never_labels"]
+        if not isinstance(raw, (list, tuple)) or len(raw) > MAX_POLICY_LABELS:
+            raise ConsultError("bad_request", f"'never_labels' must be a list of at most {MAX_POLICY_LABELS} labels")
+        labels = []
+        for label in raw:
+            labels.extend(x for x in _labels([label]) if x not in labels)
+        out["never_labels"] = labels
+    if "refuse_answers_mentioning" in policy:
+        refuse = policy["refuse_answers_mentioning"]
+        if not isinstance(refuse, dict) or len(refuse) > MAX_RULES:
+            raise ConsultError("bad_request", "'refuse_answers_mentioning' must be an object of catalogue: [kind, ...]")
+        out["refuse_answers_mentioning"] = {}
+        for catalogue, kinds in refuse.items():
+            _short(catalogue, "a catalogue name", limit=64)
+            if not isinstance(kinds, (list, tuple)) or not 1 <= len(kinds) <= MAX_POLICY_KINDS:
+                raise ConsultError("bad_request", f"a catalogue's refused kinds are 1 to {MAX_POLICY_KINDS} kinds")
+            for kind in kinds:
+                _ref(kind, "a kind")
+                if ":" in kind:
+                    raise ConsultError("bad_request", "a kind is the part of an id before ':', without it")
+            out["refuse_answers_mentioning"][catalogue] = list(dict.fromkeys(kinds))
+    if policy.get("check_answers") is not None:
+        out["check_answers"] = _short(policy["check_answers"], "'check_answers'", limit=64)
+    for field in ("max_wrong_upper", "audit_floor"):
+        if field in policy:
+            value = policy[field]
+            ok = not isinstance(value, bool) and isinstance(value, (int, float)) and math.isfinite(value) \
+                and 0 < value <= 1
+            if not ok:
+                raise ConsultError("bad_request", f"'{field}' must be a number above 0 and at most 1")
+            out[field] = float(value)
+    return out
 
 
 def _catalogue_items(items):
