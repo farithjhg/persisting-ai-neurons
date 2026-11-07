@@ -11,6 +11,7 @@ The resolver is injected by the host (the counting fake here); the core stays
 model-free. The returned shapes are identical to the HTTP routes'.
 """
 
+import json
 import os
 import unittest
 
@@ -114,3 +115,64 @@ class WaiterMcpWithoutCredentialTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WaiterMcpRemoteTest(unittest.TestCase):
+    """``--url``: the same three tools against a running consult server over HTTP, with the same JSON and codes."""
+
+    def setUp(self):
+        import threading
+
+        from test_waiter_consult import CountingLLM as Llm
+
+        from waiter_brain.mcp import HttpConsultBackend
+        from waiter_brain.server import serve
+
+        self.llm = Llm(default="resolver answer")
+        session = brunchit_consult(SEED_PATH, resolver=self.llm, clock=Clock())
+        self.server = serve(None, port=0, consult=session, consult_token=CONSULT_TOKEN)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        self.mcp = WaiterMcpServer(HttpConsultBackend(url, CONSULT_TOKEN), consult_token=CONSULT_TOKEN)
+        self.wrong = WaiterMcpServer(HttpConsultBackend(url, "not-the-token"), consult_token="not-the-token")
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+    def tool(self, name, arguments=None, mcp=None):
+        resp = (mcp or self.mcp).handle_message(
+            {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": arguments or {}}})
+        self.assertNotIn("error", resp, resp)
+        return resp["result"]
+
+    def test_consult_learn_and_reuse_over_http(self):
+        allergen = self.tool("waiter_consult", {"message": "Does the brownie contain nuts?", "resolve": False})
+        self.assertFalse(allergen["isError"], allergen)
+        self.assertEqual((allergen["structuredContent"]["outcome"], allergen["structuredContent"]["llm_calls"]), ("HIT", 0))
+        miss = self.tool("waiter_consult", {"message": "Do you have wifi?", "resolve": False})["structuredContent"]
+        self.assertEqual((miss["outcome"], miss["learn_key"]), ("MISS", "*|wifi|en"))
+        learned = self.tool("waiter_consult_learn", {"learn_key": miss["learn_key"], "answer": "Yes, Brunchit-Guest."})
+        self.assertFalse(learned["isError"], learned)
+        hit = self.tool("waiter_consult", {"message": "Is there wifi?", "resolve": False})["structuredContent"]
+        self.assertEqual((hit["outcome"], hit["reason"], hit["answer"]), ("HIT", "learned-answer", "Yes, Brunchit-Guest."))
+        metrics = self.tool("waiter_consult_metrics")["structuredContent"]
+        self.assertEqual((metrics["allergen_llm_calls"], metrics["answers_learned"]), (0, 1))
+        self.assertEqual(self.llm.calls, 0)
+
+    def test_server_errors_keep_the_backend_codes(self):
+        again = self.tool("waiter_consult_learn", {"learn_key": "*|wifi|en", "answer": "x"})
+        self.assertEqual((again["isError"], again["structuredContent"]["code"]), (True, "conflict"))
+        unknown = self.tool("waiter_consult", {"message": "hi", "visit_id": "visit:9999"})
+        self.assertEqual(unknown["structuredContent"]["code"], "not_found")
+        blank = self.tool("waiter_consult", {"message": " "})
+        self.assertEqual(blank["structuredContent"]["code"], "bad_request")
+        denied = self.tool("waiter_consult_metrics", mcp=self.wrong)
+        self.assertEqual((denied["isError"], denied["structuredContent"]["code"]), (True, "unauthorized"))
+        self.assertNotIn("not-the-token", json.dumps(denied))
+
+    def test_url_must_be_an_origin(self):
+        from waiter_brain.mcp import HttpConsultBackend
+        for bad in ("ftp://x", "https://x/consult", "https://u:p@x", "x"):
+            with self.assertRaises(ValueError):
+                HttpConsultBackend(bad, CONSULT_TOKEN)

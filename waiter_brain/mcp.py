@@ -13,12 +13,18 @@ through ``waiter_brain.consult_api``):
 - ``waiter_consult_metrics`` -> aggregate + per-visit metrics for the falling-LLM trend.
 
 Run:  python -m waiter_brain.mcp [--menu docs/brunchit-waiter-menu.json] [--consult-model claude-haiku-5-5]
+      python -m waiter_brain.mcp --url https://<deployed brain>   # the same tools against a running consult server
+
+Both need the consult token (``--consult-token`` or ``WAITER_CONSULT_TOKEN``).
 """
 
 import argparse
 import json
 import os
 import sys
+import urllib.error
+import urllib.parse
+import urllib.request
 
 from .consult import LearnRefused
 from .consult_api import CONSULT_TOKEN_ENV, consult_learn, consult_metrics, consult_turn
@@ -106,6 +112,48 @@ class ConsultBackend:
             raise McpToolError("visit_closed", str(exc)) from None
         except ValueError as exc:
             raise McpToolError("bad_request", str(exc)) from None
+
+
+class HttpConsultBackend:
+    """The same tools against a running consult server (``waiter_brain.server`` behind ``--url``), over its HTTP
+    ``/consult`` routes with the consult token, so an MCP client can drive a deployed brain. Results are the server's
+    JSON unchanged; its error statuses map onto the in-process backend's codes."""
+
+    ROUTES = {"waiter_consult": ("POST", "/consult"), "waiter_consult_metrics": ("GET", "/consult/metrics"),
+              "waiter_consult_learn": ("POST", "/consult/learn")}
+    CODES = {400: "bad_request", 401: "unauthorized", 403: "forbidden", 404: "not_found", 409: "conflict",
+             422: "refused"}
+
+    def __init__(self, url, token, timeout=30.0):
+        parsed = urllib.parse.urlsplit(url)
+        if parsed.scheme not in ("http", "https") or not parsed.netloc or parsed.path not in ("", "/") \
+                or parsed.query or parsed.fragment or parsed.username or parsed.password:
+            raise ValueError("--url must be an http(s) origin such as https://brain.example.com")
+        self.url = f"{parsed.scheme}://{parsed.netloc}"
+        self.name = parsed.netloc
+        self.token = token
+        self.timeout = timeout
+
+    def call(self, tool, args):
+        if tool not in self.ROUTES:
+            raise McpToolError("not_found", f"unknown tool {tool!r}")
+        method, path = self.ROUTES[tool]
+        body = json.dumps(args or {}).encode("utf-8") if method == "POST" else None
+        request = urllib.request.Request(self.url + path, data=body, method=method, headers={
+            "Authorization": f"Bearer {self.token}", "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                return json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            try:
+                detail = json.loads(exc.read().decode("utf-8")).get("error")
+            except (ValueError, AttributeError):
+                detail = None
+            # The server answers a closed visit with 409 too: keep the in-process backend's code for it.
+            code = "visit_closed" if exc.code == 409 and tool == "waiter_consult" else self.CODES.get(exc.code, "upstream")
+            raise McpToolError(code, detail or f"HTTP {exc.code}") from None
+        except (urllib.error.URLError, OSError, ValueError) as exc:
+            raise McpToolError("unreachable", f"consult server unreachable: {getattr(exc, 'reason', exc)}") from None
 
 
 class WaiterMcpServer:
@@ -210,10 +258,21 @@ def main(argv=None):
     parser.add_argument("--consult-token", default=os.environ.get(CONSULT_TOKEN_ENV),
                         help=f"scoped consult credential that enables the consult tools (or set {CONSULT_TOKEN_ENV}); "
                              "without it the tools are neither listed nor callable")
+    parser.add_argument("--url", default=os.environ.get("WAITER_CONSULT_URL"),
+                        help="drive a running consult server (its origin, e.g. a deployed brain) instead of an "
+                             "in-process session; the consult token is sent to it (or set WAITER_CONSULT_URL)")
     args = parser.parse_args(argv)
 
     if not args.consult_token:
         parser.error(f"a scoped consult credential is required: pass --consult-token or set {CONSULT_TOKEN_ENV}")
+
+    if args.url:
+        try:
+            backend = HttpConsultBackend(args.url, args.consult_token)
+        except ValueError as exc:
+            parser.error(str(exc))
+        WaiterMcpServer(backend, consult_token=args.consult_token).serve_stdio()
+        return
 
     from .consult import brunchit_consult
     from .server import make_anthropic_resolver
