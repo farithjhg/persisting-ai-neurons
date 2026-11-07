@@ -17,7 +17,7 @@ ends up in one of two places:
 
 This project's own first use case shows it. The virtual waiter handles 22 conversation exceptions in code (late
 allergies, skipped questions, unsafe orders, declined suggestions, complaints, …; `README.md`, "Exceptions and how they
-are handled"), and `waiter_brain/waiter.py` is about 700 lines, much of it exception handling. An e-commerce support bot on WhatsApp
+are handled"), and `examples/waiter_brain/waiter.py` is about 700 lines, much of it exception handling. An e-commerce support bot on WhatsApp
 needs as much logic in its backend to answer "where is my order?" safely. A sales call agent needs the same again for
 qualifying questions, mandatory disclosures and discount limits.
 
@@ -147,8 +147,8 @@ they are built only when a reference use case needs them.
 - Curated facts are never written by learning (`reinforce` writes only the learned layer).
 - Constraints run before ranking; no learned weight can make an unsafe option win.
 - One guess never has a lasting effect, for what can't be taken back: a payment or a table's "no allergies" counts only
-  when the deterministic matcher agrees with the LLM (`waiter_brain/llm.py`), and feedback with no clear sentiment
-  teaches nothing (`waiter_brain/waiter.py`, `waiter_brain/consolidation.py`). A sentiment only the LLM hears still
+  when the deterministic matcher agrees with the LLM (`examples/waiter_brain/llm.py`), and feedback with no clear sentiment
+  teaches nothing (`examples/waiter_brain/waiter.py`, `examples/waiter_brain/consolidation.py`). A sentiment only the LLM hears still
   changes popularity: a known limit.
 - Learning follows what people did, counts distinct episodes, decays when unused, and needs five episodes to become
   long-term memory.

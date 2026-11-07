@@ -16,8 +16,8 @@ class IsolationTest(unittest.TestCase):
         # -I keeps the current directory off sys.path, so the repository root is added by hand: a fresh clone
         # must pass without the package being pip-installed.
         code = (f"import sys; sys.path.insert(0, {ROOT!r}); "
-                "import neurons, neurons.graph, neurons.store, neurons.privacy; "
-                "print(sorted(m for m in sys.modules if m.startswith('waiter_brain') or m.split('.')[0] == 'anthropic'))")
+                "import neurons, neurons.graph, neurons.store, neurons.privacy, neurons.consult, neurons.server; "
+                "print(sorted(m for m in sys.modules if m.split('.')[0] in ('examples', 'waiter_brain', 'anthropic')))")
         out = subprocess.run([sys.executable, "-I", "-c", code], cwd=ROOT, capture_output=True, text=True)
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertEqual(out.stdout.strip(), "[]")

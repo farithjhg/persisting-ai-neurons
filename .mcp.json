@@ -3,7 +3,7 @@
     "neurons-consult": {
       "type": "stdio",
       "command": "python",
-      "args": ["-m", "waiter_brain.mcp"],
+      "args": ["-m", "examples.waiter_brain.mcp"],
       "env": {
         "WAITER_CONSULT_URL": "${WAITER_CONSULT_URL:-https://d3jtaq591dkk56.cloudfront.net}",
         "WAITER_CONSULT_TOKEN": "${WAITER_CONSULT_TOKEN}"

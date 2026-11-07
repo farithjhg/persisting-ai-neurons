@@ -22,7 +22,7 @@ So the useful lessons are about **mechanisms**, not architecture.
    The Neurons have a careful decay model (`neurons/graph.py:330-351`) but neither of those two:
    - `activate()` records use without changing weight (`neurons/graph.py:164-174`).
    - `reinforce()` is only called from consolidation.
-   - Learned answers have no feedback or hit counters at all (`waiter_brain/answer_memory.py:125-176`).
+   - Learned answers have no feedback or hit counters at all (`examples/waiter_brain/answer_memory.py:125-176`).
 2. **vCache's measurement:** for cached LLM answers, correct and incorrect hits have nearly the same similarity distribution (means 0.84 vs 0.85). The best threshold per entry ranges from 0.71 to 1.0.
    **No global similarity threshold is safe.** Matching a cached answer to a reworded question is only safe with per-entry evidence that the answer is correct.
    This protects the Neurons' main promise: what the brain answers without the LLM is right.
@@ -31,7 +31,7 @@ So the useful lessons are about **mechanisms**, not architecture.
 
 ### 1. Outcome evidence on learned answers (from Hippo and vCache)
 
-**Status: implemented.** Proposal 1 is built in `waiter_brain/answer_memory.py` and `consult.py`, with `POST /consult/outcome` and MCP `waiter_consult_outcome`, and is tested offline in `tests/test_answer_outcomes.py`. What was built differs from the proposal text below in five ways:
+**Status: implemented.** Proposal 1 is built in `examples/waiter_brain/answer_memory.py` and `consult.py`, with `POST /consult/outcome` and MCP `waiter_consult_outcome`, and is tested offline in `tests/test_answer_outcomes.py`. What was built differs from the proposal text below in five ways:
 - **Where outcomes come from.** The host reports them explicitly with the `learn_key` (`guest`, `staff` or `audit`). The waiter's free-text feedback is not mapped to an answer, because "that was wrong" can't be tied to one learned answer reliably.
 - **`KnowledgeBrain.feedback` is unchanged.** Feedback is not factual authority there.
 - **Withdrawal rules.** No standing is halved, and there is no strict/other split. An answer is withdrawn on a staff correction, on `wrong − confirmed ≥ 1` (every answer), or on two wrongs less than 30 days apart.

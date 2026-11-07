@@ -4,7 +4,7 @@ variable "name" {
 }
 
 variable "kind" {
-  description = "What the task serves: episode (neurons.server, the brain and admin tokens, /v1/...), consult (waiter_brain.server, one consult token, only /consult and /consult/* routed) or console (the Brain Console next to its own episode server, private, reached through an SSM tunnel)."
+  description = "What the task serves: episode (neurons.server, the brain and admin tokens, /v1/...), consult (examples.waiter_brain.server, one consult token, only /consult and /consult/* routed) or console (the Brain Console next to its own episode server, private, reached through an SSM tunnel)."
   type        = string
   default     = "episode"
 

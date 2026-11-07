@@ -1,4 +1,8 @@
-"""Virtual waiter: one use case of the ``neurons`` brain, a persistent knowledge graph that learns from every visit.
+"""Virtual waiter: an EXAMPLE use case of the ``neurons`` brain, with its own simulator. It is not the brain.
+
+The restaurant's rules (menu, allergen guard, service stages, intents) live here, outside the core: the brain
+service hosts talk to is ``neurons.server`` with the generic consult API, and it never imports this package. A real
+host (ai-waiter-pro) keeps these rules in its own code.
 
 Importing this package loads the brain only. ``Waiter``, ``Reply`` and ``VisitClosed`` stay importable from here for
 compatibility, but they are loaded on first use, so that neither the brain nor its shims ever pull the use case in.

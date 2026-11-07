@@ -5,11 +5,11 @@ import unittest
 import urllib.error
 import urllib.request
 
-from waiter_brain.customer import PERSONAS, InProcessChannel, ScriptedMind, dine
-from waiter_brain.graph import LEARNED, edge_key
-from waiter_brain.orchestrator import Orchestrator, Policy
-from waiter_brain.restaurant import qr_payload
-from waiter_brain.server import serve
+from examples.waiter_brain.customer import PERSONAS, InProcessChannel, ScriptedMind, dine
+from examples.waiter_brain.graph import LEARNED, edge_key
+from examples.waiter_brain.orchestrator import Orchestrator, Policy
+from examples.waiter_brain.restaurant import qr_payload
+from examples.waiter_brain.server import serve
 
 from helpers import DAY, BrainTestCase
 

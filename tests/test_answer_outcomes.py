@@ -17,10 +17,10 @@ import unittest
 
 from examples.pilot.report import clopper_pearson_upper as pilot_upper
 from neurons.trust import NEGATIVE_WINDOW
-from waiter_brain import consult_api
-from waiter_brain.answer_memory import AUDIT_FLOOR, AnswerMemory, OutcomeConflict
-from waiter_brain.consult import brunchit_consult
-from waiter_brain.stats import clopper_pearson_upper
+from examples.waiter_brain import consult_api
+from examples.waiter_brain.answer_memory import AUDIT_FLOOR, AnswerMemory, OutcomeConflict
+from examples.waiter_brain.consult import brunchit_consult
+from examples.waiter_brain.stats import clopper_pearson_upper
 
 from helpers import DAY, Clock
 from test_waiter_consult import CountingLLM

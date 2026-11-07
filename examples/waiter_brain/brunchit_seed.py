@@ -1,7 +1,7 @@
 """Deterministic seed loader for a single-restaurant virtual-waiter JSON menu.
 
 Loads ``docs/brunchit-waiter-menu.json`` (Brunchit Chueca) into a ``neurons.Graph``,
-emitting the SAME FACT node/edge shapes as ``waiter_brain.restaurant.seed`` so that
+emitting the SAME FACT node/edge shapes as ``examples.waiter_brain.restaurant.seed`` so that
 ``safety.py``, ``recommender.py``, ``consolidation.py`` and the stage helpers all work
 against it unchanged. Standard library only; no model is ever called.
 """

@@ -12,9 +12,9 @@ import os
 import tempfile
 import unittest
 
-from waiter_brain.answer_memory import AnswerMemory, makes_allergen_claim, question_key
-from waiter_brain.brunchit_seed import reseed_from_json
-from waiter_brain.consult import LearnRefused, brunchit_consult
+from examples.waiter_brain.answer_memory import AnswerMemory, makes_allergen_claim, question_key
+from examples.waiter_brain.brunchit_seed import reseed_from_json
+from examples.waiter_brain.consult import LearnRefused, brunchit_consult
 
 from helpers import Clock
 from test_waiter_consult import CountingLLM

@@ -13,7 +13,7 @@ the Brain's LLM usage trends down as it learns.
 
 The core stays standard-library-only and model-free. The resolver is a plain callable
 injected into :class:`ConsultSession`; the Brain itself never calls a model. Allergen
-decisions are always served from :mod:`waiter_brain.safety` and are never resolved by
+decisions are always served from :mod:`examples.waiter_brain.safety` and are never resolved by
 the resolver.
 """
 
@@ -123,7 +123,7 @@ def brunchit_consult(seed_path_or_dict, *, resolver=None, understander=None, clo
     ``seed_path_or_dict`` is passed straight to ``brunchit_seed.seed_from_json``. The
     restaurant node is pinned to the curated-knowledge version so the Waiter's own
     ``restaurant.seed`` is a no-op and does not overwrite the Brunchit menu. ``answers`` is
-    the :class:`~waiter_brain.answer_memory.AnswerMemory` that keeps learned answers (in
+    the :class:`~examples.waiter_brain.answer_memory.AnswerMemory` that keeps learned answers (in
     memory when omitted; pass one with a path to keep them across restarts).
     """
     graph = Graph(clock=clock) if clock is not None else Graph()

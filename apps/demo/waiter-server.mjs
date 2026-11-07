@@ -1,8 +1,8 @@
 /**
- * waiter-server.mjs — spawn a Brunchit-seeded waiter_brain.server for the demo.
+ * waiter-server.mjs — spawn a Brunchit-seeded examples.waiter_brain.server for the demo.
  *
  * The consult edge (POST /consult, GET /consult/metrics) is the Brain-as-a-service
- * surface this demo rides. We launch `python -m waiter_brain.server` with:
+ * surface this demo rides. We launch `python -m examples.waiter_brain.server` with:
  *   --consult-token <generated>   enables the consult edge with its own scoped token
  *   --nlu rules                   the floor waiter stays offline (no LLM per turn);
  *                                 the consult session only pays the model on a MISS
@@ -10,7 +10,7 @@
  *   --brain <tmpdir>              ephemeral event log, cleaned up on close
  *   --menu <brunchit json>        Brunchit Chueca menu seeded into the consult graph
  *
- * The real-vs-fake resolver fallback lives server-side in waiter_brain.server's
+ * The real-vs-fake resolver fallback lives server-side in examples.waiter_brain.server's
  * make_consult_resolver: it prefers the real Anthropic model and, on any failure
  * (missing key, quota, network), logs `[consult] live model unavailable, using
  * counting fallback: <reason>` and resolves the MISS deterministically so the
@@ -60,7 +60,7 @@ function pythonPath() {
 function childEnvironment() {
   // Forward the host env (ANTHROPIC_API_KEY / ANTHROPIC_WORKSPACE_ID let the consult
   // resolver reach the real model; absence just triggers the logged counting fallback)
-  // plus PYTHONPATH so `python -m waiter_brain.server` imports from the repo root.
+  // plus PYTHONPATH so `python -m examples.waiter_brain.server` imports from the repo root.
   return { ...process.env, PYTHONPATH: repository };
 }
 
@@ -110,7 +110,7 @@ export async function startWaiterServer(options = {}) {
   const consultToken = randomBytes(32).toString('hex');
 
   const args = [
-    '-u', '-m', 'waiter_brain.server',
+    '-u', '-m', 'examples.waiter_brain.server',
     '--brain', directory,
     '--port', '0',
     '--nlu', 'rules',

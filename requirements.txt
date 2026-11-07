@@ -1,2 +1,2 @@
-anthropic>=1.13,<2  # only for the LLM understanding layer (waiter_brain/llm.py)
-python-dotenv>=1.0,<2  # reads ANTHROPIC_API_KEY and tokens from .env (simulate.py, waiter_brain/server.py)
+anthropic>=1.13,<2  # only for the LLM understanding layer (examples/waiter_brain/llm.py)
+python-dotenv>=1.0,<2  # reads ANTHROPIC_API_KEY and tokens from .env (simulate.py, examples/waiter_brain/server.py)

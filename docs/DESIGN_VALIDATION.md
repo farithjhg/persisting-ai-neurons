@@ -10,7 +10,7 @@ python3 demo.py                                   # 5 nights, 2 restarts, an all
 python3 -m unittest discover -s tests -t tests    # 113 tests
 python3 simulate.py                               # customer agents dine with the waiter
 python3 demo.py --llm                             # same, with Claude understanding the customers
-python3 -m waiter_brain.server --brain ./brain    # JSON API on :8000 (Claude; --nlu rules for offline)
+python3 -m examples.waiter_brain.server --brain ./brain    # JSON API on :8000 (Claude; --nlu rules for offline)
 ```
 
 ## What was built
@@ -62,7 +62,7 @@ the suite fail.
 
 ## Decisions taken
 
-### 1. An LLM understands the customers (`waiter_brain/llm.py`)
+### 1. An LLM understands the customers (`examples/waiter_brain/llm.py`)
 
 Claude (`claude-opus-5-5`) turns each customer message into an intent. It is the
 waiter's ears only: it never speaks to the customer and never decides what is safe.
@@ -122,7 +122,7 @@ phrasings to measure how often the LLM is right.
 scanning the same table joins the open visit, and the table is free again once
 the bill is paid. Tables were added to brains on disk as knowledge version 3.
 
-**Customer agents** (`waiter_brain/customer.py`, `simulate.py`). An agent has a
+**Customer agents** (`examples/waiter_brain/customer.py`, `simulate.py`). An agent has a
 persona and a mind. On each turn it decides to *say* something, *wait* (browse,
 chat, eat) or *leave*.
 
@@ -133,7 +133,7 @@ chat, eat) or *leave*.
 A guest who is ignored for 45 minutes calls the waiter over ("Excuse me, could I
 get the bill?"). The simulator reports each call as a proactivity failure.
 
-**The proactive waiter** (`waiter_brain/proactive.py`). In the server, a service
+**The proactive waiter** (`examples/waiter_brain/proactive.py`). In the server, a service
 loop "walks the floor" every second. Each rule fires only after the table has
 been quiet for a while (it never interrupts) and at most once per visit:
 
@@ -203,7 +203,7 @@ mentioned or ordered, a synapse used for a recommendation, an allergen checked.
 It's kept in memory and written to the log in batches each cycle.
 
 **The orchestrator** (`orchestrator.py`) runs in the server every 10 minutes and
-on demand (`POST /admin/cycle`, or `python3 -m waiter_brain.orchestrator --cycle`):
+on demand (`POST /admin/cycle`, or `python3 -m examples.waiter_brain.orchestrator --cycle`):
 
 | Step | Rule (configurable `Policy`) |
 |---|---|

@@ -30,21 +30,39 @@ python3 simulate.py                               # four customer agents dine, t
 python3 demo.py                                   # five nights of service with restarts and learning
 ```
 
-Run the waiter as a server:
+**The brain holds no business logic.** The core is the `neurons` package; every use case lives with its host
+application or under `examples/`. The restaurant waiter below (`examples/waiter_brain`, with the simulator) is one
+example; `examples/ecommerce_support` is another. A host with its own model uses the generic consult API: it asks
+the brain before each model call (`recall`), teaches it the answer on a MISS (`learn`, optional `ttl_seconds` and an
+opaque context `version`), ranks its own candidates by what worked (`rank`, `feedback`, learned when a session
+closes) and keeps evidence (`observe`). Labels and candidates are opaque strings; the only screening is personal data.
+Deterministic safety is a generic rule engine: the host declares a catalogue (items, what they have directly or
+through components, whether it has data for them, exclusion rules as relation paths), a session `declare`s what it
+excludes, and `check` returns `allowed`, `vetoed` (with the path) or `unknown` (no data is never allowed), with
+`alternatives` among the host's items. The brain never knows what an item or a property means.
+
+```
+NEURONS_BRAIN_TOKEN=... NEURONS_ADMIN_TOKEN=... python3 -m neurons.server --brain ./brain/waiter --port 8765
+# POST /v1/brains/waiter/consult/sessions | recall | learn | rank | feedback | observe | forget | declare | check | alternatives
+# PUT  /v1/brains/waiter/admin/consult/catalogues/<name> (admin token) · GET /v1/brains/waiter/consult/catalogues/<name>
+# POST /v1/brains/waiter/consult/sessions/<s>/close · GET /v1/brains/waiter/consult/answers | metrics
+```
+
+Run the restaurant example (the simulator's waiter) as a server:
 
 ```
 echo "ANTHROPIC_API_KEY=..." > .env               # or export it; .env is git-ignored, the real environment wins
 echo "ANTHROPIC_WORKSPACE_ID=..." >> .env         # only if the key is not scoped to a workspace
-python3 -m waiter_brain.server --brain ./brain --print-qr --admin-token "$TOKEN" --staff-token "$STAFF_TOKEN"
-python3 -m waiter_brain.server --brain ./brain --nlu rules   # offline: keyword matcher instead of Claude
+python3 -m examples.waiter_brain.server --brain ./brain --print-qr --admin-token "$TOKEN" --staff-token "$STAFF_TOKEN"
+python3 -m examples.waiter_brain.server --brain ./brain --nlu rules   # offline: keyword matcher instead of Claude
 ```
 
 | Command | What it does |
 |---|---|
 | `simulate.py [--persona NAME] [--llm-customer] [--llm-waiter] [--brain DIR]` | Seats customer agents; prints each conversation and a service report |
 | `simulate.py --http <QR link> --speed 60` | A customer dines over real HTTP against a running server |
-| `python3 -m waiter_brain.server --speed 60` | Compresses time for simulations (one restaurant minute per real second) |
-| `python3 -m waiter_brain.orchestrator --brain DIR [--cycle]` | Runs one memory cycle and prints the brain's awareness report |
+| `python3 -m examples.waiter_brain.server --speed 60` | Compresses time for simulations (one restaurant minute per real second) |
+| `python3 -m examples.waiter_brain.orchestrator --brain DIR [--cycle]` | Runs one memory cycle and prints the brain's awareness report |
 
 ## How the brain is organised
 
@@ -672,7 +690,7 @@ neurons/            the brain: standard library only, no use-case imports (pypro
   server.py         the episode API and the admin API over HTTP: python -m neurons.server
   README.md         the library's own README: install, quick start, API, stability policy
   CHANGELOG.md      what each release changed
-waiter_brain/       the virtual waiter: one use case of the brain
+examples/waiter_brain/       the virtual waiter: one use case of the brain
   graph.py          } re-exports of the neurons modules, kept so existing imports work
   store.py          }
   privacy.py        }

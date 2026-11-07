@@ -2,10 +2,10 @@
 
 Every node and edge lives in one of three layers:
 
-- FACT      curated knowledge of the use case (for the waiter: menu, ingredients, allergens,
-            service flow). Authoritative; never changed by learning.
-- EPISODIC  what happened in a single episode (for the waiter, a visit: utterances, orders,
-            declared allergies).
+- FACT      curated knowledge of the use case (its catalogue, rules, the steps of its process).
+            Authoritative; never changed by learning.
+- EPISODIC  what happened in a single episode (one conversation or case: what was said, chosen,
+            declared).
 - LEARNED   experience distilled across episodes. Weights grow and shrink with
             feedback and decay over time when they are not reinforced. A synapse
             that once reached LONG_TERM_AT is long-term memory: decay never takes it

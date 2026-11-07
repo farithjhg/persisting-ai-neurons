@@ -1,6 +1,6 @@
 """FEAT-002 (MCP): the waiter consult capability over JSON-RPC 2.0 (stdio).
 
-waiter_brain/mcp.py mirrors neurons/mcp.py::McpServer (initialize / ping / tools/list /
+examples/waiter_brain/mcp.py mirrors neurons/mcp.py::McpServer (initialize / ping / tools/list /
 tools/call) over an injected ConsultSession. It exposes two tools:
 
 - ``waiter_consult`` {visit_id?, message} -> the Consult JSON (HIT 0 LLM for a
@@ -15,8 +15,8 @@ import json
 import os
 import unittest
 
-from waiter_brain.consult import brunchit_consult
-from waiter_brain.mcp import ConsultBackend, WaiterMcpServer
+from examples.waiter_brain.consult import brunchit_consult
+from examples.waiter_brain.mcp import ConsultBackend, WaiterMcpServer
 
 from helpers import Clock
 from test_waiter_consult import SCRIPT, SPICE_Q, CountingLLM
@@ -125,8 +125,8 @@ class WaiterMcpRemoteTest(unittest.TestCase):
 
         from test_waiter_consult import CountingLLM as Llm
 
-        from waiter_brain.mcp import HttpConsultBackend
-        from waiter_brain.server import serve
+        from examples.waiter_brain.mcp import HttpConsultBackend
+        from examples.waiter_brain.server import serve
 
         self.llm = Llm(default="resolver answer")
         session = brunchit_consult(SEED_PATH, resolver=self.llm, clock=Clock())
@@ -187,7 +187,7 @@ class WaiterMcpRemoteTest(unittest.TestCase):
         self.assertIn("waiter_consult_outcome", listed)
 
     def test_url_must_be_an_origin(self):
-        from waiter_brain.mcp import HttpConsultBackend
+        from examples.waiter_brain.mcp import HttpConsultBackend
         for bad in ("ftp://x", "https://x/consult", "https://u:p@x", "x"):
             with self.assertRaises(ValueError):
                 HttpConsultBackend(bad, CONSULT_TOKEN)

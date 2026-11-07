@@ -1,5 +1,5 @@
 {
-  "_comment": "Single-restaurant virtual-waiter seed for Brunchit Chueca. REVIEW ARTIFACT — not yet wired. Mirrors the structure waiter_brain/restaurant.py already uses (allergens, ingredients->has_allergen, items->contains->ingredient, direct has_allergen, pairings as seed priors, a service flow). The waiter's learned layer reinforces `pairs_with` on top of these priors from real visits. Prices/dishes drawn from the real Brunchit brunch style; allergens assigned per standard recipe composition and MUST be reviewed by the restaurant before production (allergen data is safety-critical).",
+  "_comment": "Single-restaurant virtual-waiter seed for Brunchit Chueca. REVIEW ARTIFACT — not yet wired. Mirrors the structure examples/waiter_brain/restaurant.py already uses (allergens, ingredients->has_allergen, items->contains->ingredient, direct has_allergen, pairings as seed priors, a service flow). The waiter's learned layer reinforces `pairs_with` on top of these priors from real visits. Prices/dishes drawn from the real Brunchit brunch style; allergens assigned per standard recipe composition and MUST be reviewed by the restaurant before production (allergen data is safety-critical).",
 
   "restaurant": {
     "id": "restaurant:main",

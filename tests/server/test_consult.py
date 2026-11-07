@@ -18,8 +18,8 @@ import unittest
 import urllib.error
 import urllib.request
 
-from waiter_brain.consult import brunchit_consult
-from waiter_brain.server import serve
+from examples.waiter_brain.consult import brunchit_consult
+from examples.waiter_brain.server import serve
 
 from helpers import Clock
 from test_waiter_consult import COFFEE_Q, SCRIPT, SPICE_Q, CountingLLM
