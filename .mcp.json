@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "neurons": {
+      "command": "python",
+      "args": ["-m", "waiter_brain.mcp", "--brain", "./brain"]
+    }
+  }
+}

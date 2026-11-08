@@ -6,7 +6,8 @@ the package follows [Semantic Versioning](https://semver.org/) (see the stabilit
 ## 0.3.0 — unreleased (tagged `v0.3.0` after the pull request merges)
 
 The admin API over HTTP, fact reads, and constraints in the `constraint/v1` form. Additive, apart from the one
-behaviour change under Changed (a second open of a held brain is refused): nothing in 0.2.0's public API, HTTP API or
+behaviour changes under Changed (a second open of a held brain is refused; a constrained record that names an
+unknown neuron is refused): nothing in 0.2.0's public API, HTTP API or
 on-disk format changes.
 
 ### Added
@@ -61,6 +62,12 @@ on-disk format changes.
   café over HTTP.
 
 ### Changed
+- `EpisodeBrain.record` (and its HTTP and MCP calls) refuses, with a `ValueError` / `bad_request`, a record of a kind
+  an enforced constraint reads whose `mentions` name a neuron that does not exist, and a kind that differs from such a
+  kind only in case. Either one used to be stored and veto nothing, so a typo silently turned a constraint off.
+- `neurons.mcp.main` takes `prepare`, `prog` and `description` (all optional): `prepare(graph)` runs on a `--brain`
+  directory before serving, so a use case can seed its knowledge, constraints and signals for agents without admin
+  tools (`python -m waiter_brain.mcp` does).
 - A second `open_brain` of a directory that is already open, in another process or in the same one, now raises
   `BrainLockedError` instead of being let in. One writer per directory was already the documented rule; it is now
   enforced, so code that opened a directory twice without closing it first must close it.

@@ -17,6 +17,7 @@ What it shows:
 import argparse
 import shutil
 import tempfile
+import time
 
 from waiter_brain import open_brain, Waiter
 from waiter_brain.consolidation import learned_synapses
@@ -25,8 +26,12 @@ DAY = 86400.0
 
 
 class Clock:
+    """Simulated time that starts a week ago, so the nights end before the real now and what the brain learned has
+    barely decayed when a real-time process (the server, an MCP session) opens it afterwards. A fixed date in the past
+    would leave learned synapses halved once per 30 days since."""
+
     def __init__(self):
-        self.now = 1_760_000_000.0
+        self.now = time.time() - 7 * DAY
 
     def __call__(self):
         return self.now

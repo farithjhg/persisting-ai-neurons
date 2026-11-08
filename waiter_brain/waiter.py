@@ -16,8 +16,8 @@ from .graph import EPISODIC, FACT, LEARNED, edge_key
 from .nlu import RuleBasedUnderstander
 from .privacy import mask
 from .recommender import rank
-from .restaurant import (RESTAURANT_ID, menu_items, seed, stage_for_category, stage_order, stage_prompt, table_by_number,
-                         table_by_token)
+from .restaurant import (RESTAURANT_ID, api_visit_ids, menu_items, reserve_visit_ids, seed, stage_for_category,
+                         stage_order, stage_prompt, table_by_number, table_by_token)
 from .safety import allergen_name, allergens_of, allergy_label, conflicts
 
 
@@ -72,8 +72,12 @@ class Waiter:
         with self.g.lock:
             # A persistent counter: counting visits would reuse numbers once old visits are archived.
             r = self.g.node(RESTAURANT_ID).props
-            n = r.get("visits_opened", max([int(v.id.split(":")[1]) for v in self.g.find(type="visit")] or [0])) + 1
+            n = max(r.get("visits_opened", max([int(v.id.split(":")[1]) for v in self.g.find(type="visit")] or [0])),
+                    api_visit_ids(self.g)) + 1  # the episode API numbers `visit` episodes from the same counter
+            while self.g.node(f"visit:{n:04d}") is not None:
+                n += 1
             self.g.set_props(RESTAURANT_ID, visits_opened=n)
+            reserve_visit_ids(self.g, n)
             vid = f"visit:{n:04d}"
             self.g.add_node(vid, "visit", EPISODIC, table=mask(str(table)), stage="GREETING",
                             status="open", turns=0, opened_at=self.g.clock(), allergy_check="pending",

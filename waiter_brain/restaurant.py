@@ -4,13 +4,23 @@ never learned from conversations."""
 
 import secrets
 
-from .graph import FACT
+from neurons.episodes import COUNTER, declare_constraint, declare_signal
+
+from .consolidation import ACCEPTED, REJECTED
+from .graph import EPISODIC, FACT
 
 RESTAURANT_ID = "restaurant:main"
 
 # Bump when the curated knowledge changes shape, and add an upgrade step below:
 # brains already on disk were seeded with an older version.
-KNOWLEDGE_VERSION = 3
+KNOWLEDGE_VERSION = 4
+
+# The same guard and the same lessons, declared for the episode API (HTTP, MCP, TypeScript), which knows nothing about
+# restaurants: an agent that records an "allergy" mentioning allergen neurons gets the same vetoes the waiter applies,
+# and a pairing it suggests and gets accepted or rejected teaches what the waiter's own consolidation would.
+ALLERGY_RECORD = "allergy"
+ALLERGEN_CONSTRAINT = "constraint:allergens"
+PAIRING_SIGNALS = {"signal:pairing-accepted": ("accepted", ACCEPTED), "signal:pairing-rejected": ("rejected", REJECTED)}
 
 TABLES = range(1, 13)  # each table has a QR code holding an unguessable token
 
@@ -105,7 +115,9 @@ def seed(graph):
     """Load the curated knowledge once, or upgrade an older brain. Idempotent."""
     restaurant = graph.node(RESTAURANT_ID)
     if restaurant:
-        return _upgrade(graph, restaurant.props.get("version", 1))
+        upgraded = _upgrade(graph, restaurant.props.get("version", 1))
+        reserve_visit_ids(graph, restaurant.props.get("visits_opened", 0))
+        return upgraded
     with graph.lock:
         graph.add_node(RESTAURANT_ID, "restaurant", FACT, name="La Neurona", version=KNOWLEDGE_VERSION)
         for key, aliases in ALLERGENS.items():
@@ -134,7 +146,39 @@ def seed(graph):
             if i:
                 graph.add_edge(f"stage:{STAGES[i - 1][0]}", "next", f"stage:{stage}", FACT)
         _seed_tables(graph)
+        _declare_episode_rules(graph)
     return True
+
+
+def reserve_visit_ids(graph, upto):
+    """Keep the episode API from issuing ``visit:`` ids up to ``upto``: the waiter has issued them, and an archived
+    visit is no longer in the graph to block its id. Both number visits from this one counter (``EpisodeBrain`` reads
+    ``next``; the waiter reads it back in ``open_visit``), so neither reuses an id the other ever issued."""
+    with graph.lock:
+        counter = graph.node(COUNTER)
+        if counter is None:
+            if upto:
+                graph.add_node(COUNTER, "episode_counter", EPISODIC, next={"visit": upto + 1}, opened=0)
+        elif (counter.type, counter.layer) == ("episode_counter", EPISODIC):
+            if counter.props["next"].get("visit", 1) <= upto:
+                graph.set_props(COUNTER, next=dict(counter.props["next"], visit=upto + 1))
+
+
+def api_visit_ids(graph):
+    """How many ``visit:`` ids the episode API has issued (or reserved)."""
+    counter = graph.node(COUNTER)
+    if counter is None or (counter.type, counter.layer) != ("episode_counter", EPISODIC):
+        return 0
+    return counter.props["next"].get("visit", 1) - 1
+
+
+def _declare_episode_rules(graph):
+    """FACT-layer rules for the episode API: the allergen guard of ``safety.allergens_of`` and the pairing lessons
+    of ``consolidation``. Redeclaring replaces them, so this is idempotent."""
+    declare_constraint(graph, ALLERGEN_CONSTRAINT, paths=[["contains", "has_allergen"], ["has_allergen"]],
+                       record=ALLERGY_RECORD, owner="usecase:waiter", on_fail="refuse")
+    for sid, (on, delta) in PAIRING_SIGNALS.items():
+        declare_signal(graph, sid, on, "pairs_with", delta)
 
 
 def _seed_tables(graph):
@@ -202,5 +246,7 @@ def _upgrade(graph, version):
             graph.add_edge("stage:ALLERGIES", "next", "stage:DRINKS", FACT)
         if version < 3:  # v3: tables with QR codes
             _seed_tables(graph)
+        if version < 4:  # v4: the allergen guard and pairing lessons, declared for the episode API
+            _declare_episode_rules(graph)
         graph.set_props(RESTAURANT_ID, version=KNOWLEDGE_VERSION)
     return True
