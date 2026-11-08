@@ -701,6 +701,8 @@ class Api:
         ``updated_at``; the library reads neither on a FACT synapse."""
         for value, what in ((src, "src"), (rel, "rel"), (dst, "dst")):
             _id(value, what)
+        if src.startswith("consult:") or dst.startswith("consult:"):
+            raise ApiError(409, "conflict", "consult's links are declared through the consult routes, not as synapses")
         body = request.body(optional=("weight", "props"))
         weight = body.get("weight", 1.0)
         try:
@@ -729,6 +731,8 @@ class Api:
     def op_admin_synapses_delete(self, request, src, rel, dst):
         self._query(request, ())
         request.key("admin.synapses.delete")
+        if src.startswith("consult:") or dst.startswith("consult:"):
+            raise ApiError(409, "conflict", "consult's links are removed through the consult routes, not as synapses")
         with self._locked():
             existed = self.graph.edge(src, rel, dst, FACT) is not None
             if existed:

@@ -30,6 +30,9 @@ on-disk format changes.
   trust ladder's negative window. A conflicting event is 409 `conflict`. Every HIT carries `audit` (None, `sample` or
   `required`). The audited wrong rate has a one-sided Clopper-Pearson bound (`neurons.stats`), and the policy's
   `max_wrong_upper` gates on it.
+- Outcome events are stored one neuron per event (`consult:event:<digest>`). Events recorded by the first
+  unreleased draft (`consult:events:<digest>`, one neuron per question) are not read: retrying such an event counts it
+  again. No released version wrote them.
 - Domain packs (`neurons.pack`, `python -m neurons.pack check|plan|load|export`): a domain's declarations as one
   JSON file, loaded through the admin API of a running brain. Ownership is recorded per pack. Changing or removing a
   rule needs `--allow-rule-changes`. Exports carry declarations only, never what was learned.

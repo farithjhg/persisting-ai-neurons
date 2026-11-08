@@ -294,7 +294,16 @@ class LoadTest(PackTestCase):
             with self.assertRaises(PackError, msg=words) as caught:
                 load(p, self.admin)
             self.assertTrue(any(words in r for r in caught.exception.details), caught.exception.details)
+        named = shop("5")
+        named["catalogues"]["products"]["names"] = {"material:latex": ["latex", "rubber"]}
+        load(named, self.admin)
+        renamed = shop("6")
+        renamed["catalogues"]["products"]["names"] = {"material:latex": ["rubber"]}  # "latex" no longer screened
+        with self.assertRaises(PackError) as caught:
+            load(renamed, self.admin)
+        self.assertTrue(any("drop 1 name" in r for r in caught.exception.details), caught.exception.details)
         grown = shop("4")
+        grown["catalogues"]["products"]["names"] = {"material:latex": ["latex", "rubber", "caucho"]}
         grown["catalogues"]["products"]["items"]["product:shelf"] = {"group": "furniture", "known": False}
         load(grown, self.admin)  # adding an item, or a link, allows nothing more: no flag needed
 

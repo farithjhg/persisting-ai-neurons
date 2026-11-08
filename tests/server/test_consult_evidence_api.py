@@ -63,6 +63,9 @@ class ConsultEvidenceApiTest(unittest.TestCase):
         self.assertEqual(status, 409)
         status, _, _ = self.r.call("DELETE", f"{F}/consult%3Astate", token=ADMIN)
         self.assertEqual(status, 409)
+        link = f"{F}/consult%3Acat%3Am%3Aa/synapses/made_of/consult%3Acat%3Am%3Ab"
+        self.assertEqual(self.r.call("PUT", link, {}, token=ADMIN)[0], 409)
+        self.assertEqual(self.r.call("DELETE", link, token=ADMIN)[0], 409)
 
     def test_a_hit_carries_the_audit_the_policy_asks_for(self):
         self.assertIsNone(self.recall()["audit"])

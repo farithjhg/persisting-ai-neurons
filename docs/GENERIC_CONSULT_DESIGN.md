@@ -23,7 +23,17 @@ The final review (2026-11-08) found four more problems, all fixed with tests:
 - a cap of 5,000 outcome events per question that blocked withdrawal, with a log growing quadratically (now one small neuron per event, with no cap);
 - name screening that held the lock for about 17 s on a maximal catalogue (now an index by spelling).
 
-The fact routes now refuse consult's own neurons.
+The fact and synapse routes now refuse consult's own neurons and links, and a pack version that drops catalogue
+names needs `--allow-rule-changes`.
+
+Limits that remain:
+- **The audit source is the host's word.** An outcome with `source: "audit"` is whatever the host reports, so the
+  bound assumes the host audits the HITs it was asked to, at random. The brain can't verify it.
+- **Patterns are trusted admin data.** `refuse_answers_matching` runs the pack's regular expressions under the brain's
+  lock on every learn and every HIT, and only their length (400 characters) is limited. A pattern with catastrophic
+  backtracking would stall the brain.
+- **Older catalogues are slower until re-declared.** A catalogue declared before the names token existed rebuilds its
+  names index on every call until it is declared again.
 
 ## Goal
 
@@ -156,7 +166,7 @@ The 2026-11-07 outcome evidence, made generic:
   - two wrongs less than `neurons.trust.NEGATIVE_WINDOW` apart withdraw.
 
   A withdrawn answer is listed but never served, and the question becomes learnable again.
-- **Audit (vCache's idea, simplified):** on a HIT, with probability `max(audit_floor, 1/(1+confirmed))` from the pack, `recall` returns `audit: true` with the answer. The host checks it with its model once and reports `source: audit`. The core never calls the model.
+- **Audit (vCache's idea, simplified):** on a HIT, with probability `max(audit_floor, 1/(1+confirmed))` from the pack, `recall` returns `audit: "sample"` with the answer (`"required"` while the bound gate is tripped, null otherwise). The host checks it with its model once and reports `source: audit`. The core never calls the model.
 - **The bound as a gate.** `wrong_rate_upper_95` (one-sided Clopper-Pearson, from `examples/pilot/report.py`) is computed over **audit outcomes only**. User and staff reports are self-selected, so they withdraw answers but don't feed the bound. When the bound exceeds the pack's `max_wrong_upper`, learned answers are served only after an audit until it recovers.
 
 This answers the v1 blocker "no automatic path to trusted". A learned answer is served at once, as on the branch. What earns or keeps that right is the measured, audited wrong rate, not one model agreeing with itself. Keys that may not risk even one unaudited wrong answer go to the trust ladder instead.

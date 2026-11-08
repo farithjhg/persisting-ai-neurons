@@ -346,6 +346,12 @@ def plan(pack, admin, adopt=False, allow_rule_changes=False):
             if dropped:
                 refusals.append(f"catalogue {name!r} would drop {len(dropped)} link(s), such as "
                                 f"{' -'.join(dropped[0][:2])}-> {dropped[0][2]}: load with allow_rule_changes")
+            names = {(ref, n) for ref, spellings in (cat.get("names") or {}).items() for n in spellings}
+            lost = sorted((ref, n) for ref, spellings in (existing.get("names") or {}).items() for n in spellings
+                          if (ref, n) not in names)
+            if lost:
+                refusals.append(f"catalogue {name!r} would drop {len(lost)} name(s), such as {lost[0][1]!r} of "
+                                f"{lost[0][0]!r}: load with allow_rule_changes")
             for ref, spec in cat.get("items", {}).items():
                 before = existing.get("items", {}).get(ref)
                 if before is not None and before.get("known") is False and (spec or {}).get("known", True):
