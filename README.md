@@ -39,6 +39,8 @@ python3 -m waiter_brain.server --brain ./brain --print-qr --admin-token "$TOKEN"
 python3 -m waiter_brain.server --brain ./brain --nlu rules   # offline: keyword matcher instead of Claude
 ```
 
+Use the brain from Claude Code: the checked-in [`.mcp.json`](.mcp.json) registers `neurons` as an MCP server (`python -m neurons.mcp --brain ./brain`), so a new Claude Code session in this repo offers the brain's tools (`brain_query`, `brain_open_episode`, `brain_suggest`, `brain_settle`, knowledge and trust tools) after you approve the server. `./brain` is created empty on first use and is the same store the waiter writes, so `python3 demo.py ./brain` gives it something to answer. Only one process may hold a brain: stop the waiter server first, or point the MCP server at a running Brain Server instead (`"args": ["-m", "neurons.mcp", "--url", "http://127.0.0.1:8000", "--name", "<brain>"]` with `NEURONS_BRAIN_TOKEN` in `"env"`). Add `--enable-admin` for the admin tools.
+
 | Command | What it does |
 |---|---|
 | `simulate.py [--persona NAME] [--llm-customer] [--llm-waiter] [--brain DIR]` | Seats customer agents; prints each conversation and a service report |
