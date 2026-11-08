@@ -34,6 +34,16 @@ later. ``check_answers`` names a catalogue whose items an answer may mention: be
 item it names is checked against what the session declared, and an answer naming an item that is not ``allowed`` is
 not served. Names match whole words, without case or accents.
 
+Every learned answer carries its evidence: how often it was served and how often the host reported it right or
+wrong (``outcome``, from a ``user``, ``staff`` or an ``audit``; one event id counts once per question). A staff
+correction, more wrongs than confirmations, or two wrongs closer than the trust ladder's negative window withdraw it:
+it is no longer served and the question can be learned again. When the learn policy declares ``audit_floor``, a HIT
+says ``audit: "sample"`` with probability ``max(audit_floor, 1 / (1 + confirmed))``: the host checks that answer once
+with its own model and reports the result (the brain never calls a model). The wrong rate of audited answers has a
+one-sided 95% Clopper-Pearson bound; while it is above the policy's ``max_wrong_upper`` every HIT says ``audit:
+"required"``: the host checks it before showing it. User and staff reports withdraw answers but don't feed the bound,
+because they are not a random sample.
+
 State lives in the graph, so it is written ahead to the event log and survives a restart: sessions are EPISODIC
 neurons, learned answers LEARNED neurons, labels and candidates the ends of LEARNED synapses. Learn keys handed out
 and not yet used are kept in memory only (bounded): after a restart the host simply asks again. Standard library only.
@@ -41,6 +51,7 @@ and not yet used are kept in memory only (bounded): after a restart the host sim
 
 import hashlib
 import math
+import random
 import re
 import threading
 import unicodedata
@@ -48,6 +59,8 @@ from collections import OrderedDict
 
 from .graph import EPISODIC, FACT, LEARNED
 from .privacy import mask
+from .stats import clopper_pearson_upper
+from .trust import NEGATIVE_WINDOW
 
 STATE = "consult:state"
 STATE_TYPE = "consult_state"
@@ -75,7 +88,7 @@ ISSUED_MAX = 10000              # learn keys handed out and not yet used
 CATALOGUE_TYPE = "consult_catalogue"
 ITEM_TYPE = "consult_item"
 NODE_TYPE = "consult_node"
-VERDICTS = ("allowed", "vetoed", "unknown")
+CHECK_VERDICTS = ("allowed", "vetoed", "unknown")
 UNKNOWN_POLICIES = ("unsafe", "safe")
 ITSELF = "itself"               # the source of a property linked to the item directly
 MAX_CATALOGUE_ITEMS = 5000
@@ -90,6 +103,12 @@ POLICY_TYPE = "consult_policy"
 POLICY_FIELDS = ("never_labels", "refuse_answers_mentioning", "check_answers", "max_wrong_upper", "audit_floor")
 MAX_POLICY_LABELS = 64
 MAX_POLICY_KINDS = 16
+EVENTS_TYPE = "consult_events"
+VERDICTS = ("confirmed", "wrong")
+SOURCES = ("user", "staff", "audit")
+MAX_EVENT_ID_CHARS = 200
+MAX_EVENTS = 5000               # outcome event ids remembered per question
+TOTALS = ("outcomes_confirmed", "outcomes_wrong", "audits", "audit_disagreements", "answers_withdrawn")
 
 # Words that carry no meaning for "is this the same question" (English and Spanish). Negations ("not", "no", "sin",
 # "without") are deliberately NOT here.
@@ -219,8 +238,9 @@ def _digest(value):
 class ConsultBrain:
     """recall, learn, rank, feedback, observe and sessions over one graph. Every method takes the graph's lock."""
 
-    def __init__(self, graph):
+    def __init__(self, graph, rng=None):
         self.graph = graph
+        self.rng = rng if rng is not None else random.Random()  # audit sampling; injectable for tests
         self._issued = OrderedDict()   # learn_key -> version of the context it was issued for
         self._issued_lock = threading.Lock()
         self._names = {}               # catalogue -> (its version, [(ref, kind, [name token tuples])])
@@ -283,9 +303,11 @@ class ConsultBrain:
         ``{"outcome": "MISS", "reason", "learn_key"}``. ``reason`` is ``unknown`` (never learned), ``stale`` (learned
         for another ``version``), ``expired`` (past its ``ttl_seconds``), ``not_learnable`` (``learn_key`` is null:
         the question can't be learned, or a label is one of the learn policy's ``never_labels``), ``policy`` (the
-        learned answer names something the learn policy now refuses; it may be learned again) or ``rule`` (the learned
-        answer names an item that isn't allowed for what this session declared; ``learn_key`` is null). Without
-        ``session`` a new one is opened; the result always names it."""
+        learned answer names something the learn policy now refuses; it may be learned again), ``rule`` (the learned
+        answer names an item that isn't allowed for what this session declared; ``learn_key`` is null) or
+        ``withdrawn`` (its outcomes withdrew it; it may be learned again). A HIT also carries ``audit``: None,
+        ``"sample"`` or ``"required"`` (see the module's docstring). Without ``session`` a new one is opened; the result
+        always names it."""
         if not isinstance(text, str) or not text.strip() or len(text) > MAX_TEXT_CHARS:
             raise ConsultError("bad_request", f"'text' must be 1 to {MAX_TEXT_CHARS} characters")
         _short(language, "'language'", limit=8)
@@ -306,15 +328,18 @@ class ConsultBrain:
                 reason = "stale"
             elif found.props.get("expires_at") is not None and now >= found.props["expires_at"]:
                 reason = "expired"
+            elif found.props.get("state") == "withdrawn":
+                reason = "withdrawn"
             else:
                 reason = self._screen(found.props["text"], policy, sid)
                 if reason is None:
                     self.graph.set_props(sid, turns=p["turns"] + 1, hits=p["hits"] + 1)
                     hits = self._state()["answer_hits"] + 1
                     self.graph.set_props(STATE, answer_hits=hits)
+                    self.graph.set_props(found.id, served=found.props.get("served", 0) + 1, last_served=now)
                     self.graph.activate(found.id)
                     return {"outcome": "HIT", "answer": found.props["text"], "source": found.props["source"],
-                            "key": key, "session": sid}
+                            "key": key, "session": sid, "audit": self._audit(found.props, policy)}
                 if reason == "rule":
                     key = None  # the answer stands for others; this session needs the host's own answer
             self.graph.set_props(sid, turns=p["turns"] + 1, misses=p["misses"] + 1)
@@ -361,21 +386,78 @@ class ConsultBrain:
             now = self.graph.clock()
             expires_at = now + ttl_seconds if ttl_seconds is not None else None
             self.graph.add_node(self._answer_id(learn_key), ANSWER_TYPE, LEARNED, key=learn_key, text=text,
-                                version=version, source=source, learned_at=now, expires_at=expires_at)
+                                version=version, source=source, learned_at=now, expires_at=expires_at,
+                                served=0, confirmed=0, wrong=0, last_served=None, state="live",
+                                withdrawn_reason=None, wrong_at=[])
         with self._issued_lock:
             self._issued.pop(learn_key, None)
         return {"learned": True, "key": learn_key, "learned_at": now, "expires_at": expires_at}
 
     def answers(self):
-        """Every learned answer, for review: key, text, version, source, when learned, when it expires."""
+        """Every learned answer, for review: key, text, version, source, when learned, when it expires, and its
+        evidence (served, confirmed, wrong, last_served, state, withdrawn_reason)."""
         with self.graph.lock:
             now = self.graph.clock()
-            out = [{"key": n.props["key"], "text": n.props["text"], "version": n.props["version"],
-                    "source": n.props["source"], "learned_at": n.props["learned_at"],
-                    "expires_at": n.props["expires_at"],
-                    "expired": n.props["expires_at"] is not None and now >= n.props["expires_at"]}
+            out = [dict(_evidence(n.props), text=n.props["text"], version=n.props["version"],
+                        source=n.props["source"], learned_at=n.props["learned_at"],
+                        expires_at=n.props["expires_at"],
+                        expired=n.props["expires_at"] is not None and now >= n.props["expires_at"])
                    for n in self.graph.find(type=ANSWER_TYPE)]
         return sorted(out, key=lambda a: a["key"])
+
+    def outcome(self, learn_key, event_id, verdict, source):
+        """Report whether the answer learned under ``learn_key`` was right: ``verdict`` ``confirmed`` or ``wrong``,
+        from a ``user``, ``staff`` or an ``audit``. ``event_id`` counts once per question, across every answer ever
+        learned for it: the same event again is ``replayed``, with another verdict a ``conflict``. Returns the answer's
+        evidence; ``not_found`` when no live answer has the key. A wrong may withdraw the answer (see the module's
+        docstring)."""
+        _short(learn_key, "'learn_key'", limit=4 * MAX_LABEL_CHARS)
+        if not isinstance(event_id, str) or not event_id.strip() or len(event_id) > MAX_EVENT_ID_CHARS \
+                or not event_id.isprintable():
+            raise ConsultError("bad_request", f"'event_id' must be 1 to {MAX_EVENT_ID_CHARS} printable characters")
+        if verdict not in VERDICTS:
+            raise ConsultError("bad_request", f"'verdict' must be one of {', '.join(VERDICTS)}")
+        if source not in SOURCES:
+            raise ConsultError("bad_request", f"'source' must be one of {', '.join(SOURCES)}")
+        with self.graph.lock:
+            aid = self._answer_id(learn_key)
+            eid = f"consult:events:{_digest(learn_key)}"
+            events = self.graph.node(eid)
+            seen = events.props["events"].get(event_id) if events is not None else None
+            answer = self.graph.node(aid)
+            if seen is not None:
+                if seen != verdict:
+                    raise ConsultError("conflict", "this event was already reported with another verdict")
+                if answer is None:
+                    raise ConsultError("not_found", "no learned answer has this key")
+                return dict(_evidence(answer.props), replayed=True)
+            if answer is None or answer.type != ANSWER_TYPE or answer.props.get("state") == "withdrawn":
+                raise ConsultError("not_found", "no live learned answer has this key")
+            known = dict(events.props["events"]) if events is not None else {}
+            if len(known) >= MAX_EVENTS:
+                raise ConsultError("bad_request", f"a question keeps at most {MAX_EVENTS} outcome events")
+            known[event_id] = verdict
+            if events is None:
+                self.graph.add_node(eid, EVENTS_TYPE, EPISODIC, key=learn_key, events=known)
+            else:
+                self.graph.set_props(eid, events=known)
+            props = answer.props
+            change = {verdict: props.get(verdict, 0) + 1}
+            totals = self._state()
+            bump = {"outcomes_" + verdict: totals.get("outcomes_" + verdict, 0) + 1}
+            if source == "audit":
+                bump["audits"] = totals.get("audits", 0) + 1
+                if verdict == "wrong":
+                    bump["audit_disagreements"] = totals.get("audit_disagreements", 0) + 1
+            if verdict == "wrong":
+                change["wrong_at"] = list(props.get("wrong_at", [])) + [self.graph.clock()]
+                reason = _withdrawal(dict(props, **change), source)
+                if reason is not None:
+                    change.update(state="withdrawn", withdrawn_reason=reason)
+                    bump["answers_withdrawn"] = totals.get("answers_withdrawn", 0) + 1
+            self.graph.set_props(aid, **change)
+            self.graph.set_props(STATE, **bump)
+            return dict(_evidence(self.graph.node(aid).props), replayed=False)
 
     def forget(self, learn_key):
         """Drop a learned answer (a correction). True when there was one."""
@@ -781,9 +863,33 @@ class ConsultBrain:
                 "sessions_seen": len(sessions),
                 "answer_hits": self._state(create=False)["answer_hits"],
                 "answers_learned": len(self.graph.find(type=ANSWER_TYPE)),
+                **self._evidence_metrics(),
                 "per_session": {s.id: {"llm_calls": s.props["misses"], "hits": s.props["hits"]}
                                 for s in sorted(sessions, key=lambda s: s.id)},
             }
+
+    def _evidence_metrics(self):
+        totals = self._state(create=False)
+        out = {name: totals.get(name, 0) for name in TOTALS}
+        labelled = out["outcomes_confirmed"] + out["outcomes_wrong"]
+        out["wrong_rate"] = out["outcomes_wrong"] / labelled if labelled else 0.0
+        out["wrong_rate_upper_95"] = clopper_pearson_upper(out["audit_disagreements"], out["audits"])
+        limit = self._policy().get("max_wrong_upper")
+        out["audit_required"] = limit is not None and out["wrong_rate_upper_95"] > limit
+        return out
+
+    def _audit(self, props, policy):
+        """Whether a HIT must be (``required``) or may be (``sample``) audited by the host, or None."""
+        floor, limit = policy.get("audit_floor"), policy.get("max_wrong_upper")
+        if floor is None and limit is None:
+            return None
+        if limit is not None:
+            totals = self._state(create=False)
+            if clopper_pearson_upper(totals.get("audit_disagreements", 0), totals.get("audits", 0)) > limit:
+                return "required"
+        if floor is None:
+            return None
+        return "sample" if self.rng.random() < max(floor, 1 / (1 + props.get("confirmed", 0))) else None
 
     # ------------------------------------------------------------------ internals
 
@@ -843,6 +949,26 @@ def _ref(value, what):
     if any(c.isspace() for c in value):
         raise ConsultError("bad_request", f"{what} can't contain whitespace")
     return value
+
+
+def _evidence(props):
+    """A learned answer's evidence as the API shows it (answers learned before evidence existed read as fresh)."""
+    return {"key": props["key"], "served": props.get("served", 0), "confirmed": props.get("confirmed", 0),
+            "wrong": props.get("wrong", 0), "last_served": props.get("last_served"),
+            "state": props.get("state", "live"), "withdrawn_reason": props.get("withdrawn_reason")}
+
+
+def _withdrawal(props, source):
+    """Why an answer just marked wrong is withdrawn, or None: a staff correction at once; more wrongs than
+    confirmations; or two wrongs closer together than the trust ladder's negative window."""
+    if source == "staff":
+        return "staff-correction"
+    if props.get("wrong", 0) - props.get("confirmed", 0) >= 1:
+        return "net-wrong"
+    times = sorted(props.get("wrong_at", []))
+    if any(later - earlier < NEGATIVE_WINDOW for earlier, later in zip(times, times[1:])):
+        return "two-wrong-in-window"
+    return None
 
 
 def _occurs(spelling, words):

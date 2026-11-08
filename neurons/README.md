@@ -184,6 +184,37 @@ trust.answer(subject="customer-9", question="How long does delivery take?", cont
 What is not built yet, including subject erasure, operations and key rotation, is listed in the design's
 implementation status. Product readiness is not established.
 
+## Consult and domain packs (unreleased)
+
+The core holds no business knowledge. A domain arrives as a **pack**, a JSON file that the admin API loads into a
+running brain:
+
+```bash
+python -m neurons.pack check my-domain.json
+python -m neurons.pack load my-domain.json --url http://localhost:8000 --brain demo   # NEURONS_ADMIN_TOKEN
+```
+
+A pack holds facts, synapses, constraints, signals, consult catalogues and the consult learn policy. Loading the same
+pack again writes nothing, and `plan` shows the difference without writing. Changing or removing a rule needs
+`--allow-rule-changes`, and one pack can't take over what another owns. Examples are in `examples/packs`.
+
+The host asks the brain before its own model with `POST /v1/brains/<b>/consult/recall`:
+- **HIT:** a learned answer comes back, with no model call.
+- **MISS:** the host answers with its own model and teaches the brain with `.../consult/learn`.
+
+What may be learned is the pack's learn policy:
+- topics never learned;
+- kinds of thing an answer may never name;
+- a catalogue whose items a learned answer may name only when they're allowed for the session.
+
+Hard rules are catalogue rules: `declare` (add-only) and `check` (`allowed`, `vetoed`, `unknown`; missing data is
+never allowed).
+
+Every learned answer keeps evidence. The host reports outcomes with `.../consult/outcome`, and wrong answers are
+withdrawn. With `audit_floor` in the policy, a HIT asks the host to audit it now and then. With `max_wrong_upper`,
+every HIT must be audited while the audited wrong rate's 95% upper bound is above it. `GET .../consult/metrics` reports
+the rate and its bound. The brain never calls a model.
+
 ## Concepts
 
 - **Neurons and synapses** in three layers. `FACT` is curated by the use case and never learned. `EPISODIC` is what

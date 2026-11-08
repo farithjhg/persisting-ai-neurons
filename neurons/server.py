@@ -11,7 +11,8 @@ The wrapper adds no behaviour the library lacks: it authenticates, validates, ma
 
 Consult (``neurons.consult``), brain token: ``POST /v1/brains/<name>/consult/sessions`` opens a session,
 ``GET .../consult/sessions/<s>`` reads it, ``POST .../consult/sessions/<s>/close`` closes it and learns from its
-feedback; ``POST .../consult/(recall|learn|rank|feedback|observe|forget)`` and ``GET .../consult/(answers|metrics)``.
+feedback; ``POST .../consult/(recall|learn|outcome|rank|feedback|observe|forget)`` and ``GET
+.../consult/(answers|metrics)``; a conflicting ``outcome`` is 409 ``conflict``.
 A refused ``learn`` is 422 with ``code`` ``empty``, ``too_long``, ``personal_data`` or ``refused_by_policy``; a closed
 session is 409. The rule engine: ``PUT /v1/brains/<name>/admin/consult/catalogues/<catalogue>`` (admin token) declares
 items, links, exclusion rules and names, ``GET`` and ``DELETE`` on it read and remove it; ``POST
@@ -257,7 +258,8 @@ class Api:
             ("POST", r"/v1/brains/([^/]+)/consult/sessions", "consult.open"),
             ("GET", r"/v1/brains/([^/]+)/consult/sessions/([^/]+)", "consult.session"),
             ("POST", r"/v1/brains/([^/]+)/consult/sessions/([^/]+)/close", "consult.close"),
-            ("POST", r"/v1/brains/([^/]+)/consult/(recall|learn|rank|feedback|observe|forget|declare|check|alternatives)",
+            ("POST", r"/v1/brains/([^/]+)/consult/(recall|learn|outcome|rank|feedback|observe|forget|declare|check|"
+                                         r"alternatives)",
              "consult"),
             ("GET", r"/v1/brains/([^/]+)/consult/catalogues/([^/]+)", "consult.catalogue"),
             ("PUT", A + r"/consult/catalogues/([^/]+)", "admin.consult.catalogue"),
@@ -420,12 +422,13 @@ class Api:
         "feedback": (("session", "candidate", "outcome"), ("context",)),
         "observe": (("session", "kind"), ("data",)),
         "forget": (("learn_key",), ()),
+        "outcome": (("learn_key", "event_id", "verdict", "source"), ()),
         "declare": (("session", "properties"), ()),
         "check": (("catalogue", "items"), ("session", "properties")),
         "alternatives": (("catalogue", "group"), ("session", "properties", "exclude", "limit")),
     }
     CONSULT_STATUS = {"bad_request": 400, "not_found": 404, "session_closed": 409, "empty": 422, "too_long": 422,
-                      "personal_data": 422, "refused_by_policy": 422}
+                      "personal_data": 422, "refused_by_policy": 422, "conflict": 409}
 
     def _consult(self, fn, *args, **kwargs):
         """Call the consult library under the brain's lock, mapping its refusals to the error table."""
@@ -465,6 +468,9 @@ class Api:
             request.line["episode"] = body["session"]
         if operation == "learn":
             return 201, self._consult(self.consult.learn, body["learn_key"], body["answer"], body.get("ttl_seconds"))
+        if operation == "outcome":
+            return 200, self._consult(self.consult.outcome, body["learn_key"], body["event_id"], body["verdict"],
+                                      body["source"])
         if operation == "forget":
             forgotten = self._consult(self.consult.forget, body["learn_key"])
             return 200, {"forgotten": forgotten, "key": body["learn_key"]}

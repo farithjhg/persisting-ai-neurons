@@ -10,6 +10,27 @@ behaviour change under Changed (a second open of a held brain is refused): nothi
 on-disk format changes.
 
 ### Added
+- Consult (`neurons.consult`, `ConsultBrain`): a host asks the brain before its own model. It covers:
+  - `recall`, a HIT or a MISS with a `learn_key`, and `learn`;
+  - `rank` and `feedback`;
+  - catalogues with exclusion rules (`declare`, `check`, `alternatives`; missing data is never allowed).
+
+  The core names no business. HTTP routes are under `/v1/brains/<name>/consult/...` with the brain token; catalogues
+  are declared through `/admin/consult/catalogues/<name>`, which `GET` reads and `DELETE` removes.
+- Consult learn policy, declared as data (`PUT`, `GET`, `DELETE /admin/consult/policy`):
+  - `never_labels`: questions on these topics are never learned or served;
+  - `refuse_answers_mentioning`: an answer naming a node of these kinds is refused, as `refused_by_policy` (422);
+  - `check_answers`: a learned answer naming an item that the session's declarations exclude is not served.
+
+  Catalogue nodes carry `names`.
+- Evidence on learned answers. `ConsultBrain.outcome` and `POST .../consult/outcome` record each answer's served,
+  confirmed and wrong counts. An answer is withdrawn on a staff correction, on net wrongs, or on two wrongs within the
+  trust ladder's negative window. A conflicting event is 409 `conflict`. Every HIT carries `audit` (None, `sample` or
+  `required`). The audited wrong rate has a one-sided Clopper-Pearson bound (`neurons.stats`), and the policy's
+  `max_wrong_upper` gates on it.
+- Domain packs (`neurons.pack`, `python -m neurons.pack check|plan|load|export`): a domain's declarations as one
+  JSON file, loaded through the admin API of a running brain. Ownership is recorded per pack. Changing or removing a
+  rule needs `--allow-rule-changes`. Exports carry declarations only, never what was learned.
 - Storage integrity: the errors `CorruptLogError` (a `json.JSONDecodeError` naming the log and `line N`) and
   `BrainLockedError` (a `RuntimeError` naming the directory). `open_brain` takes an exclusive, non-blocking lock on the
   sidecar `brain.lock`, held until `graph.log.close()`; the server and MCP CLIs exit 2 with one line on a held brain.
