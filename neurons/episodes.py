@@ -730,6 +730,17 @@ class EpisodeBrain:
             if isinstance(mentions, (str, bytes)) or not isinstance(mentions, (list, tuple)):
                 raise ValueError(f"mentions must be a list of neuron ids, got {mentions!r}")
             mentions = [_name(m, "mention") for m in mentions]
+            checked = constraint_record_kinds(self.graph)
+            if kind in checked:  # a constraint reads these: a mention no path can reach would veto nothing, silently
+                unknown = [m for m in mentions if self.graph.node(m) is None]
+                if unknown:
+                    raise ValueError(f"a {kind!r} record is read by a constraint, so its mentions must be existing "
+                                     f"neuron ids; unknown: {unknown!r}")
+            else:
+                near = sorted(k for k in checked if k.casefold() == kind.casefold())
+                if near:
+                    raise ValueError(f"record kind {kind!r} is not read by any constraint, but {near[0]!r} is; "
+                                     f"kinds are case-sensitive")
             data = _storable(_masked(data or {}), "data")
             p = n.props
             rid = f"{ep}:r{len(p['records']) + 1:03d}"
@@ -737,7 +748,7 @@ class EpisodeBrain:
                                        "at": self.graph.clock()}]
             changes = {"records": records}
             conflicts = []
-            if kind in constraint_record_kinds(self.graph):
+            if kind in checked:
                 ep_state = dict(p, records=records)
                 for c in p["commitments"]:
                     if c["status"] == "committed":
