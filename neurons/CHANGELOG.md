@@ -20,6 +20,8 @@ on-disk format changes.
 - Consult learn policy, declared as data (`PUT`, `GET`, `DELETE /admin/consult/policy`):
   - `never_labels`: questions on these topics are never learned or served;
   - `refuse_answers_mentioning`: an answer naming a node of these kinds is refused, as `refused_by_policy` (422);
+    an answer holding letters the name matcher can't read (another script) is refused too;
+  - `refuse_answers_matching`: regular expressions an answer may never match;
   - `check_answers`: a learned answer naming an item that the session's declarations exclude is not served.
 
   Catalogue nodes carry `names`.

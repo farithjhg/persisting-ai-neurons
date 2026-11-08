@@ -1,5 +1,6 @@
 """Small statistics for the brain's own measurements. Standard library only."""
 
+import functools
 import math
 
 
@@ -17,6 +18,7 @@ def _binomial_cdf(k, n, p):
     return min(1.0, total)
 
 
+@functools.lru_cache(maxsize=4096)
 def clopper_pearson_upper(wrong, n, confidence=0.95):
     """One-sided exact upper bound on a wrong rate: the p at which seeing at most ``wrong`` errors in ``n`` has
     probability 1 - confidence. With no observations nothing is bounded, so it is 1.0."""

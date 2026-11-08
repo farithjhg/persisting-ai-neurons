@@ -257,8 +257,9 @@ def _manifests(admin):
 
 
 def _owner_of(manifests, kind, nid):
+    """The pack that owns ``nid``, or is about to (a load of it that stopped halfway), or None."""
     for pid, manifest in manifests.items():
-        if nid in manifest["owns"].get(kind, []):
+        if nid in manifest["owns"].get(kind, []) or nid in (manifest.get("pending") or {}).get(kind, []):
             return pid
     return None
 
@@ -339,6 +340,17 @@ def plan(pack, admin, adopt=False, allow_rule_changes=False):
         steps.append({"do": "keep" if same else ("replace" if existing else "create"), "kind": "catalogue",
                       "id": name})
         if existing is not None and not allow_rule_changes:
+            # What makes an item allowed that wasn't: a link dropped, or an item said to have data that had none.
+            links = {tuple(link) for link in cat.get("links", [])}
+            dropped = [link for link in existing.get("links", []) if tuple(link) not in links]
+            if dropped:
+                refusals.append(f"catalogue {name!r} would drop {len(dropped)} link(s), such as "
+                                f"{' -'.join(dropped[0][:2])}-> {dropped[0][2]}: load with allow_rule_changes")
+            for ref, spec in cat.get("items", {}).items():
+                before = existing.get("items", {}).get(ref)
+                if before is not None and before.get("known") is False and (spec or {}).get("known", True):
+                    refusals.append(f"catalogue {name!r} would say {ref!r} has data it didn't have: load with "
+                                    "allow_rule_changes")
             declared = {r.get("name"): dict(r, unknown=r.get("unknown", "unsafe"),
                                             paths=[list(x) for x in r.get("paths", [])])
                         for r in cat.get("rules", [])}
@@ -359,13 +371,28 @@ def plan(pack, admin, adopt=False, allow_rule_changes=False):
         if existing is not None and not same and not allow_rule_changes:
             refusals.append("learn_policy would change: load with allow_rule_changes")
 
-    # What the previous version declared and this one no longer does.
     wanted = {"fact": {f["id"] for f in pack["facts"]},
               "synapse": {f"{s['src']}|{s['rel']}|{s['dst']}" for s in pack["synapses"]},
               "constraint": {c["id"] for c in pack["constraints"]}, "signal": {s["id"] for s in pack["signals"]},
               "catalogue": set(pack["catalogues"]),
               "learn_policy": {"learn_policy"} if "learn_policy" in pack else set()}
-    leaving = {k: [n for n in owned.get(k, []) if n not in wanted[k]] for k in wanted}
+    def present(kind, nid):
+        if kind == "constraint":
+            return nid in rules
+        if kind == "signal":
+            return nid in signals
+        if kind == "catalogue":
+            return admin.call("GET", f"/consult/catalogues/{_q(nid)}", missing_ok=True) is not None
+        if kind == "learn_policy":
+            return admin.call("GET", "/consult/policy", missing_ok=True) is not None
+        if kind == "fact":
+            return admin.call("GET", f"/facts/{_q(nid)}", missing_ok=True) is not None
+        src, rel, dst = nid.split("|")
+        read = admin.call("GET", f"/facts/{_q(src)}", missing_ok=True) or {"out": []}
+        return any((e["rel"], e["dst"]) == (rel, dst) for e in read["out"])
+
+    # What the previous version (or a load that stopped halfway) declared, this one doesn't, and the brain holds.
+    leaving = {k: [n for n in owned.get(k, []) if n not in wanted[k] and present(k, n)] for k in wanted}
     for kind in ("synapse", "signal", "constraint", "catalogue", "learn_policy", "fact"):
         for nid in leaving[kind]:
             steps.append({"do": "remove", "kind": kind, "id": nid})

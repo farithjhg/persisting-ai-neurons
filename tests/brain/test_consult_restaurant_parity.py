@@ -121,22 +121,48 @@ class PolicyParityTest(unittest.TestCase):
                                    context={"labels": ["item:croque-madame", "topic:allergen"]})
         self.assertEqual((result["outcome"], result["reason"], result["learn_key"]), ("MISS", "not_learnable", None))
 
-    def test_every_allergen_claim_the_waiter_refused_is_refused(self):
-        claims = ("It is gluten-free.", "The dish is free from the major allergens.", "It doesn't contain nuts.",
-                  "Es apto para celíacos.", "No contiene alérgenos.", "Lo preparamos sin gluten.",
-                  "Not spicy at all, and it is gluten-free.")
-        for claim in claims:
-            self.assertTrue(makes_allergen_claim(claim), claim)  # the waiter refused it
-            key = self.learnable("Is the croque madame spicy?", ["item:croque-madame"])
-            with self.assertRaises(ConsultError, msg=claim) as caught:
-                self.brain.learn(key, claim)
-            self.assertEqual(caught.exception.code, "refused_by_policy")
-
-    def test_answers_the_waiter_learned_without_allergens_are_learned(self):
-        for answer in ("A toasted sandwich with bacon and cheese.", "Un guiso de callos con patata y maní."):
-            self.assertFalse(makes_allergen_claim(answer), answer)
-            key = self.learnable(f"What is in it? {answer[:6]}", ["item:croque-madame"])
+    def refused(self, answer):
+        key = self.learnable("Is the croque madame spicy?", ["item:croque-madame"])
+        try:
             self.brain.learn(key, answer)
+        except ConsultError as exc:
+            self.assertEqual(exc.code, "refused_by_policy", answer)
+            return True
+        self.brain.forget(key)
+        return False
+
+    def test_every_allergen_claim_the_waiter_refuses_is_refused(self):
+        """A corpus: the waiter's own examples, phrasings found in review, and every allergen spelling of the menu in
+        claim templates. Whatever the waiter's filter refuses, the core refuses too."""
+        with open(MENU, encoding="utf-8") as fh:
+            spellings = sorted({s for aliases in json.load(fh)["allergens"].values() for s in aliases})
+        corpus = ["It is gluten-free.", "The dish is free from the major allergens.", "It doesn't contain nuts.",
+                  "Es apto para celíacos.", "No contiene alérgenos.", "Lo preparamos sin gluten.",
+                  "Not spicy at all, and it is gluten-free.",
+                  "It doesn't contain anything you need to worry about.", "No lleva nada que te haga daño.",
+                  "Libre de trazas.", "Contains no traces.", "It contains no cacahuetes.", "Contains no milks.",
+                  "Es apto para alérgicos.", "Safe for anyone with an allergy.", "Suitable for coeliacs."]
+        for spelling in spellings:
+            corpus += [f"It is {spelling}-free.", f"No contiene {spelling}.", f"It doesn't contain {spelling}.",
+                       f"Contains no {spelling}.", f"Free from {spelling}.", f"Sin {spelling}.",
+                       f"Libre de {spelling}."]
+        claims = [c for c in corpus if makes_allergen_claim(c)]
+        self.assertGreater(len(claims), 100)
+        missed = [c for c in claims if not self.refused(c)]
+        self.assertEqual(missed, [])
+
+    def test_answers_naming_an_allergen_are_refused_even_without_a_claim(self):
+        """Stricter than the waiter: an answer that names an allergen at all is not learned (it may be served to a
+        table the allergen matters to, and only the rule engine may speak about allergens)."""
+        for answer in ("Un guiso de callos con patata y maní.", "A croque with a baked egg.", "Served with fresh milk.",
+                       "Con gambas al ajillo.", "Это блюдо с орехами.", "含有花生。"):
+            self.assertTrue(self.refused(answer), answer)
+
+    def test_answers_without_allergens_are_learned(self):
+        for answer in ("A toasted sandwich with bacon and a mild sauce.", "Un guiso de callos con patata.",
+                       "It is not spicy.", "Our most popular brunch dish."):
+            self.assertFalse(makes_allergen_claim(answer), answer)
+            self.assertFalse(self.refused(answer), answer)
 
     def test_a_learned_recommendation_is_not_served_to_a_table_it_is_unsafe_for(self):
         key = self.learnable("What do you recommend for brunch?", [])

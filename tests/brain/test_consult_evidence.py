@@ -203,6 +203,19 @@ class WithdrawalTest(EvidenceTestCase):
         self.assertEqual(self.counters(), (0, 0, 0, "live"))
         self.assertEqual(self.brain.metrics()["outcomes_wrong"], 1)
 
+    def test_outcomes_have_no_cap_and_the_log_grows_linearly(self):
+        import os
+        self.learn()
+        log = os.path.join(self.dir, "events.jsonl")
+        sizes = []
+        for n in range(6000):
+            self.outcome(f"c{n}", "confirmed", "audit")
+            if n in (999, 1999):
+                sizes.append(os.path.getsize(log))
+        self.assertLess(sizes[1] / sizes[0], 2.5)
+        self.outcome("s1", "wrong", "staff")
+        self.assert_withdrawn("staff-correction")
+
     def test_withdrawal_survives_a_restart(self):
         self.learn()
         self.outcome("g1", "wrong")

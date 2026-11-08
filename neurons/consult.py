@@ -32,7 +32,10 @@ answered from memory (the host labels a turn with a topic only its own rules may
 ``names`` an answer may never contain: such an answer is refused when learned and not served if a name was added
 later. ``check_answers`` names a catalogue whose items an answer may mention: before a learned answer is served, every
 item it names is checked against what the session declared, and an answer naming an item that is not ``allowed`` is
-not served. Names match whole words, without case or accents.
+not served. Names match whole words, without case or accents. ``refuse_answers_matching`` lists regular expressions
+(case-insensitive) an answer may never match, for claims that name nothing: an answer matching one is refused like one
+naming a refused kind. Names are read in the Latin script only: when the policy refuses answers by name, an answer
+holding letters the name matcher can't read (another script) is refused too, because it could not be checked.
 
 Every learned answer carries its evidence: how often it was served and how often the host reported it right or
 wrong (``outcome``, from a ``user``, ``staff`` or an ``audit``; one event id counts once per question). A staff
@@ -53,6 +56,7 @@ import hashlib
 import math
 import random
 import re
+import secrets
 import threading
 import unicodedata
 from collections import OrderedDict
@@ -100,14 +104,16 @@ MAX_DECLARED = 32               # properties one session may exclude
 MAX_NAMES = 32                  # names one catalogue node goes by
 POLICY = "consult:policy"
 POLICY_TYPE = "consult_policy"
-POLICY_FIELDS = ("never_labels", "refuse_answers_mentioning", "check_answers", "max_wrong_upper", "audit_floor")
+POLICY_FIELDS = ("never_labels", "refuse_answers_mentioning", "refuse_answers_matching", "check_answers",
+                 "max_wrong_upper", "audit_floor")
+MAX_PATTERNS = 64
+MAX_PATTERN_CHARS = 400
 MAX_POLICY_LABELS = 64
 MAX_POLICY_KINDS = 16
-EVENTS_TYPE = "consult_events"
+EVENT_TYPE = "consult_event"
 VERDICTS = ("confirmed", "wrong")
 SOURCES = ("user", "staff", "audit")
 MAX_EVENT_ID_CHARS = 200
-MAX_EVENTS = 5000               # outcome event ids remembered per question
 TOTALS = ("outcomes_confirmed", "outcomes_wrong", "audits", "audit_disagreements", "answers_withdrawn")
 
 # Words that carry no meaning for "is this the same question" (English and Spanish). Negations ("not", "no", "sin",
@@ -421,9 +427,9 @@ class ConsultBrain:
             raise ConsultError("bad_request", f"'source' must be one of {', '.join(SOURCES)}")
         with self.graph.lock:
             aid = self._answer_id(learn_key)
-            eid = f"consult:events:{_digest(learn_key)}"
-            events = self.graph.node(eid)
-            seen = events.props["events"].get(event_id) if events is not None else None
+            eid = f"consult:event:{_digest(learn_key + chr(31) + event_id)}"
+            event = self.graph.node(eid)
+            seen = event.props["verdict"] if event is not None and event.type == EVENT_TYPE else None
             answer = self.graph.node(aid)
             if seen is not None:
                 if seen != verdict:
@@ -433,14 +439,9 @@ class ConsultBrain:
                 return dict(_evidence(answer.props), replayed=True)
             if answer is None or answer.type != ANSWER_TYPE or answer.props.get("state") == "withdrawn":
                 raise ConsultError("not_found", "no live learned answer has this key")
-            known = dict(events.props["events"]) if events is not None else {}
-            if len(known) >= MAX_EVENTS:
-                raise ConsultError("bad_request", f"a question keeps at most {MAX_EVENTS} outcome events")
-            known[event_id] = verdict
-            if events is None:
-                self.graph.add_node(eid, EVENTS_TYPE, EPISODIC, key=learn_key, events=known)
-            else:
-                self.graph.set_props(eid, events=known)
+            # One small neuron per event: a lookup by id, one log line per outcome, no limit on how many.
+            self.graph.add_node(eid, EVENT_TYPE, EPISODIC, key=learn_key, event_id=event_id, verdict=verdict,
+                                source=source, at=self.graph.clock())
             props = answer.props
             change = {verdict: props.get(verdict, 0) + 1}
             totals = self._state()
@@ -599,7 +600,8 @@ class ConsultBrain:
             for src, rel, dst in links:
                 self.graph.add_edge(prefix + src, rel, prefix + dst, FACT)
             revision = (meta.props.get("revision", 0) if meta is not None else 0) + 1
-            summary = dict(version=version, rules=rules, items=len(items), links=len(links), revision=revision)
+            summary = dict(version=version, rules=rules, items=len(items), links=len(links), revision=revision,
+                           names_token=secrets.token_hex(8))
             if meta is None:
                 self.graph.add_node(meta_id, CATALOGUE_TYPE, FACT, name=name, **summary)
             else:
@@ -623,6 +625,7 @@ class ConsultBrain:
             for nid in [n for n in self.graph.nodes if n.startswith(prefix)]:
                 self.graph.delete_node(nid, cascade=True)
             self.graph.delete_node(meta_id, cascade=True)
+            self._names.pop(name, None)
             return True
 
     def catalogue_content(self, name):
@@ -685,45 +688,58 @@ class ConsultBrain:
         return node.props["policy"] if node is not None and node.type == POLICY_TYPE else {}
 
     def _catalogue_names(self, catalogue):
-        """``[(ref, kind, [name token tuples])]`` of the catalogue's named nodes, or None when it isn't declared;
-        cached per catalogue revision."""
+        """The catalogue's names indexed by spelling: ``({name token tuple: [(ref, kind)]}, sorted name lengths)``,
+        or None when it isn't declared. Cached per declaration: every ``put_catalogue`` stores a new random token, so
+        a catalogue deleted and declared again is never read from an old cache."""
         meta = self.graph.node(f"consult:catalogue:{catalogue}")
         if meta is None or meta.type != CATALOGUE_TYPE:
             return None
-        revision = meta.props.get("revision", 0)
+        token = meta.props.get("names_token")
         cached = self._names.get(catalogue)
-        if cached is not None and cached[0] == revision:
+        if cached is not None and token is not None and cached[0] == token:
             return cached[1]
         prefix = f"consult:cat:{catalogue}:"
-        named = []
+        index = {}
         for nid in sorted(n for n in self.graph.nodes if n.startswith(prefix)):
             props = self.graph.node(nid).props
-            spellings = [tuple(tokens(n)) for n in props.get("names", [])]
-            spellings = [s for s in spellings if s]
-            if spellings:
-                named.append((props["ref"], props["ref"].split(":", 1)[0], spellings))
-        self._names[catalogue] = (revision, named)
-        return named
+            for name in props.get("names", []):
+                spelling = tuple(tokens(name))
+                if spelling:
+                    index.setdefault(spelling, []).append((props["ref"], props["ref"].split(":", 1)[0]))
+        built = (index, sorted({len(spelling) for spelling in index}))
+        self._names[catalogue] = (token, built)
+        return built
 
     def _named(self, catalogue, words, kinds=None):
-        """Refs of ``catalogue``'s nodes (of ``kinds`` when given) whose names occur in ``words`` as whole words;
-        None when the catalogue isn't declared."""
-        named = self._catalogue_names(catalogue)
-        if named is None:
+        """Refs of ``catalogue``'s nodes (of ``kinds`` when given) whose names occur in ``words`` as whole words, in
+        the order first found; None when the catalogue isn't declared. One lookup per word and name length."""
+        built = self._catalogue_names(catalogue)
+        if built is None:
             return None
-        found = []
-        for ref, kind, spellings in named:
-            if kinds is not None and kind not in kinds:
-                continue
-            if any(_occurs(spelling, words) for spelling in spellings):
-                found.append(ref)
+        index, lengths = built
+        found, seen = [], set()
+        for i in range(len(words)):
+            for length in lengths:
+                if i + length > len(words):
+                    break
+                for ref, kind in index.get(tuple(words[i:i + length]), ()):
+                    if (kinds is None or kind in kinds) and ref not in seen:
+                        seen.add(ref)
+                        found.append(ref)
         return found
 
     def _refused(self, text, policy):
-        """True when ``text`` names a node the policy's ``refuse_answers_mentioning`` forbids (or names a catalogue
-        that isn't declared: unchecked is never allowed)."""
+        """True when ``text`` matches one of the policy's ``refuse_answers_matching`` patterns, names a node its
+        ``refuse_answers_mentioning`` forbids, or can't be checked: a refusing catalogue isn't declared, or the text
+        holds letters the name matcher can't read."""
+        for pattern in policy.get("refuse_answers_matching", ()):
+            if re.search(pattern, text, re.IGNORECASE):
+                return True
+        mentioning = policy.get("refuse_answers_mentioning", {})
+        if mentioning and _unreadable(text):
+            return True
         words = tokens(text)
-        for catalogue, kinds in policy.get("refuse_answers_mentioning", {}).items():
+        for catalogue, kinds in mentioning.items():
             found = self._named(catalogue, words, set(kinds))
             if found is None or found:
                 return True
@@ -971,10 +987,12 @@ def _withdrawal(props, source):
     return None
 
 
-def _occurs(spelling, words):
-    """True when the token tuple ``spelling`` occurs in ``words`` as consecutive whole words."""
-    n = len(spelling)
-    return any(tuple(words[i:i + n]) == spelling for i in range(len(words) - n + 1))
+def _unreadable(text):
+    """True when ``text`` holds a letter :func:`tokens` drops (one outside a-z once accents are removed): such text
+    can't be checked against names."""
+    folded = unicodedata.normalize("NFKD", str(text).lower())
+    return any(unicodedata.category(c).startswith("L") and not ("a" <= c <= "z") for c in folded
+               if not unicodedata.combining(c))
 
 
 def _names_spec(names):
@@ -1024,6 +1042,19 @@ def _policy_spec(policy):
                 if ":" in kind:
                     raise ConsultError("bad_request", "a kind is the part of an id before ':', without it")
             out["refuse_answers_mentioning"][catalogue] = list(dict.fromkeys(kinds))
+    if "refuse_answers_matching" in policy:
+        patterns = policy["refuse_answers_matching"]
+        if not isinstance(patterns, (list, tuple)) or len(patterns) > MAX_PATTERNS:
+            raise ConsultError("bad_request", f"'refuse_answers_matching' must be a list of at most {MAX_PATTERNS} "
+                                              "patterns")
+        for pattern in patterns:
+            if not isinstance(pattern, str) or not pattern or len(pattern) > MAX_PATTERN_CHARS:
+                raise ConsultError("bad_request", f"a pattern must be 1 to {MAX_PATTERN_CHARS} characters")
+            try:
+                re.compile(pattern, re.IGNORECASE)
+            except re.error:
+                raise ConsultError("bad_request", "a pattern must be a valid regular expression") from None
+        out["refuse_answers_matching"] = list(dict.fromkeys(patterns))
     if policy.get("check_answers") is not None:
         out["check_answers"] = _short(policy["check_answers"], "'check_answers'", limit=64)
     for field in ("max_wrong_upper", "audit_floor"):

@@ -655,6 +655,8 @@ class Api:
         kind = _id(body.get("type"), "'type'")
         if kind in RULES:
             raise ApiError(409, "conflict", f"a {kind} is declared through the {kind}s routes, not as a fact")
+        if kind.startswith("consult_") or nid.startswith("consult:"):
+            raise ApiError(409, "conflict", "consult's neurons are declared through the consult routes, not as facts")
         if nid == COUNTER:
             raise ApiError(409, "conflict", f"{nid!r} is the episode counter's id: the library's, not a fact's")
         props = _props(body, NODE_RESERVED)
@@ -675,6 +677,8 @@ class Api:
         if cascade not in ("true", "false"):
             raise _bad("'cascade' must be true or false")
         request.key("admin.facts.delete")
+        if nid.startswith("consult:"):
+            raise ApiError(409, "conflict", "consult's neurons are removed through the consult routes, not as facts")
         with self._locked():
             n = self.graph.node(nid)
             if n is None:

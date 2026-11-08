@@ -156,7 +156,7 @@ class LoadTest(PackTestCase):
         p["synapses"] = []
         p["catalogues"]["products"]["links"] = []
         p["catalogues"]["products"]["items"] = {"product:lamp": {"group": "lighting"}}
-        load(p, self.admin)
+        load(p, self.admin, allow_rule_changes=True)  # dropping a catalogue link is a rule change
         self.assertIsNone(self.graph.node("product:chair"))
         self.assertIsNone(self.graph.edge("product:chair", "made_of", "material:latex", "fact"))
         self.assertEqual(self.manifest("shop")["owns"]["fact"], ["product:lamp"])
@@ -283,6 +283,40 @@ class LoadTest(PackTestCase):
         with self.assertRaises(PackError) as caught:
             load(p, self.admin)
         self.assertTrue(any("would change its rule" in r for r in caught.exception.details))
+
+    def test_a_catalogue_edit_that_allows_more_needs_allow_rule_changes(self):
+        load(shop(), self.admin)
+        dropped = shop("2")
+        dropped["catalogues"]["products"]["links"] = []  # the chair would no longer reach latex
+        known = shop("3")
+        known["catalogues"]["products"]["items"]["product:desk"] = {"group": "furniture"}  # says it has data now
+        for p, words in ((dropped, "drop 1 link"), (known, "has data it didn't have")):
+            with self.assertRaises(PackError, msg=words) as caught:
+                load(p, self.admin)
+            self.assertTrue(any(words in r for r in caught.exception.details), caught.exception.details)
+        grown = shop("4")
+        grown["catalogues"]["products"]["items"]["product:shelf"] = {"group": "furniture", "known": False}
+        load(grown, self.admin)  # adding an item, or a link, allows nothing more: no flag needed
+
+    def test_another_packs_unfinished_load_is_owned_by_it(self):
+        p = shop()
+        p["signals"][0]["delta"] = 0
+        with self.assertRaises(PackError):
+            load(p, self.admin)
+        rival = {"schema": "neurons.pack/1", "id": "rival", "version": "1",
+                 "facts": [{"id": "product:lamp", "type": "product", "props": {"name": "Rival"}}]}
+        with self.assertRaises(PackError) as caught:
+            load(rival, self.admin, adopt=True)
+        self.assertTrue(any("belongs to pack 'shop'" in r for r in caught.exception.details))
+
+    def test_nothing_that_does_not_exist_is_planned_for_removal(self):
+        p = shop()
+        p["catalogues"]["extra"] = {"items": {"x:1": {}}}
+        p["signals"][0]["delta"] = 0
+        with self.assertRaises(PackError):
+            load(p, self.admin)  # stops at the signal, before the catalogues: "extra" was never declared
+        result = load(shop(), self.admin)
+        self.assertNotIn({"do": "remove", "kind": "catalogue", "id": "extra"}, result["steps"])
 
     def test_a_fact_something_else_links_to_is_not_removed(self):
         load(shop(), self.admin)

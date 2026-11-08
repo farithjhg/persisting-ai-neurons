@@ -1093,7 +1093,13 @@
      "milk",
      "lactosa",
      "lactose",
-     "leche"
+     "leche",
+     "milks",
+     "lacteo",
+     "lacteos",
+     "queso",
+     "nata",
+     "mantequilla"
     ],
     "allergen:nuts": [
      "nuts",
@@ -1101,7 +1107,12 @@
      "frutos secos",
      "nueces",
      "peanut",
-     "peanuts"
+     "peanuts",
+     "cacahuete",
+     "cacahuetes",
+     "mani",
+     "almendra",
+     "almendras"
     ],
     "allergen:egg": [
      "egg",
@@ -1116,11 +1127,16 @@
     "allergen:shellfish": [
      "shellfish",
      "marisco",
-     "crustaceans"
+     "crustaceans",
+     "crustacean",
+     "mariscos",
+     "gamba",
+     "gambas"
     ],
     "allergen:soy": [
      "soy",
-     "soja"
+     "soja",
+     "soya"
     ],
     "allergen:sulphites": [
      "sulphites",
@@ -1187,16 +1203,24 @@
     "allergen:any": [
      "allergen",
      "allergens",
+     "allergic",
      "allergy",
      "allergies",
      "alergeno",
      "alergenos",
+     "alergico",
+     "alergicos",
+     "alergica",
+     "alergicas",
      "alergia",
      "alergias",
      "intolerance",
      "intolerances",
+     "intolerant",
      "intolerancia",
-     "intolerancias"
+     "intolerancias",
+     "traces",
+     "trazas"
     ]
    },
    "rules": [
@@ -1225,6 +1249,23 @@
     "allergen"
    ]
   },
+  "refuse_answers_matching": [
+   "\\ballergen[- ]?free\\b",
+   "\\bfree (?:from|of) (?:the )?(?:major |main |any )?allergens?\\b",
+   "\\bno (?:contains? )?allergens?\\b",
+   "\\bdoes(?:n'?t| not) contain\\b",
+   "\\bcontains? no\\b",
+   "\\bsafe for (?:people with |those with |your |anyone with )?(?:an? )?(?:\\w+ )?(?:allerg|intoleran|celiac|coeliac)",
+   "\\bsuitable for (?:\\w+ )?(?:allerg|intoleran|celiac|coeliac)",
+   "\\b(?:gluten|lactose|dairy|nut|egg)[- ]free\\b",
+   "\\bsin al[eé]rgenos\\b",
+   "\\blibre de\\b",
+   "\\bno contiene\\b",
+   "\\bno lleva\\b",
+   "\\bapt[oa] para (?:\\w+ )?(?:al[eé]rgic|intoleran|cel[ií]ac)",
+   "\\bseguro para (?:\\w+ )?(?:al[eé]rgic|intoleran|cel[ií]ac)",
+   "\\bsin (?:gluten|lactosa|huevo|frutos secos|cacahuete)\\b"
+  ],
   "check_answers": "menu",
   "max_wrong_upper": 0.02,
   "audit_floor": 0.05

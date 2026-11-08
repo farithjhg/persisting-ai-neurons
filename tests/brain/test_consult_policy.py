@@ -118,6 +118,51 @@ class RefusedAnswersTest(PolicyTestCase):
             self.brain.learn(miss["learn_key"], "40 mm.")
 
 
+class ReviewFindingsTest(PolicyTestCase):
+    def test_a_catalogue_deleted_and_declared_again_is_never_read_from_an_old_cache(self):
+        self.assertTrue(self.brain._refused("It has cobalt.", POLICY))
+        self.brain.delete_catalogue("parts")
+        names = {"part:steel-bolt": ["steel bolt"], "metal:titanium": ["titanium"]}
+        self.brain.put_catalogue("parts", PARTS["items"], PARTS["links"], PARTS["rules"], names=names)
+        self.assertTrue(self.brain._refused("It has titanium.", POLICY))
+        self.assertFalse(self.brain._refused("It has cobalt.", POLICY))
+        miss = self.brain.recall("Which metal is it?", "en", context={"labels": ["part:steel-bolt"]})
+        with self.assertRaises(ConsultError):
+            self.brain.learn(miss["learn_key"], "Solid titanium.")
+
+    def test_answers_matching_a_declared_pattern_are_refused(self):
+        self.brain.put_policy(dict(POLICY, refuse_answers_matching=[r"\bguaranteed\b", r"\bsin garant[ií]a\b"]))
+        for answer in ("It is GUARANTEED to fit.", "Sin garantía, lo siento."):
+            miss = self.brain.recall("Will it fit?", "en", context={"labels": ["part:steel-bolt"]})
+            with self.assertRaises(ConsultError, msg=answer):
+                self.brain.learn(miss["learn_key"], answer)
+        for bad in (["("], [""], ["x" * 401], "x", [1]):
+            with self.assertRaises(ConsultError, msg=bad):
+                self.brain.put_policy({"refuse_answers_matching": bad})
+
+    def test_text_the_name_matcher_can_not_read_is_refused_when_names_are_refused(self):
+        for answer in ("Это никель.", "ニッケル", "Straße"):
+            miss = self.brain.recall("What is it made of?", "en", context={"labels": ["part:steel-bolt"]})
+            with self.assertRaises(ConsultError, msg=answer):
+                self.brain.learn(miss["learn_key"], answer)
+        self.brain.put_policy({"check_answers": "parts"})  # nothing refused by name: other scripts may be learned
+        miss = self.brain.recall("What is it made of?", "en", context={"labels": ["part:steel-bolt"]})
+        self.brain.learn(miss["learn_key"], "Это сталь.")
+
+    def test_screening_a_long_answer_against_a_full_catalogue_is_fast(self):
+        import time
+        items = {f"part:p{i}": {"group": "g"} for i in range(5000)}
+        names = {f"part:p{i}": [f"part {i} variant {j}" for j in range(32)] for i in range(5000)}
+        self.brain.put_catalogue("big", items, names=names)
+        policy = {"refuse_answers_mentioning": {"big": ["metal"]}}
+        answer = " ".join(f"word{i} part {i}" for i in range(300))
+        self.brain._refused(answer, policy)  # builds the index
+        start = time.perf_counter()
+        for _ in range(10):
+            self.assertFalse(self.brain._refused(answer, policy))
+        self.assertLess((time.perf_counter() - start) / 10, 0.5)
+
+
 class CheckedAnswersTest(PolicyTestCase):
     def test_an_answer_naming_an_excluded_item_is_not_served_to_that_session(self):
         self.brain.put_policy({"check_answers": "parts"})

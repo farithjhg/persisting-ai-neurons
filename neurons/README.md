@@ -204,7 +204,7 @@ The host asks the brain before its own model with `POST /v1/brains/<b>/consult/r
 
 What may be learned is the pack's learn policy:
 - topics never learned;
-- kinds of thing an answer may never name;
+- kinds of thing an answer may never name, and patterns it may never match;
 - a catalogue whose items a learned answer may name only when they're allowed for the session.
 
 Hard rules are catalogue rules: `declare` (add-only) and `check` (`allowed`, `vetoed`, `unknown`; missing data is

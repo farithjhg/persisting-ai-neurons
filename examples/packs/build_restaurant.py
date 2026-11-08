@@ -8,7 +8,8 @@ Everything restaurant-specific the virtual waiter used to hold in code is data h
   - as an episode constraint (a dish reaching a declared allergy by ``has_allergen`` or ``contains -> has_allergen``
     is vetoed);
   - as a consult catalogue rule, where a dish with no allergen data is ``unknown``, never allowed;
-- the consult learn policy: allergen-topic turns are never learned, and no learned answer may name an allergen.
+- the consult learn policy: allergen-topic turns are never learned, no learned answer may name an allergen, and none
+  may make an allergen claim (the waiter's claim patterns, as data).
 
 Run ``python -m examples.packs.build_restaurant`` after the menu changes, then check the pack with
 ``python -m neurons.pack check examples/packs/restaurant.json``.
@@ -27,9 +28,26 @@ VERSION = "brunchit-2026-11-08"
 # Spellings the menu's allergen aliases miss (plurals, "celiac" forms), and the words for allergens in general: a
 # learned answer naming any of them is refused, so "free from the major allergens" is never learned either.
 EXTRA_NAMES = {"allergen:gluten": ["celiac", "celiacs", "coeliacs", "celiacos", "celiacas"],
-               "allergen:nuts": ["peanut", "peanuts"],
-               "allergen:any": ["allergen", "allergens", "allergy", "allergies", "alergeno", "alergenos", "alergia",
-                                "alergias", "intolerance", "intolerances", "intolerancia", "intolerancias"]}
+               "allergen:nuts": ["peanut", "peanuts", "cacahuete", "cacahuetes", "mani", "almendra", "almendras"],
+               "allergen:dairy": ["milks", "lacteo", "lacteos", "queso", "nata", "mantequilla"],
+               "allergen:shellfish": ["crustacean", "mariscos", "gamba", "gambas"],
+               "allergen:soy": ["soya"],
+               "allergen:any": ["allergen", "allergens", "allergic", "allergy", "allergies", "alergeno", "alergenos",
+                                "alergico", "alergicos", "alergica", "alergicas", "alergia", "alergias", "intolerance",
+                                "intolerances", "intolerant", "intolerancia", "intolerancias", "traces", "trazas"]}
+
+# Claims that name no allergen ("it doesn't contain anything to worry about"), ported from the waiter's own filter
+# (examples/waiter_brain/answer_memory.py): a learned answer matching one is refused.
+CLAIM_PATTERNS = [
+    r"\ballergen[- ]?free\b", r"\bfree (?:from|of) (?:the )?(?:major |main |any )?allergens?\b",
+    r"\bno (?:contains? )?allergens?\b", r"\bdoes(?:n'?t| not) contain\b", r"\bcontains? no\b",
+    r"\bsafe for (?:people with |those with |your |anyone with )?(?:an? )?(?:\w+ )?(?:allerg|intoleran|celiac|coeliac)",
+    r"\bsuitable for (?:\w+ )?(?:allerg|intoleran|celiac|coeliac)", r"\b(?:gluten|lactose|dairy|nut|egg)[- ]free\b",
+    r"\bsin al[eé]rgenos\b", r"\blibre de\b", r"\bno contiene\b", r"\bno lleva\b",
+    r"\bapt[oa] para (?:\w+ )?(?:al[eé]rgic|intoleran|cel[ií]ac)",
+    r"\bseguro para (?:\w+ )?(?:al[eé]rgic|intoleran|cel[ií]ac)",
+    r"\bsin (?:gluten|lactosa|huevo|frutos secos|cacahuete)\b",
+]
 
 
 def known(spec):
@@ -88,6 +106,7 @@ def build(menu):
         "catalogues": {"menu": {"items": items, "links": links, "names": names,
                                 "rules": [{"name": "allergens", "paths": paths, "unknown": "unsafe"}]}},
         "learn_policy": {"never_labels": ["topic:allergen"], "refuse_answers_mentioning": {"menu": ["allergen"]},
+                         "refuse_answers_matching": CLAIM_PATTERNS,
                          "check_answers": "menu", "max_wrong_upper": 0.02, "audit_floor": 0.05},
     }
 

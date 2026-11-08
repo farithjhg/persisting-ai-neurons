@@ -55,6 +55,15 @@ class ConsultEvidenceApiTest(unittest.TestCase):
                                                              "verdict": "wrong", "source": "user"}, token="wrong")
         self.assertEqual(status, 401)
 
+    def test_the_fact_routes_can_not_change_consult_neurons(self):
+        F = f"/v1/brains/{NAME}/admin/facts"
+        status, body, _ = self.r.call("PUT", f"{F}/consult%3Acat%3Amenu%3Ax", {"type": "consult_node"}, token=ADMIN)
+        self.assertEqual((status, body["code"]), (409, "conflict"))
+        status, _, _ = self.r.call("PUT", f"{F}/x", {"type": "consult_item"}, token=ADMIN)
+        self.assertEqual(status, 409)
+        status, _, _ = self.r.call("DELETE", f"{F}/consult%3Astate", token=ADMIN)
+        self.assertEqual(status, 409)
+
     def test_a_hit_carries_the_audit_the_policy_asks_for(self):
         self.assertIsNone(self.recall()["audit"])
         status, _, _ = self.r.call("PUT", f"{A}/policy", {"policy": {"audit_floor": 0.05, "max_wrong_upper": 0.05}},
