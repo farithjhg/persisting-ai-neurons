@@ -1,10 +1,10 @@
 import threading
 import unittest
 
-from waiter_brain import VisitClosed
-from waiter_brain.consolidation import consolidate
-from waiter_brain.graph import LEARNED
-from waiter_brain.recommender import rank
+from examples.waiter_brain import VisitClosed
+from examples.waiter_brain.consolidation import consolidate
+from examples.waiter_brain.graph import LEARNED
+from examples.waiter_brain.recommender import rank
 
 from helpers import DAY, BrainTestCase, memory_waiter
 

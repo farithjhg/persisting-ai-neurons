@@ -4,13 +4,15 @@ variable "name_prefix" {
 }
 
 variable "domain_name" {
-  description = "Parent domain of the brains; the certificate covers *.<domain_name>."
+  description = "Parent domain of the brains; the certificate covers *.<domain_name>. Null: no certificate, the brains are served through CloudFront (internal must be true)."
   type        = string
+  default     = null
 }
 
 variable "hosted_zone_id" {
-  description = "Route 53 hosted zone for the certificate validation records."
+  description = "Route 53 hosted zone for the certificate validation records (null without a domain)."
   type        = string
+  default     = null
 }
 
 variable "subnet_ids" {

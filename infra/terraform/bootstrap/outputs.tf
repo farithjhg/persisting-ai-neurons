@@ -18,7 +18,7 @@ output "backend_hcl" {
   value = format("%s\n", join("\n", concat(
     [
       "bucket     = \"${aws_s3_bucket.state.bucket}\"",
-      "key        = \"${var.project}/prod/terraform.tfstate\"",
+      "key        = \"${var.project}/${var.environment}/terraform.tfstate\"",
       "region     = \"${data.aws_region.current.region}\"",
       "kms_key_id = \"${aws_kms_key.state.arn}\"",
     ],

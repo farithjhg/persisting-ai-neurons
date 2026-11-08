@@ -5,7 +5,7 @@ a brain with the systems that use it. The decision and the alternatives are reco
 [adr/0002-aws-deployment.md](adr/0002-aws-deployment.md) (status: proposed).
 
 The short version: every brain is one ECS Fargate service running exactly one container, with its brain directory on
-an encrypted EFS access point, its own pair of tokens in Secrets Manager and its own HTTPS host name,
+an encrypted EFS access point, its own tokens in Secrets Manager and its own HTTPS host name,
 `https://<brain>.<domain>`, behind one shared load balancer. You share a brain by giving a consumer that URL and the
 brain token, delivered out of band.
 
@@ -43,7 +43,7 @@ What gets created:
 | VPC in two zones | `modules/network` | Public subnets; with `use_nat_gateway = true`, private subnets and one NAT gateway. Three security groups: ALB, tasks (port 8000 from the ALB only), EFS (NFS from the tasks only) |
 | EFS file system | `modules/storage` | Customer-managed KMS key, elastic throughput, TLS-only policy, one access point per brain at `/brains/<brain>` as uid/gid 10001, daily AWS Backup |
 | Load balancer | `modules/edge` | Wildcard certificate `*.<domain_name>`, HTTP 301 to HTTPS, TLS 1.2/1.3 policy, unknown hosts get 404. Optional WAF and access logs |
-| One brain | `modules/brain_service` | ECS service and task definition, two tokens, execution and task roles scoped to that brain, log group, target group, host rule, DNS record |
+| One brain | `modules/brain_service` | ECS service and task definition, brain and admin tokens plus the trust credentials (connector token, verifier token, report key), execution and task roles scoped to that brain, log group, target group, host rule, DNS record |
 | Image repository | `root/ecr.tf` | One repository for all brains, immutable tags, scan on push |
 
 ## Prerequisites
@@ -125,22 +125,191 @@ Commands run from the repository root.
    `.../admin-token`. Reading one prints it to your terminal, so don't do this in a recorded session, and keep it
    out of shell history (a leading space with `HISTCONTROL=ignorespace`, or read it into a variable).
 
+   An episode brain also has the trust layer's credentials (`trust_secret_arns`): `.../connector-token`
+   (`NEURONS_CONNECTOR_TOKEN`, source-of-record reads, E2), `.../verifier-token` (`NEURONS_VERIFIER_TOKEN`, grounding
+   and verification, E1/E3) and `.../report-key` (`NEURONS_REPORT_KEY`, signs the reports that let a caller's outcome
+   weigh more than 0.25). Give each only to the system that plays that role; set `trust_credentials = false` on a
+   brain that does not use them (those routes then answer 403), and bump `trust_token_generation` to rotate all three.
+
    ```sh
    aws secretsmanager get-secret-value --secret-id neurons-prod/tutor/brain-token --query SecretString --output text
    ```
 
-7. **Smoke test.** Without a token the health route answers 401 (that is what the load balancer's health check
-   expects); with the brain token it answers 200.
+7. **Smoke test.** The health route needs no token. The brain's status route without a token answers 401: that is
+   what the load balancer's health check expects (a 403 would mean the task has no token). With the token it answers
+   200.
 
    ```sh
    TOKEN=$(aws secretsmanager get-secret-value --secret-id neurons-prod/tutor/brain-token --query SecretString --output text)
-   curl -s -o /dev/null -w '%{http_code}\n' https://tutor.brains.example.com/v1/health                                   # 401
-   curl -s -H "Authorization: Bearer $TOKEN" https://tutor.brains.example.com/v1/health                                 # {"ok": true}
+   curl -s https://tutor.brains.example.com/v1/health                                                                   # {"ok": true}
+   curl -s -o /dev/null -w '%{http_code}\n' https://tutor.brains.example.com/v1/brains/tutor                             # 401
    curl -s -H "Authorization: Bearer $TOKEN" https://tutor.brains.example.com/v1/brains/tutor
    ```
 
 No Python change was needed: the server already takes its tokens only from `NEURONS_BRAIN_TOKEN` and
 `NEURONS_ADMIN_TOKEN`, which ECS injects from Secrets Manager.
+
+## A consult brain for a host (ai-waiter-pro)
+
+A host such as ai-waiter-pro does not call the episode API: it calls the waiter consult edge (`POST /consult`,
+`/consult/learn`, `/consult/answers`, `/consult/forget`, `GET /consult/metrics`), served by `waiter_brain.server`
+from its own image, `Dockerfile.consult`. Declare it as a brain with `kind = "consult"`. It shares the cluster, load
+balancer, file system and backups with the episode brains, and differs in four ways:
+
+- **One token**, the consult token (`WAITER_CONSULT_TOKEN`, secret `<project>-<environment>/<brain>/consult-token`),
+  listed in `brain_token_secret_arns`. There is no admin token.
+- **Only `/consult` and `/consult/*` are routed.** The waiter server's other routes (the floor waiter's `/visits` and
+  `/t/...`, which take no token, `/admin`, `/staff`) answer the load balancer's 404.
+- **The menu is never in the image.** The image holds code only. The brain's `menu` is the path of the host's menu
+  export on your machine (keep it in `deploy/menus/`, gitignored). Terraform uploads it to a private S3 bucket
+  (`menus.tf`, the state keeps only its hash), and a short-lived `menu` container in the task copies it onto the
+  brain's volume before the server starts. Only that brain's task role may read its object. A changed file uploads
+  and restarts the brain on the next apply; no new image is needed.
+- **Its health check** is `GET /consult/metrics` without a token, which answers 401.
+
+The consult session is built in memory from the menu at startup. The EFS access point holds what must survive a
+restart: the answers learned from the host (`consult-answers.jsonl`), the copied menu and the floor waiter's own brain
+(`waiter/`). Visits in flight are lost on restart, as when run locally. The server runs with `--nlu rules` and no
+Anthropic key: a MISS the host does not resolve itself (`"resolve": false`) is answered by the model-free fallback.
+
+### Without a domain (CloudFront)
+
+Leave `domain_name` and `hosted_zone_id` unset when the account has no Route 53 hosted zone. Then:
+
+- the load balancer is **internal** (private subnets, no public address) and listens on HTTP 80 only;
+- each brain gets its own **CloudFront distribution**, `https://<id>.cloudfront.net` (in `brain_urls`), with
+  CloudFront's certificate. Viewers must use HTTPS (`https-only`);
+- CloudFront reaches the load balancer through a **CloudFront VPC origin**: the hop from CloudFront to the load balancer
+  stays inside AWS's network, and the load balancer admits only CloudFront's origin-facing prefix list. The
+  distribution adds `X-Neurons-Brain: <brain>`, which the listener rule routes on;
+- nothing is cached: the cache policy has a 0 s default TTL and exists so CloudFront forwards `Authorization`;
+- the tasks stay in public subnets with a public IP (no NAT gateway), reachable only from the load balancer;
+- `allowed_ingress_cidrs` can't be narrowed (only CloudFront reaches the load balancer), and WAF's per-IP rate limit
+  counts the viewer address CloudFront puts in `X-Forwarded-For`. A client can forge the first entry of that header,
+  so treat the rate limit as a guard against accidents, not abuse.
+
+A new distribution takes about 5-15 minutes to deploy, and as long to delete.
+
+### Deploying the POC
+
+The POC runs in one account and region with everything in Terraform and its state in S3, so `terraform destroy`
+removes all of it at the end (see **Ending the POC** below). Commands run from the repository root, in Git Bash or
+another POSIX shell.
+
+1. **Sign in** (`aws sso login --profile <profile>`), then create the state bucket with the POC's environment name and
+   `force_destroy`, so the bucket can go at the very end:
+
+   ```sh
+   terraform -chdir=infra/terraform/bootstrap init
+   terraform -chdir=infra/terraform/bootstrap apply -var aws_region=eu-central-1 -var aws_profile=<profile> \
+     -var 'allowed_account_ids=["<account id>"]' -var environment=poc -var force_destroy=true
+   terraform -chdir=infra/terraform/bootstrap output -raw backend_hcl > infra/terraform/root/backend.hcl
+   terraform -chdir=infra/terraform/root init -backend-config=backend.hcl
+   ```
+
+   The bootstrap stack keeps its own state locally (`infra/terraform/bootstrap/terraform.tfstate`, gitignored):
+   keep that file until the POC is torn down.
+
+2. **Describe the POC** in `infra/terraform/root/terraform.tfvars`:
+
+   ```hcl
+   aws_region          = "eu-central-1"
+   aws_profile         = "<profile>"
+   allowed_account_ids = ["<account id>"]
+   environment         = "poc"
+   force_destroy       = true   # destroy removes images, recovery points, menus; secrets at once
+   brains = {
+     nano = { priority = 20, kind = "consult", menu = "../../../deploy/menus/menu-restaurant-1.neurons.json" }
+   }
+   ```
+
+   Copy the host's menu into `deploy/menus/` first (`deploy/menus/README.md`), then apply once without an image:
+
+   ```sh
+   terraform -chdir=infra/terraform/root apply
+   ```
+
+3. **Build and push the consult image** (code only):
+
+   ```sh
+   REPO=$(terraform -chdir=infra/terraform/root output -raw consult_ecr_repository_url)
+   aws ecr get-login-password --region eu-central-1 | podman login --username AWS --password-stdin "${REPO%%/*}"
+   podman build --platform linux/amd64 -f Dockerfile.consult -t "$REPO:0.3.0-r1" .
+   podman push "$REPO:0.3.0-r1"
+   ```
+
+4. **Run it:** set `consult_image_tag = "0.3.0-r1"` and apply again. The task's `menu` container logs to the brain's
+   log group under the `menu/` prefix; the server under `server/`.
+
+5. **Smoke test** (`URL` from `terraform output brain_urls`):
+
+   ```sh
+   URL=$(terraform -chdir=infra/terraform/root output -json brain_urls | python -c "import sys,json;print(json.load(sys.stdin)['nano'])")
+   TOKEN=$(aws secretsmanager get-secret-value --secret-id neurons-poc/nano/consult-token --query SecretString --output text)
+   curl -s -o /dev/null -w '%{http_code}\n' "$URL/consult/metrics"                       # 401
+   curl -s -H "Authorization: Bearer $TOKEN" "$URL/consult/metrics"                     # metrics JSON
+   curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+     -d '{"message": "Does the Guatita contain peanuts?", "resolve": false}' "$URL/consult"
+   curl -s -o /dev/null -w '%{http_code}\n' "$URL/visits"                                 # 404
+   ```
+
+6. **Point the host at it.** In ai-waiter-pro's server environment (never the browser):
+   `NEURONS_CONSULT_URL=<URL>` and `NEURONS_CONSULT_TOKEN=<the consult token>`. Then run its
+   `scripts/neurons/demo-shift.ps1` as described in its `DEMO.md`.
+
+## A console brain: try a brain without an application
+
+A brain of `kind = "console"` runs the [Brain Console](../apps/console/README.md) (`Dockerfile.console`) next to its
+own episode server, in one task. In the browser you import a JSON knowledge seed (facts, relationships, rules, learning
+signals), chat with the brain through the console's deterministic chatbot, and call any of the 41 API operations from
+the explorer, trust included. The chatbot records its answers in the trust layer: each answer becomes a claim, an
+accepted or rejected answer a customer outcome, and the inspector shows the claim's state and the evidence it still
+needs. The console holds every credential but the report key, so the explorer can also submit grounding (E1) and
+source-of-record reads (E2). The console's own DEMO workflows (returns, waiter) run too, on disposable brains inside the task.
+
+The console is a local, single-user tool with no login: it listens on `127.0.0.1` only and refuses any other `Host`.
+So a console brain is **private**: no target group, listener rule, DNS name or CloudFront distribution, and no
+public URL (`brain_urls` shows `null`; its `priority` is unused). You reach it through an **SSM port-forwarding
+tunnel** (ECS Exec): only someone who can sign in to the AWS account can open it. Its knowledge lives on the brain's
+own EFS access point and is backed up like any other brain; the console's conversations are in memory and reset on
+restart. It needs no model key: the chat answers from the brain's facts and ranking only.
+
+1. **Declare it** next to the others in `terraform.tfvars`, and apply (it waits at 0 tasks until both images exist):
+
+   ```hcl
+   brains = {
+     nano = { priority = 20, kind = "consult", menu = "../../../deploy/menus/menu-restaurant-1.neurons.json" }
+     lab  = { priority = 30, kind = "console" }
+   }
+   ```
+
+2. **Push both images**: the episode server (`Dockerfile`) and the console (`Dockerfile.console`).
+
+   ```sh
+   SERVER=$(terraform -chdir=infra/terraform/root output -raw ecr_repository_url)
+   CONSOLE=$(terraform -chdir=infra/terraform/root output -raw console_ecr_repository_url)
+   aws ecr get-login-password --region eu-central-1 | podman login --username AWS --password-stdin "${SERVER%%/*}"
+   podman build --platform linux/amd64 -t "$SERVER:0.3.0" . && podman push "$SERVER:0.3.0"
+   podman build --platform linux/amd64 -f Dockerfile.console -t "$CONSOLE:0.1.0" . && podman push "$CONSOLE:0.1.0"
+   ```
+
+3. **Run it:** set `image_tag = "0.3.0"` and `console_image_tag = "0.1.0"`, and apply. (`image_tag` also starts any
+   other episode brain you have declared.)
+
+4. **Open it** (needs the AWS CLI's Session Manager plugin), then browse to <http://localhost:5173>:
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File deploy/open-console.ps1 -Brain lab -AwsProfile <profile>
+   ```
+
+   The local port must stay 5173: the console checks that the `Host` is `localhost:5173`. Keep the window open while
+   you work; Ctrl+C closes the tunnel.
+
+5. **Use it:** in **Knowledge / Import**, paste or upload a seed (start from
+   [support.seed.json](../apps/console/public/examples/support.seed.json); the format is
+   [seed.schema.json](../apps/console/public/contracts/seed.schema.json)), preview, then import. In **Chat**, ask a
+   question that matches the seed's facts, give feedback, and watch the learned weights change on the next
+   conversation. The import replaces properties of existing facts only after you approve it; nothing deletes facts.
 
 ## Operations
 
@@ -182,7 +351,7 @@ the old token stops working within the deploy's 1-3 minutes. Deliver the new tok
 how you revoke a consumer.
 
 **Logs.** Each brain logs to `/<project>-<environment>/<brain>`: one JSON line per request (`brain`, `episode`, `op`,
-`status`, `ms`, `replayed`), never a body, data or token. Each health check adds an `op=health status=401` line.
+`status`, `ms`, `replayed`), never a body, data or token. Each health check adds an `op=brain status=401` line.
 Tracebacks from `neurons.errors` can hold request data, so the log group is as private as the brain itself.
 
 **Restoring a brain from backup.** AWS Backup takes a daily recovery point of the whole file system and keeps it
@@ -249,7 +418,9 @@ Approximate, us-east-1, on-demand, one brain with the defaults (no NAT gateway, 
 | WAF: web ACL, two rules, requests | $7 ($5 + $1 per rule + $0.60 per million requests) |
 | Secrets Manager | $0.80 per brain |
 | KMS keys (state, EFS) | $1 per key |
-| Route 53 hosted zone | $0.50 |
+| Route 53 hosted zone (with a domain) | $0.50 |
+| Console brain: two containers in one 0.5 vCPU / 1 GB task (set `cpu = 512, memory = 1024`), plus its public IP | about $24 |
+| CloudFront (without a domain; the internal ALB then has no public addresses) | about $0 at POC traffic (free tier: 1 TB and 10 million requests a month) |
 | NAT gateway, only with `use_nat_gateway = true` | $33 plus $0.045 per GB |
 
 One brain without a NAT gateway comes to roughly $50-55 a month; each additional brain adds about $14 (Fargate, its
@@ -261,13 +432,41 @@ public IP, its secrets).
 terraform -chdir=infra/terraform/root destroy
 ```
 
-- Delete the images in the ECR repository first (`aws ecr batch-delete-image`), and the recovery points in the backup
-  vault (`aws backup delete-recovery-point`): AWS refuses to delete a non-empty repository or vault.
+- Without `force_destroy`, delete the images in the ECR repositories first (`aws ecr batch-delete-image`), and the
+  recovery points in the backup vault (`aws backup delete-recovery-point`): AWS refuses to delete a non-empty
+  repository or vault. The menus bucket must be emptied too.
 - Deleting the EFS file system deletes every brain. It can't be undone; restore from a recovery point first if you
   need the data elsewhere.
 - The token secrets enter their `secret_recovery_window_days` (7) recovery window before they are gone.
-- The state bucket has `prevent_destroy`: once the main stack is destroyed, empty and delete it by hand, then the
-  bootstrap KMS key (`terraform -chdir=infra/terraform/bootstrap destroy` after removing `prevent_destroy`).
+- The state bucket refuses deletion while it holds state: once the main stack is destroyed, empty it by hand, or
+  apply the bootstrap stack with `force_destroy = true`, then `terraform -chdir=infra/terraform/bootstrap destroy`.
+
+### Ending the POC
+
+With `force_destroy = true` in both stacks (as in **Deploying the POC**), two commands remove everything:
+
+```sh
+terraform -chdir=infra/terraform/root destroy
+terraform -chdir=infra/terraform/bootstrap destroy -var aws_region=eu-central-1 -var aws_profile=<profile> \
+  -var 'allowed_account_ids=["<account id>"]' -var environment=poc -var force_destroy=true
+```
+
+The first removes the brains with their volume, backups, images, menus, secrets (at once), logs, CloudFront
+distributions (several minutes each), load balancer and VPC. The second removes the state bucket with every state
+version. Both KMS keys are then scheduled for deletion after 7 days (AWS's minimum; a key pending deletion costs
+nothing).
+
+Check that nothing is left: every resource carries the `project` and `environment` tags.
+
+```sh
+aws resourcegroupstaggingapi get-resources --region eu-central-1 \
+  --tag-filters Key=project,Values=neurons Key=environment,Values=poc --query 'ResourceTagMappingList[].ResourceARN'
+aws resourcegroupstaggingapi get-resources --region us-east-1 \
+  --tag-filters Key=project,Values=neurons Key=environment,Values=poc --query 'ResourceTagMappingList[].ResourceARN'
+```
+
+The tagging API can list a deleted resource for a while; anything still listed after an hour, other than the two KMS
+keys pending deletion, was left behind. CloudFront is global and shows up under `us-east-1`.
 
 ## Sharing the service
 

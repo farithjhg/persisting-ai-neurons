@@ -1,53 +1,36 @@
-# Plan: pilot replay
+# Plan: outcome evidence on learned answers
 
-Base: feat/live-brain-observability@d2fb49d. Five steps.
+Each step ends with the reviewer subagent. A step is committed only after the reviewer returns APPROVE.
+Unless stated otherwise, tests run from the repo root with:
 
-## Process: lighter mode, as the owner asked
+```
+PYTHONPATH=".;tests" .venv/Scripts/python.exe -m unittest -q <modules>
+```
 
-- Five steps, not seven. No change to `neurons/` policy or transports, so there are no compatibility suites, and the
-  dod guards the core unchanged instead.
-- There is still a reviewer after each step, as the protocol requires. Blocking: an AC not met, a correctness bug, a
-  privacy leak (transcript content in output), or a scope breach. Wording, style and nice-to-have tests are
-  recommendations, recorded in STATUS and not rejections.
-- STATUS stays short. Each step gets the last three lines of its verify output, plus the reviewer verdict.
-- No full-suite discovery at the end. dod.sh plus the final reviewer on the full diff decide COMPLETE.
-
-## Steps
-
-1. Tests first (red).
-   - What: write `tests/brain/test_pilot_replay.py` against the GOAL's contract. It needs at least 15 tests covering
-     AC1 to AC4 and the AC2 privacy rule. Tiny in-test fixtures are built inline.
-   - Files: `tests/brain/test_pilot_replay.py`.
-   - Verify: the module fails because `examples.pilot` is missing. Paste the failure into STATUS. Then run
-     `bash .harness/dod.sh` and confirm it still fails on the missing package.
-
-2. Input contract and `check`.
-   - What: `examples/pilot/inputs.py` loads and validates the catalogue and transcripts, with line-numbered,
-     content-free errors and personal-data rejection in subject and id. `examples/pilot/replay.py` gets the CLI with
-     `check`.
-   - Files: `examples/pilot/__init__.py`, `inputs.py`, `replay.py`.
-   - Verify: the AC1 tests pass, and the AC1 tests fail against a stub that echoes the line content (mutant in a
-     scratch copy).
-
-3. Shadow replay, proof report and verdict.
-   - What: the replay loop (graph clock per record, `dispatch` with roles, shadow attribution, E2 from the source
-     export when the claim's `next` asks), the metrics, the Clopper-Pearson bound, K2 inputs, the verdict, and the
-     JSON and Markdown writers.
-   - Files: `examples/pilot/replay.py`, `examples/pilot/report.py`, `examples/pilot/fixtures.py` (moved here from
-     step 4: the AC4 synthetic-fixture tests need the generator; plan update logged in STATUS).
-   - Verify: all AC2 to AC4 tests pass. Mutants in scratch copies must be killed:
-     - E4 attributed when the answers differ
-     - verified weight sent through `caller`
-     - PASS when labels are below `min_labelled`
-     - high-risk basis check removed
-
-4. Synthetic fixtures and docs.
-   - What: (the fixture generator moved to step 3.) Write `examples/pilot/README.md`, the implementation-status entry and revision row in the design doc, and the
-     CHANGELOG line. A synthetic run's report goes in `examples/pilot/results/`, labelled synthetic.
-   - Files: `examples/pilot/README.md`, `results/`, `docs/BRAIN_AS_A_SERVICE.md`,
-     `neurons/CHANGELOG.md`.
-   - Verify: `bash .harness/dod.sh` reports DOD PASS.
-
-5. Final review.
-   - What: run the reviewer subagent on the full diff against Base.
-   - Verify: dod green, and the reviewer's APPROVE quoted in STATUS.
+1. **Tests first (AC1–AC5).**
+   - Write `tests/test_answer_outcomes.py` with at least 20 tests:
+     - counters and restart replay, including a pre-change log and a torn line
+     - outcome idempotency and conflict
+     - each withdrawal rule, plus a negative case where none applies
+     - withdrawn → MISS → re-learn
+     - audit off; audit rate under a seeded RNG; agree and disagree paths; never-audited turn kinds
+     - metrics, including the Clopper-Pearson match against `examples.pilot.report`
+   - Append HTTP tests to `tests/server/test_consult_learn.py` (outcome route: 200, 400, 401, 404, 409) and an MCP tool test to `tests/server/test_waiter_mcp.py`.
+   - **Verify:** the new tests fail (missing `outcome`, `stats` and so on) while the 93 existing consult tests still pass.
+2–3. **Answer memory and consult session (AC1, AC3, AC4, AC5), one step.** Merged during execution: every AC1/AC3 test goes through `ConsultSession` (`outcome`, `learned_answers`), so the storage half cannot be verified on its own.
+   - In `waiter_brain/answer_memory.py`: entry counters, `served` and `outcome` log records (an `outcome` record carries `withdraw` when it withdrew the answer, so outcome and withdrawal are one atomic line), replay and backward-compatible loading.
+   - `outcome` records are fsynced. `served` records are flushed but not fsynced, so a crash may lose a serve count but never an outcome.
+   - Withdrawal rules use `neurons.trust.NEGATIVE_WINDOW`.
+   - In `waiter_brain/consult.py`: `outcome()`; skip withdrawn entries when serving; audit sampling with an injected `auditor` and `rng`; `Consult.audited`; audit calls counted.
+   - Add `waiter_brain/stats.py` and the new metric keys in `consult_api.consult_metrics`.
+   - **Verify:** `test_answer_outcomes` passes, and so do the existing consult tests.
+4. **Wire surfaces (AC2).**
+   - `consult_api.consult_outcome`
+   - `POST /consult/outcome` in `server.py`, with error mapping ValueError → 400, KeyError → 404, conflict → 409
+   - The MCP tool `waiter_consult_outcome` (schema, local dispatch, `HttpConsultBackend.ROUTES`)
+   - **Verify:** the server and MCP tests pass.
+5. **Docs (AC6).**
+   - `docs/FUNCTIONAL-DOCUMENTATION.md` and `README.md`: the outcome endpoint, the three withdrawal rules, the audit (off unless injected), the new metrics and their limits.
+   - Mark proposal 1 as implemented in `docs/LESSONS_FROM_MEMORY_PROJECTS.md`.
+   - **Verify:** `bash .harness/dod.sh` passes; the reviewer checks the docs match the code.
+6. **Final review.** The reviewer reads the full diff against Base, and `bash .harness/dod.sh` passes. The full test suite is run once for information; known Windows failures are listed in `KNOWLEDGE_REUSE.md`.

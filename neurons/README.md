@@ -184,6 +184,37 @@ trust.answer(subject="customer-9", question="How long does delivery take?", cont
 What is not built yet, including subject erasure, operations and key rotation, is listed in the design's
 implementation status. Product readiness is not established.
 
+## Consult and domain packs (unreleased)
+
+The core holds no business knowledge. A domain arrives as a **pack**, a JSON file that the admin API loads into a
+running brain:
+
+```bash
+python -m neurons.pack check my-domain.json
+python -m neurons.pack load my-domain.json --url http://localhost:8000 --brain demo   # NEURONS_ADMIN_TOKEN
+```
+
+A pack holds facts, synapses, constraints, signals, consult catalogues and the consult learn policy. Loading the same
+pack again writes nothing, and `plan` shows the difference without writing. Changing or removing a rule needs
+`--allow-rule-changes`, and one pack can't take over what another owns. Examples are in `examples/packs`.
+
+The host asks the brain before its own model with `POST /v1/brains/<b>/consult/recall`:
+- **HIT:** a learned answer comes back, with no model call.
+- **MISS:** the host answers with its own model and teaches the brain with `.../consult/learn`.
+
+What may be learned is the pack's learn policy:
+- topics never learned;
+- kinds of thing an answer may never name, and patterns it may never match;
+- a catalogue whose items a learned answer may name only when they're allowed for the session.
+
+Hard rules are catalogue rules: `declare` (add-only) and `check` (`allowed`, `vetoed`, `unknown`; missing data is
+never allowed).
+
+Every learned answer keeps evidence. The host reports outcomes with `.../consult/outcome`, and wrong answers are
+withdrawn. With `audit_floor` in the policy, a HIT asks the host to audit it now and then. With `max_wrong_upper`,
+every HIT must be audited while the audited wrong rate's 95% upper bound is above it. `GET .../consult/metrics` reports
+the rate and its bound. The brain never calls a model.
+
 ## Concepts
 
 - **Neurons and synapses** in three layers. `FACT` is curated by the use case and never learned. `EPISODIC` is what
@@ -192,8 +223,8 @@ implementation status. Product readiness is not established.
 - **A constraint** (`declare_constraint`) is a FACT neuron. A candidate or a commitment is vetoed when a path from the
   item, along any of the constraint's relation sequences, ends at a neuron that a record of the declared kind in the
   same episode mentions. Only FACT synapses are followed: a learned weight can never add, decide or lift a veto.
-  Since 0.3.0 a constraint can be declared in the `constraint/v1` form (`docs/CONSTRAINT_CONTRACT.md`): the kinds
-  beyond this one are stored and listed, with `enforced: False`, until the engine evaluates them.
+  Since 0.3.0 a constraint can be declared in the `constraint/v1` form (`docs/CONSTRAINT_CONTRACT.md`): all seven
+  shapes are enforced by the engine and every fully-specified constraint carries `enforced: true`.
 - **A signal** (`declare_signal`) is a FACT neuron that says what an outcome teaches. An `accepted` or `rejected`
   signal reinforces `suggestion.for -relation-> suggestion.item`. A `committed` signal reinforces
   `src -relation-> item` for every commitment that was not withdrawn.
@@ -230,8 +261,8 @@ Everything below is importable from `neurons`.
 nothing. Any other field of a shape (`against`, `values`, `allowed`, `left`, `op`, `right`, `set`, `min`, `max`,
 `ref`, `a`, `b`, `keys`, ...) is stored as given, in its JSON form, as long as JSON can hold it; a field that is None
 counts as absent; `enforced`, `type`, `layer`, `self` and the empty name are refused. This engine evaluates
-`path_hits_record` and `path`/`absent` exactly as 0.2.0 evaluates `path_hits_record`; every other kind is stored and
-listed with `enforced: False` and takes part in no veto or re-check until a later release evaluates it. These blocks
+all seven constraint shapes: `path_hits_record`, `path` (with `absent`, `present`, or `all_in`), `membership`,
+`compare`, `count`, `required`, and `scope`. Every fully-specified constraint carries `enforced: true`. These blocks
 run after the ones above:
 
 ```python
@@ -242,7 +273,7 @@ declare_constraint(g, "constraint:allergens", paths=[["contains", "has_allergen"
                    on_fail={"suggest": "drop", "act": "refuse_with_alternative", "recheck": "cancel"})
 declare_constraint(g, "constraint:categories", shape="count", set="episode.commitments",
                    owner="tenant:r1", on_fail="drop")
-print([(c["id"], c.get("enforced", True)) for c in constraints(g)])   # allergens True, categories False
+print([(c["id"], c.get("enforced", True)) for c in constraints(g)])   # allergens True, categories True
 print([x["id"] for x in signals(g)])
 ```
 
@@ -324,10 +355,6 @@ NEURONS_BRAIN_TOKEN="$(openssl rand -hex 32)" NEURONS_ADMIN_TOKEN="$(openssl ran
   the server starts (`open_brain`, `declare_constraint`, `declare_signal`, then `graph.log.close()`) still works.
 
 For TypeScript and Node.js there is a client: [`clients/typescript`](../clients/typescript/README.md) in the repository.
-
-For interactive API testing, import the [Postman collection and environment](../postman-exports/README.md). It includes
-every current route, opt-in writes and deletes, automatic resource IDs, ranking tables, and a guarded learning
-walkthrough for a dedicated empty Brain.
 
 ### Local launchers
 
@@ -432,6 +459,7 @@ with 400, so nothing is silently dropped.
 | `POST .../episodes/{id}/commitments/{cid}/withdraw` | `{}` or none | `200` the episode |
 | `POST .../episodes/{id}/suggestions/{sid}` | `{"outcome"}` | `200 {"suggestion", "outcome"}` (settle) |
 | `POST .../episodes/{id}/close` | `{"outcome"}` | `200 {"episode", "learned"}` |
+| `POST /v1/brains/{brain}/query` | `{"start"?, "traverse"?, "select"?, "limit"?}` | `200 {"items": [...]}` (graph query) |
 
 Only the methods in the table are routes: HEAD and OPTIONS answer 404 like any other unknown route (HEAD does not
 mirror GET). Ids contain `:`, which may be sent as is or as `%3A`. `qty` is an integer from 1 to 2^53 - 1, so a JavaScript client

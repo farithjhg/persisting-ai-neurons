@@ -29,6 +29,8 @@ def seed(g):
         g.add_node(id, type, FACT)
     g.add_edge("drink:flat_white", "contains", "ingredient:milk", FACT)
     g.add_edge("ingredient:milk", "has_allergen", "allergen:dairy", FACT)
+    g.protected_types = frozenset({"allergen"})
+    g.protected_relations = frozenset({"has_allergen"})
     declare_constraint(g, "constraint:allergens", paths=[["contains", "has_allergen"]], record="declares_allergy")
     declare_signal(g, "signal:pairs", on="accepted", relation="pairs_with", delta=0.5)
     declare_signal(g, "signal:declined", on="rejected", relation="pairs_with", delta=-0.3)

@@ -2,7 +2,7 @@ import random
 import re
 import unittest
 
-from waiter_brain.privacy import mask
+from examples.waiter_brain.privacy import mask
 
 
 def _valid(digits):
@@ -147,8 +147,8 @@ class WaiterMasksTest(unittest.TestCase):
         import tempfile
         from types import SimpleNamespace
 
-        from waiter_brain import Waiter, open_brain
-        from waiter_brain.llm import LLMUnderstander
+        from examples.waiter_brain import Waiter, open_brain
+        from examples.waiter_brain.llm import LLMUnderstander
 
         self.dir = tempfile.mkdtemp(prefix="privacy-")
         self.sent = []
@@ -192,7 +192,7 @@ class WaiterMasksTest(unittest.TestCase):
         self.assertIn("[card]", self.sent[-1])
 
     def test_the_log_and_snapshot_never_hold_personal_data(self):
-        from waiter_brain.store import compact
+        from examples.waiter_brain.store import compact
         self.say_secrets()
         compact(self.waiter.g, self.dir)
         self.say_secrets()
@@ -208,7 +208,7 @@ class WaiterMasksTest(unittest.TestCase):
         self.assertEqual(said, "My card is [card], call me on [phone] or [email]")
 
     def test_ordinary_ordering_still_works(self):
-        from waiter_brain import Graph, Waiter
+        from examples.waiter_brain import Graph, Waiter
         w = Waiter(Graph())
         vid = w.open_visit(2).visit_id
         w.handle(vid, "No allergies")

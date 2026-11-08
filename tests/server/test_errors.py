@@ -200,6 +200,15 @@ class ConflictTest(ErrorTest):
         self.assertEqual(p["item"], "drink:flat_white")
         self.assertIn("constraint:allergens", p["reason"])
 
+    def test_a_vetoed_commit_carries_on_fail_from_constraint_props(self):
+        from neurons.episodes import declare_constraint
+        from neurons.graph import FACT
+        declare_constraint(self.srv.graph, "constraint:allergens", paths=[["contains", "has_allergen"]],
+                           record="declares_allergy", on_fail="refuse_with_alternative")
+        self.lib.record(self.ep, "declares_allergy", mentions=["allergen:dairy"])
+        p = self.refused(409, "vetoed", "POST", f"{self.E}/commit", {"item": "drink:flat_white"})
+        self.assertEqual(p["on_fail"], "refuse_with_alternative")
+
     def test_writes_to_a_closed_episode(self):
         sid = self.lib.suggest(self.ep, "drink", DRINKS)["suggestion"]
         self.lib.close_episode(self.ep, "paid")

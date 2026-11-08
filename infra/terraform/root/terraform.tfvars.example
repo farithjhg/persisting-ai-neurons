@@ -9,15 +9,22 @@ allowed_account_ids = ["123456789012"]
 
 domain_name    = "brains.example.com"     # brain <name> is served at https://<name>.brains.example.com
 hosted_zone_id = "Z0123456789ABCDEFGHIJ" # the Route 53 public hosted zone of domain_name (or of its parent)
+# No hosted zone? Leave both unset: each brain gets its own https://<id>.cloudfront.net in front of an internal ALB.
 
 # One entry per brain. priority: the brain's listener rule priority, unique, never changed once set.
 brains = {
   tutor = { priority = 10, cpu = 256, memory = 512 }
   # cafe = { priority = 20 }
+  # A waiter consult edge for a host such as ai-waiter-pro (Dockerfile.consult, menu from deploy/menus/):
+  # nano = { priority = 30, kind = "consult", menu = "../../../deploy/menus/menu-restaurant-1.neurons.json" }
+  # The Brain Console next to its own brain, private, opened with deploy/open-console.ps1 (Dockerfile.console):
+  # lab = { priority = 40, kind = "console", cpu = 512, memory = 1024 }
 }
 
 # Leave unset for the first apply (services start with 0 tasks); set after pushing the image.
 # image_tag = "0.3.0"
+# consult_image_tag = "0.3.0-r1"   # the consult image, for brains of kind "consult"
+# console_image_tag = "0.1.0"      # the console image, for brains of kind "console" (they also need image_tag)
 
 # Optional knobs (defaults shown):
 # project                     = "neurons"
@@ -33,3 +40,4 @@ brains = {
 # backup_retention_days       = 35
 # secret_recovery_window_days = 7
 # tags                        = { owner = "platform-team" }
+# force_destroy               = false         # true for a POC: terraform destroy removes images, backups, menus too

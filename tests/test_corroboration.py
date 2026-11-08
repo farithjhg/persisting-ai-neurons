@@ -8,9 +8,9 @@ import logging
 import unittest
 from types import SimpleNamespace
 
-from waiter_brain import Graph, Waiter
-from waiter_brain.graph import LEARNED
-from waiter_brain.llm import LLMUnderstander
+from examples.waiter_brain import Graph, Waiter
+from examples.waiter_brain.graph import LEARNED
+from examples.waiter_brain.llm import LLMUnderstander
 
 
 def result(intent, items=(), no_allergies=False, sentiment="none"):

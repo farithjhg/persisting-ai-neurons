@@ -3,7 +3,7 @@
 import json
 import unittest
 
-from waiter_brain.llm import INTENTS, build_schema
+from examples.waiter_brain.llm import INTENTS, build_schema
 
 from helpers import BrainTestCase, memory_waiter
 
@@ -126,7 +126,7 @@ class FakeLLM:
 
 
 def llm_waiter(**out):
-    from waiter_brain.llm import LLMUnderstander
+    from examples.waiter_brain.llm import LLMUnderstander
     w = memory_waiter()
     w.nlu = LLMUnderstander(w.g, client=FakeLLM(**out))
     return w
@@ -234,7 +234,7 @@ class TicketTest(unittest.TestCase):
         self.clock.now += 300
         served = self.w.move_ticket(t["id"], "served")
         self.assertEqual((served["status"], served["served_at"]), ("served", self.clock.now))
-        from waiter_brain.waiter import TicketConflict
+        from examples.waiter_brain.waiter import TicketConflict
         for status in ("preparing", "served", "new", "cancelled"):
             with self.subTest(status=status), self.assertRaises(TicketConflict):
                 self.w.move_ticket(t["id"], status)
@@ -245,7 +245,7 @@ class TicketTest(unittest.TestCase):
         self.assertEqual(self.w.move_ticket(t["id"], "served")["status"], "served")
 
     def test_a_cancelled_ticket_cannot_move(self):
-        from waiter_brain.waiter import TicketConflict
+        from examples.waiter_brain.waiter import TicketConflict
         w = memory_waiter()
         vid = w.open_visit(4).visit_id
         w.handle(vid, "We'll have the pear salad")
@@ -312,7 +312,7 @@ class RealServingTimeTest(unittest.TestCase):
         self.ticket = [t for t in self.w.tickets() if t["item"] == "item:ribeye-steak"][0]
 
     def first_proactive(self, minutes):
-        from waiter_brain.proactive import tick
+        from examples.waiter_brain.proactive import tick
         for minute in range(1, minutes + 1):
             self.clock.now += 60
             r = tick(self.w, self.vid)
@@ -326,7 +326,7 @@ class RealServingTimeTest(unittest.TestCase):
         self.assertEqual(self.first_proactive(15), ("proactive:check_back", 4))
 
     def test_without_a_kitchen_report_the_simulated_time_stays(self):
-        from waiter_brain.waiter import PREP_MINUTES
+        from examples.waiter_brain.waiter import PREP_MINUTES
         fired = self.first_proactive(40)
         self.assertEqual(fired, ("proactive:check_back", PREP_MINUTES["main"] + 4))
 
@@ -339,7 +339,7 @@ class RealServingTimeTest(unittest.TestCase):
     def test_no_dessert_offer_while_the_main_is_being_prepared(self):
         self.w.move_ticket(self.ticket["id"], "preparing")
         self.clock.now += 50 * 60  # past the simulated 20 + 25 minutes, within the hold
-        from waiter_brain.proactive import tick
+        from examples.waiter_brain.proactive import tick
         self.assertIsNone(tick(self.w, self.vid))
 
     def test_a_dessert_ordered_while_the_main_is_being_prepared_waits(self):
@@ -349,7 +349,7 @@ class RealServingTimeTest(unittest.TestCase):
         self.assertIn("I'll have that out to you shortly", r.text)
 
     def test_no_bill_offer_while_the_dessert_is_being_prepared(self):
-        from waiter_brain.proactive import tick
+        from examples.waiter_brain.proactive import tick
         self.clock.now += 5 * 60
         self.w.move_ticket(self.ticket["id"], "served")
         self.clock.now += 50 * 60  # main eaten
@@ -373,8 +373,8 @@ class RealServingTimeTest(unittest.TestCase):
         self.assertIn("proactive:offer_bill", later)
 
     def test_a_stuck_ticket_holds_the_service_back_only_for_a_while(self):
-        from waiter_brain.proactive import tick
-        from waiter_brain.waiter import PREP_MINUTES
+        from examples.waiter_brain.proactive import tick
+        from examples.waiter_brain.waiter import PREP_MINUTES
         self.w.move_ticket(self.ticket["id"], "preparing")
         cap = max(3 * PREP_MINUTES["main"], 45)
         first = self.first_proactive(cap + 20)
@@ -394,7 +394,7 @@ class TicketMemoryTest(BrainTestCase):
         return vid
 
     def test_tickets_are_stored_away_and_forgotten_with_their_visit(self):
-        from waiter_brain.orchestrator import Orchestrator
+        from examples.waiter_brain.orchestrator import Orchestrator
         orch = Orchestrator(self.waiter)
         vid = self.paid_visit()
         [t] = self.waiter.tickets()
@@ -419,7 +419,7 @@ class StaffApiTest(unittest.TestCase):
     def setUp(self):
         import threading
         from helpers import Clock
-        from waiter_brain.server import serve
+        from examples.waiter_brain.server import serve
         self.clock = Clock()
         self.w = memory_waiter(self.clock)
         self.server = serve(self.w, port=0, staff_token=self.TOKEN)
@@ -477,7 +477,7 @@ class StaffApiTest(unittest.TestCase):
 
     def test_disabled_without_a_configured_token(self):
         import threading
-        from waiter_brain.server import serve
+        from examples.waiter_brain.server import serve
         off = serve(memory_waiter(), port=0)
         threading.Thread(target=off.serve_forever, daemon=True).start()
         try:
@@ -490,7 +490,7 @@ class StaffApiTest(unittest.TestCase):
 
     def test_the_admin_token_is_not_the_staff_token(self):
         import threading
-        from waiter_brain.server import serve
+        from examples.waiter_brain.server import serve
         both = serve(memory_waiter(), port=0, admin_token="admin-secret", staff_token=self.TOKEN)
         threading.Thread(target=both.serve_forever, daemon=True).start()
         try:
@@ -551,7 +551,7 @@ class StaffTokenOptionTest(unittest.TestCase):
     def test_the_command_line_and_environment(self):
         import os
         from unittest import mock
-        from waiter_brain import server
+        from examples.waiter_brain import server
         with mock.patch.dict(os.environ, {"WAITER_STAFF_TOKEN": "from-env"}):
             self.assertEqual(server.parse_args([]).staff_token, "from-env")
         self.assertEqual(server.parse_args(["--staff-token", "cli"]).staff_token, "cli")

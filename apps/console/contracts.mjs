@@ -135,7 +135,7 @@ Object.assign(schemas, {
     path: { type: 'object', additionalProperties: text },
     query: { type: 'object', additionalProperties: { anyOf: [text, number, boolean] } },
     body: {}, raw_body: { type: 'string', maxLength: 200000 },
-    auth: enumText(['auto', 'brain', 'admin', 'none']),
+    auth: enumText(['auto', 'brain', 'admin', 'connector', 'verifier', 'none']),
     idempotency_key: { type: 'string', maxLength: 128, pattern: '^[ -~]*$' },
     confirm_write: boolean, confirm_replace: boolean, confirm_delete: boolean,
   }, ['operation_id'], false),
@@ -147,6 +147,27 @@ Object.assign(schemas, {
   }),
   OperationCatalog: shape({ operations: list(shape({ id: text, method: text, path: text, summary: text, group: text, auth: text, parameters: list(object), body_schema: nullable(object), keyed: boolean })) }),
 });
+
+const trustScalar = { anyOf: [text, number, boolean] };
+Object.assign(schemas, {
+  QueryInput: shape({ start: {}, traverse: {}, select: {}, limit: { type: 'integer', minimum: 1 } }, [], false),
+  QueryResult: shape({ select: text, items: list(object), count: number, total: number }, []),
+  AdvanceInput: shape({ to_task: text }, [], false),
+  TrustCaptureInput: shape({ key: text, conditions: { type: 'object', additionalProperties: trustScalar }, answer: {}, origin: enumText(['model', 'seed', 'connector']), subject: text, event_id: text, weight: number }, ['key', 'conditions', 'answer', 'origin', 'subject', 'event_id'], false),
+  TrustEvidenceInput: shape({ id: text, kind: enumText(['E0', 'E1', 'E2', 'E3', 'E4', 'E5']), event_id: text, subject: text, verdict: enumText(['pass', 'fail', 'unsure']), document: text, quote: text, conditions: object, answer: {}, connector: text, value: {}, generator: text, verifier: text, outcome: enumText(['accept', 'reject', 'reopen', 'escalate', 'correct']), weight: number, decision: enumText(['approve', 'reject']) }, ['id', 'kind', 'event_id', 'subject'], false),
+  TrustAnswerInput: shape({ subject: text, question: text, key: text, context: { type: 'object', additionalProperties: { anyOf: [text, number, boolean, { type: 'null' }] } }, episode: text }, ['subject'], false),
+  TrustClaimInput: shape({ id: text, subject: text }, ['id', 'subject'], false),
+  TrustKeyInput: shape({ key: text, fields: list(text), risk: enumText(['low', 'medium', 'grants', 'high']), grants: boolean, connector: nullable(text), scope: enumText(['tenant', 'subject']), patterns: list(text), template: text, ttl_days: number, constraints: list(text), item: text }, ['key', 'fields', 'risk'], false),
+  TrustDocumentInput: shape({ id: text, revision: text, text, source_of_record: boolean }, ['id', 'revision', 'text'], false),
+  TrustClaimView: shape({ id: text, key: text, conditions: object, answer: {}, origin: text, state: enumText(['observed', 'provisional', 'trusted', 'stale', 'withdrawn', 'review']), basis: nullable(text), next: list(text) }, ['id', 'key', 'state', 'next']),
+  TrustAnswer: shape({ decision: enumText(['trusted', 'provisional', 'clarify', 'miss', 'unknown', 'refused']), key: nullable(text), claim: nullable(ref('TrustClaimView')), text: nullable(text), missing: list(text), reason: nullable(text) }, ['decision']),
+  TrustStats: shape({ policy: text, keys: number, documents: number, claims: { type: 'object', additionalProperties: number }, promotions: { type: 'object', additionalProperties: number }, answers: { type: 'object', additionalProperties: number } }),
+  TrustDeclared: shape({ key: text, revision: number, replayed: boolean }),
+  TrustGrounded: shape({ id: text, revision: text, replayed: boolean }),
+  TrustProfile: shape({ key: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$' }, field: { type: 'string', pattern: '^[a-z_][a-z0-9_]{0,63}$' } }, ['key', 'field'], false),
+  TurnTrust: shape({ key: text, subject: text, decision: nullable(text), served: boolean, text: nullable(text), claim: nullable(ref('TrustClaimView')), error: nullable(text) }, ['key', 'decision', 'served', 'claim', 'error']),
+});
+schemas.Turn.properties.trust = nullable(ref('TurnTrust'));
 
 const ajv = new Ajv({ allErrors: true, strict: false });
 const validators = new Map();
@@ -173,10 +194,11 @@ function route(document, method, path, summary, response, options = {}) {
   (document.paths[path] ??= {})[method] = operation;
 }
 
-export const brainOpenApi = api('Neurons Brain Server', '0.3.0', 'Existing HTTP API. One process hosts one Brain. Request bodies are limited to 64 KB. Admin PUT replaces declarations; admin writes reject Idempotency-Key. Constraints other than path absent/path_hits_record are stored but not enforced. Responses are extensible.', { BrainToken: { type: 'http', scheme: 'bearer', description: 'NEURONS_BRAIN_TOKEN' }, AdminToken: { type: 'http', scheme: 'bearer', description: 'NEURONS_ADMIN_TOKEN; distinct from the Brain token' } });
+export const brainOpenApi = api('Neurons Brain Server', '0.3.0', 'Existing HTTP API. One process hosts one Brain. Request bodies are limited to 64 KB. Admin PUT replaces declarations; admin writes reject Idempotency-Key. Constraints other than path absent/path_hits_record are stored but not enforced. GET /v1/health needs no token. Trust (policy trust/1) takes event ids instead of Idempotency-Key; independent evidence has its own credentials. Responses are extensible.', { BrainToken: { type: 'http', scheme: 'bearer', description: 'NEURONS_BRAIN_TOKEN' }, AdminToken: { type: 'http', scheme: 'bearer', description: 'NEURONS_ADMIN_TOKEN; distinct from the Brain token' }, ConnectorToken: { type: 'http', scheme: 'bearer', description: 'NEURONS_CONNECTOR_TOKEN; source-of-record reads (E2) only' }, VerifierToken: { type: 'http', scheme: 'bearer', description: 'NEURONS_VERIFIER_TOKEN; grounding and verification (E1, E3) only' } });
 brainOpenApi.servers = [{ url: 'http://127.0.0.1:8001' }];
 const base = '/v1/brains/{brain}';
-route(brainOpenApi, 'get', '/v1/health', 'Check liveness', 'Health');
+route(brainOpenApi, 'get', '/v1/health', 'Check liveness (no token needed)', 'Health');
+brainOpenApi.paths['/v1/health'].get.security = [];
 route(brainOpenApi, 'get', base, 'Read Brain status', 'BrainInfo');
 route(brainOpenApi, 'get', `${base}/episodes`, 'List episodes (at most 200, oldest first)', { type: 'object', properties: { episodes: list(apiRef('Episode')) }, required: ['episodes'] }, { parameters: [query('status', enumText(['open', 'closed'])), query('kind'), query('props.<key>')], description: 'Context filters use query names props.<key>; replace <key> with the property name.' });
 route(brainOpenApi, 'post', `${base}/episodes`, 'Open episode (not idempotent)', 'Episode', { body: 'OpenEpisode', created: true });
@@ -184,6 +206,8 @@ const episode = `${base}/episodes/{episode}`;
 route(brainOpenApi, 'get', episode, 'Read episode', 'Episode');
 for (const [suffix, input, output, keyed] of [['record', 'RecordInput', 'RecordResult', true], ['suggest', 'SuggestInput', 'SuggestResult', false], ['commit', 'CommitInput', 'CommitResult', true], ['close', 'CloseInput', 'CloseResult', true], ['suggestions/{suggestion}', 'SettleInput', 'SettleResult', true]]) route(brainOpenApi, 'post', `${episode}/${suffix}`, suffix, output, { body: input, keyed });
 route(brainOpenApi, 'post', `${episode}/commitments/{commitment}/withdraw`, 'Withdraw commitment; empty body or {}', 'Episode');
+route(brainOpenApi, 'post', `${episode}/advance`, 'Advance episode to its next task (or to_task)', 'Episode', { body: 'AdvanceInput', description: 'Needs a current task or a unique root task neuron; 400 otherwise.' });
+route(brainOpenApi, 'post', `${base}/query`, 'Query the graph (read-only)', 'QueryResult', { body: 'QueryInput' });
 const admin = `${base}/admin`;
 const auth = 'AdminToken';
 for (const [operation, input, output, authority] of [
@@ -206,6 +230,21 @@ for (const [plural, name] of [['constraints', 'Constraint'], ['signals', 'Signal
   route(brainOpenApi, 'put', `${admin}/${plural}/{id}`, `Declare or replace ${name}`, name, { auth, body: `${name}Input`, created: true, replace: true });
   route(brainOpenApi, 'delete', `${admin}/${plural}/{id}`, `Delete ${name}`, 'Deleted', { auth, parameters: plural === 'constraints' ? [query('owner', text, true)] : [] });
 }
+const trustNote = 'Trust policy trust/1. Every write carries an event_id, so a retry is replayed, never applied twice; Idempotency-Key is rejected. Personal data (email, phone, card numbers) is refused with 422 personal_data. The Brain token submits E0 and E4 only, with weight at most 0.25 unless the request is a signed report (the explorer does not sign).';
+for (const [operation, input, output, summary] of [
+  ['capture', 'TrustCaptureInput', 'TrustClaimView', 'Capture an answer as a claim (never trusted by being captured)'],
+  ['evidence', 'TrustEvidenceInput', 'TrustClaimView', 'Add same-model verification (E0) or a customer outcome (E4)'],
+  ['answer', 'TrustAnswerInput', 'TrustAnswer', 'Resolve before calling a model: trusted, provisional, clarify, miss, unknown or refused'],
+  ['claim', 'TrustClaimInput', 'TrustClaimView', 'Read a claim and the evidence that would advance it'],
+]) route(brainOpenApi, 'post', `${base}/trust/${operation}`, summary, output, { body: input, description: trustNote });
+route(brainOpenApi, 'get', `${base}/trust/stats`, 'Trust statistics: keys, documents, claim states, promotions, answers', 'TrustStats');
+for (const [operation, input, output, summary] of [
+  ['keys', 'TrustKeyInput', 'TrustDeclared', 'Declare or revise a catalogue key'],
+  ['documents', 'TrustDocumentInput', 'TrustGrounded', 'Store a document for grounding (E1)'],
+  ['evidence', 'TrustEvidenceInput', 'TrustClaimView', 'Any evidence kind, including the E5 review'],
+]) route(brainOpenApi, 'post', `${admin}/trust/${operation}`, summary, output, { auth, body: input, description: trustNote });
+route(brainOpenApi, 'post', `${base}/trust/connector/evidence`, 'Source-of-record read (E2)', 'TrustClaimView', { auth: 'ConnectorToken', body: 'TrustEvidenceInput', description: `${trustNote} The key must name the connector.` });
+route(brainOpenApi, 'post', `${base}/trust/verifier/evidence`, 'Grounding (E1) or cross-family verification (E3)', 'TrustClaimView', { auth: 'VerifierToken', body: 'TrustEvidenceInput', description: trustNote });
 
 export const adapterOpenApi = api('Brain reference chat adapter', '1.1.0', 'Local single-user reference application, not part of neurons.server. Get a session token from /api/bootstrap and pass it as X-Console-Session on mutations. Connections and Brain credentials are configured server-side. The primary reuse demo has simulated policy/order/menu sources, finite question matching and no model calls. Alice/Bob are trusted-local test identities, not end-user authentication. Core knowledge operations and process restarts are real. Explicit operator approval authorizes the bounded source-refresh workflow; feedback never grants authority. Restart preserves the selected disposable Brain; reset deletes it after confirmation. Adapter sessions/source bookkeeping are memory-only and do not survive console restart. The legacy ranking demo uses Anthropic and sends questions/demo knowledge to that provider. Imports are ordered, non-atomic, and require a fresh preview. Offline counters do not establish real economic savings or production readiness.', { ConsoleSession: { type: 'apiKey', in: 'header', name: 'X-Console-Session' } });
 adapterOpenApi.servers = [{ url: 'http://127.0.0.1:5173' }];
@@ -219,12 +258,13 @@ adapterRoute('post', '/api/demo/chat', 'Interpret a question with Anthropic, req
 adapterRoute('post', '/api/demo/feedback', 'Settle the Brain suggestion and close its episode with explicit feedback', 'DemoTurn', { body: 'DemoFeedbackInput' });
 adapterRoute('post', '/api/demo/reset', 'Replace the owned temporary Brain after explicit confirmation', 'LiveDemoState', { body: 'DemoResetInput' });
 for (const [operation, input, output] of [['conversations', 'ReuseConversationInput', 'ReuseConversation'], ['chat', 'ReuseChatInput', 'ReuseTurn'], ['feedback', 'ReuseFeedbackInput', 'ReuseFeedback'], ['acquire', 'ReuseSourceInput', 'ReuseState'], ['approve', 'ReuseApprovalInput', 'ReuseState'], ['change-source', 'ReuseChangeInput', 'ReuseState'], ['state', 'ReuseSourceInput', 'ReuseState'], ['restart', 'ReuseLifecycleInput', 'ReuseLifecycle'], ['reset', 'ReuseLifecycleInput', 'ReuseLifecycle']]) adapterRoute('post', `/api/reuse/${operation}`, `${operation} in the isolated knowledge reuse workflow`, output, { body: input, created: operation === 'conversations', description: 'Requires the local console session. Identity/scope is bound by the adapter conversation. Unknown fields and use-case-incompatible context/source changes are rejected. State inspects adapter bookkeeping without charging observer reads as agent work. Explicit confirmation is required for approval, source changes, restart and reset.' });
-adapterRoute('get', '/api/operations', 'Catalog of the 29 allowlisted native Brain operations', 'OperationCatalog');
+adapterRoute('get', '/api/operations', 'Catalog of the 41 allowlisted native Brain operations', 'OperationCatalog');
 adapterRoute('post', '/api/brains/{brain}/execute', 'Execute one native Brain operation; original HTTP status/body are inside response', 'Execution', {
-  body: 'ExecuteInput', description: 'No automatic retries. Only configured connections and catalog operations are allowed. Mutations require confirm_write; PUT additionally requires confirm_replace and DELETE requires confirm_delete. Choose auto, brain, admin or none authentication without exposing tokens. Use body OR raw_body, not both. Raw bodies permit testing invalid JSON. Body validation is intentionally delegated to the Brain Server. HTTP 200 from the adapter is an execution envelope, not proof of upstream success; inspect response.status and effect. Status 0 or 5xx on a mutation has an unknown effect. Reusing an Idempotency-Key is supported only where the Brain permits it. Path parameters exclude brain; that comes from the selected connection.',
+  body: 'ExecuteInput', description: 'No automatic retries. Only configured connections and catalog operations are allowed. Mutations require confirm_write; PUT additionally requires confirm_replace and DELETE requires confirm_delete. Choose auto, brain, admin, connector, verifier or none authentication without exposing tokens. Use body OR raw_body, not both. Raw bodies permit testing invalid JSON. Body validation is intentionally delegated to the Brain Server. HTTP 200 from the adapter is an execution envelope, not proof of upstream success; inspect response.status and effect. Status 0 or 5xx on a mutation has an unknown effect. Reusing an Idempotency-Key is supported only where the Brain permits it. Path parameters exclude brain; that comes from the selected connection.',
 });
 adapterRoute('get', '/api/brains/{brain}/status', 'Read connected Brain status', 'BrainInfo');
 adapterRoute('get', '/api/brains/{brain}/knowledge', 'Read knowledge and rules (at most 1000 facts)', 'Knowledge');
+adapterRoute('get', '/api/brains/{brain}/trust', 'Read the connected Brain\'s trust statistics', 'TrustStats');
 adapterRoute('get', '/api/brains/{brain}/episodes', 'Read stored Brain episodes (at most 200)', shape({ episodes: list(apiRef('Episode')) }));
 adapterRoute('get', '/api/brains/{brain}/episodes/{episode}', 'Read one stored episode', 'Episode');
 adapterRoute('post', '/api/brains/{brain}/seed/preview', 'Validate seed and preview changes; no writes', 'Preview', { body: 'PreviewInput' });

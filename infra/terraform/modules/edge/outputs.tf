@@ -13,14 +13,24 @@ output "alb_zone_id" {
   value       = aws_lb.this.zone_id
 }
 
-output "https_listener_arn" {
-  description = "ARN of the HTTPS listener the brains attach their host rules to."
-  value       = aws_lb_listener.https.arn
+output "listener_arn" {
+  description = "ARN of the listener the brains attach their rules to: HTTPS with a domain, HTTP behind CloudFront."
+  value       = local.tls ? aws_lb_listener.https[0].arn : aws_lb_listener.http.arn
 }
 
 output "certificate_arn" {
-  description = "ARN of the validated wildcard certificate."
-  value       = aws_acm_certificate_validation.this.certificate_arn
+  description = "ARN of the validated wildcard certificate (null without a domain)."
+  value       = one(aws_acm_certificate_validation.this[*].certificate_arn)
+}
+
+output "vpc_origin_id" {
+  description = "ID of the CloudFront VPC origin of the ALB (null with a domain)."
+  value       = one(aws_cloudfront_vpc_origin.this[*].id)
+}
+
+output "cache_policy_id" {
+  description = "ID of the CloudFront cache policy the brains' distributions use (null with a domain)."
+  value       = one(aws_cloudfront_cache_policy.this[*].id)
 }
 
 output "web_acl_arn" {

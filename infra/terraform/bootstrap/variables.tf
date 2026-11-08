@@ -57,3 +57,15 @@ variable "noncurrent_version_retention_days" {
     error_message = "noncurrent_version_retention_days must be at least 1."
   }
 }
+
+variable "environment" {
+  description = "Environment of the main stack (its `environment` variable); names the state key <project>/<environment>/terraform.tfstate."
+  type        = string
+  default     = "prod"
+}
+
+variable "force_destroy" {
+  description = "Let `terraform destroy` delete the state bucket with every state version in it, and schedule the KMS key's deletion after 7 days. Set it only for the final teardown of a POC, after the main stack is destroyed."
+  type        = bool
+  default     = false
+}

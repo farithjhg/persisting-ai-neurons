@@ -1,9 +1,9 @@
 import itertools
 import unittest
 
-from waiter_brain.recommender import rank
-from waiter_brain.restaurant import menu_items
-from waiter_brain.safety import allergens_of, is_safe
+from examples.waiter_brain.recommender import rank
+from examples.waiter_brain.restaurant import menu_items
+from examples.waiter_brain.safety import allergens_of, is_safe
 
 from helpers import memory_waiter
 

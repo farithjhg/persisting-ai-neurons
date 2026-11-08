@@ -48,9 +48,10 @@ async function run(action) {
   finally { state.busy = false; render(); }
 }
 async function refresh() {
-  state.info = null; state.knowledge = null;
+  state.info = null; state.knowledge = null; state.trust = null;
   state.info = await api(`/api/brains/${state.brain}/status`);
   state.knowledge = await api(`/api/brains/${state.brain}/knowledge`);
+  try { state.trust = await api(`/api/brains/${state.brain}/trust`); } catch { state.trust = null; }
 }
 async function selectBrain(id) {
   state.brain = id; state.preview = null; state.imported = null; state.replace = false; state.selected = null; state.episode = null; state.context.clear(); state.message = ''; state.history = [];
@@ -97,7 +98,7 @@ function sidebar() {
 function renderTurn(turn) {
   return element('article', { class: `turn ${currentTurn()?.id === turn.id ? 'focused' : ''}`, 'data-turn': turn.id },
     element('div', { class: 'speaker' }, icon('user-round'), 'YOU'), element('p', { class: 'question' }, turn.message),
-    element('div', { class: 'speaker' }, icon('network'), 'BRAIN', badge(turn.status.replaceAll('_', ' '), turn.status === 'answered' ? '' : 'warn')),
+    element('div', { class: 'speaker' }, icon('network'), 'BRAIN', badge(turn.status.replaceAll('_', ' '), turn.status === 'answered' ? '' : 'warn'), turn.trust && badge(turn.trust.error ? 'trust unavailable' : turn.trust.served ? 'served from trust' : `trust: ${turn.trust.claim?.state ?? turn.trust.decision}`, turn.trust.error ? 'warn' : '')),
     element('p', { class: 'answer' }, turn.answer),
     turn.status === 'ambiguous' && element('div', { class: 'source-list' }, turn.matches.map(match => button('arrow-up-right', match.id, () => run(() => send(match.id))))),
     element('div', { class: 'citations' }, turn.evidence.map(fact => button('file-text', fact.id, () => { state.selected = turn.id; state.inspect = 'decision'; render(); }))),
@@ -126,13 +127,14 @@ function requests(trace = []) {
 function inspector() {
   const turn = currentTurn();
   let body;
-  if (!turn) body = [element('div', { class: 'metric-row' }, metric(state.knowledge?.facts.length ?? 0, 'FACT NODES'), metric(state.info?.open_episodes ?? 0, 'OPEN EPISODES')), placeholder('scan-search', 'No turn selected.')];
+  if (!turn) body = [element('div', { class: 'metric-row' }, metric(state.knowledge?.facts.length ?? 0, 'FACT NODES'), metric(state.info?.open_episodes ?? 0, 'OPEN EPISODES'), state.trust && metric(Object.values(state.trust.claims ?? {}).reduce((sum, count) => sum + count, 0), 'TRUST CLAIMS')), placeholder('scan-search', 'No turn selected.')];
   else if (state.inspect === 'requests') body = requests([...(turn.trace ?? []), ...(turn.feedback_trace ?? [])]);
   else if (state.inspect === 'episode') body = state.episode ? element('pre', {}, pretty(state.episode)) : placeholder('archive', 'No stored episode selected.');
   else body = [
     turn.source && element('canvas', { id: 'evidence-graph', class: 'graph', 'aria-label': 'Retrieved source and candidate relationship graph', role: 'img' }),
     element('section', { class: 'section' }, element('h3', {}, 'Candidate ranking'), turn.suggestion?.ranked.length ? table(['Candidate', 'Prior', 'Learned', 'Score'], turn.suggestion.ranked.map(item => [item.item, item.prior, item.learned, item.score])) : element('p', { class: 'muted' }, 'No ranked candidates.')),
     turn.suggestion?.vetoed.length > 0 && element('section', { class: 'section' }, element('h3', {}, 'Constraint vetoes'), turn.suggestion.vetoed.map(item => element('div', { class: 'warning' }, element('code', {}, item.item), element('p', {}, item.reason)))),
+    turn.trust && element('section', { class: 'section' }, element('h3', {}, 'Trust'), turn.trust.error ? element('div', { class: 'warning' }, `Trust call failed: ${turn.trust.error}`) : table(['Key', 'Decision', 'Claim state', 'Next evidence'], [[turn.trust.key, turn.trust.decision ?? '-', turn.trust.claim?.state ?? '-', turn.trust.claim?.next?.join(', ') || '-']]), element('p', { class: 'muted' }, 'A claim becomes trusted only through grounding (E1) and matured accepts from several subjects, never by being captured.')),
     element('section', { class: 'section' }, element('h3', {}, 'Learning delta'), turn.learned.length ? table(['Target', 'Delta'], turn.learned.map(item => [item.dst, item.delta])) : element('p', { class: 'muted' }, turn.feedback ? 'No weight changes.' : 'No outcome applied.')),
     element('section', { class: 'section' }, element('h3', {}, 'Retrieved facts'), turn.evidence.map(fact => element('details', { class: 'fact-entry' }, element('summary', {}, fact.id), element('pre', {}, pretty(fact))))),
     turn.error && element('div', { class: 'warning' }, pretty(turn.error)),

@@ -3,6 +3,41 @@ variable "name" {
   type        = string
 }
 
+variable "kind" {
+  description = "What the task serves: episode (neurons.server, the brain and admin tokens, /v1/...), consult (examples.waiter_brain.server, one consult token, only /consult and /consult/* routed) or console (the Brain Console next to its own episode server, private, reached through an SSM tunnel)."
+  type        = string
+  default     = "episode"
+
+  validation {
+    condition     = contains(["episode", "consult", "console"], var.kind)
+    error_message = "kind must be episode, consult or console."
+  }
+}
+
+variable "menu_bucket" {
+  description = "consult only: S3 bucket of the brain's menu."
+  type        = string
+  default     = null
+}
+
+variable "menu_key" {
+  description = "consult only: S3 key of the brain's menu."
+  type        = string
+  default     = null
+}
+
+variable "menu_version" {
+  description = "consult only: a value that changes with the menu (its hash); a change restarts the task."
+  type        = string
+  default     = null
+}
+
+variable "menu_fetch_image" {
+  description = "Image of the container that copies a consult brain's menu from S3 (it runs `aws s3 cp`)."
+  type        = string
+  default     = "public.ecr.aws/aws-cli/aws-cli:2.27.50"
+}
+
 variable "name_prefix" {
   description = "Prefix of every resource name (<project>-<environment>)."
   type        = string
@@ -21,6 +56,18 @@ variable "memory" {
 variable "image" {
   description = "Server image reference (<repository url>:<tag>)."
   type        = string
+}
+
+variable "brain_image" {
+  description = "console only: the episode server image (<repository url>:<tag>) that runs next to the console."
+  type        = string
+  default     = null
+}
+
+variable "brain_repository_arn" {
+  description = "console only: ARN of the ECR repository of brain_image (the execution role pulls from it too)."
+  type        = string
+  default     = null
 }
 
 variable "run" {
@@ -83,8 +130,8 @@ variable "access_point_arn" {
   type        = string
 }
 
-variable "https_listener_arn" {
-  description = "ARN of the shared HTTPS listener."
+variable "listener_arn" {
+  description = "ARN of the shared listener: HTTPS with a domain, HTTP behind CloudFront."
   type        = string
 }
 
@@ -94,13 +141,27 @@ variable "listener_priority" {
 }
 
 variable "domain_name" {
-  description = "Parent domain; the brain is served at https://<name>.<domain_name>."
+  description = "Parent domain; the brain is served at https://<name>.<domain_name>. Null: served by its own CloudFront distribution."
   type        = string
+  default     = null
 }
 
 variable "hosted_zone_id" {
-  description = "Route 53 hosted zone of domain_name."
+  description = "Route 53 hosted zone of domain_name (null without a domain)."
   type        = string
+  default     = null
+}
+
+variable "vpc_origin_id" {
+  description = "CloudFront VPC origin of the ALB (without a domain)."
+  type        = string
+  default     = null
+}
+
+variable "cache_policy_id" {
+  description = "CloudFront cache policy of the distribution (without a domain)."
+  type        = string
+  default     = null
 }
 
 variable "alb_dns_name" {
@@ -136,6 +197,18 @@ variable "token_generation" {
 
 variable "admin_token_generation" {
   description = "Generation of the admin token; changing it creates a new token and redeploys."
+  type        = number
+  default     = 1
+}
+
+variable "trust_credentials" {
+  description = "Give an episode or console brain the trust layer's connector token, verifier token and report key (ignored for consult)."
+  type        = bool
+  default     = true
+}
+
+variable "trust_token_generation" {
+  description = "Generation of the trust credentials; changing it creates new ones and redeploys."
   type        = number
   default     = 1
 }

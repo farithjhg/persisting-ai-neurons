@@ -3,7 +3,7 @@ import shutil
 import tempfile
 import unittest
 
-from waiter_brain import Graph, Waiter, open_brain
+from examples.waiter_brain import Graph, Waiter, open_brain
 
 DAY = 86400.0
 

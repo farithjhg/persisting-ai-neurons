@@ -135,3 +135,59 @@ run "security_groups_chain_alb_tasks_efs" {
     error_message = "The ALB admits 80 and 443 from each allowed CIDR and nothing else."
   }
 }
+
+run "internal_alb_without_nat_gets_private_subnets_with_no_route_out" {
+  command = apply
+
+  module {
+    source = "../modules/network"
+  }
+
+  variables {
+    use_nat_gateway = false
+    internal_alb    = true
+  }
+
+  assert {
+    condition     = length(aws_subnet.private) == 2 && output.alb_subnet_ids == aws_subnet.private[*].id
+    error_message = "An internal ALB lives in two private subnets."
+  }
+
+  assert {
+    condition     = length(aws_nat_gateway.this) == 0 && length(aws_route_table_association.private) == 0
+    error_message = "Without a NAT gateway the private subnets have no route out (the ALB needs none)."
+  }
+
+  assert {
+    condition     = output.task_subnet_ids == aws_subnet.public[*].id && output.assign_public_ip
+    error_message = "The tasks stay in the public subnets with a public IP (no NAT cost)."
+  }
+}
+
+run "cloudfront_origin_admits_only_cloudfront" {
+  command = apply
+
+  module {
+    source = "../modules/network"
+  }
+
+  variables {
+    use_nat_gateway   = false
+    internal_alb      = true
+    cloudfront_origin = true
+  }
+
+  assert {
+    condition     = length(aws_vpc_security_group_ingress_rule.alb) == 0
+    error_message = "No CIDR reaches the ALB directly."
+  }
+
+  assert {
+    condition = (
+      aws_vpc_security_group_ingress_rule.alb_from_cloudfront[0].prefix_list_id == "pl-3b927c52" &&
+      aws_vpc_security_group_ingress_rule.alb_from_cloudfront[0].from_port == 80 &&
+      aws_vpc_security_group_ingress_rule.alb_from_cloudfront[0].to_port == 80
+    )
+    error_message = "Only CloudFront's origin-facing prefix list reaches the ALB, on 80."
+  }
+}

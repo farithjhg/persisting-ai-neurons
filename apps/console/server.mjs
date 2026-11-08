@@ -6,7 +6,7 @@ import { resolve } from 'node:path';
 import { config as dotenv } from 'dotenv';
 import { BrainClient } from '../../clients/typescript/src/index.ts';
 import { InputError, previewSeed, importSeed } from './seed.mjs';
-import { answer, feedback, readKnowledge, defaultProfile, validateProfile } from './chat.mjs';
+import { answer, feedback, readKnowledge, defaultProfile, validateProfile, prepareTrust } from './chat.mjs';
 import { assertSchema } from './contracts.mjs';
 import { operations, executeOperation } from './operations.mjs';
 import { createDemoRuntime } from './demo-runtime.mjs';
@@ -20,7 +20,7 @@ export function loadConnections() {
   dotenv({ path: resolve(repository, '.env'), quiet: true });
   const path = process.env.CONSOLE_CONNECTIONS ?? resolve(directory, 'connections.local.json');
   const configuration = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {
-    brains: [{ id: 'support', label: 'Support lab', brain: process.env.CONSOLE_BRAIN_NAME ?? 'demo-support', base_url: process.env.CONSOLE_BRAIN_URL ?? 'http://127.0.0.1:8001', token_env: 'NEURONS_BRAIN_TOKEN', admin_token_env: 'NEURONS_ADMIN_TOKEN' }],
+    brains: [{ id: 'support', label: 'Support lab', brain: process.env.CONSOLE_BRAIN_NAME ?? 'demo-support', base_url: process.env.CONSOLE_BRAIN_URL ?? 'http://127.0.0.1:8001', token_env: 'NEURONS_BRAIN_TOKEN', admin_token_env: 'NEURONS_ADMIN_TOKEN', connector_token_env: 'NEURONS_CONNECTOR_TOKEN', verifier_token_env: 'NEURONS_VERIFIER_TOKEN' }],
   };
   if (!Array.isArray(configuration.brains) || !configuration.brains.length || configuration.brains.length > 20) throw new InputError('Configure between 1 and 20 Brain connections.');
   const seen = new Set();
@@ -34,7 +34,12 @@ export function loadConnections() {
     const token = process.env[entry.token_env];
     const adminToken = process.env[entry.admin_token_env];
     if (!token || !adminToken || token === adminToken || !/^[!-~]+$/.test(token) || !/^[!-~]+$/.test(adminToken)) throw new InputError(`Configure distinct printable tokens in the environment for connection ${entry.id}.`);
-    return { id: entry.id, label: entry.label, brain: entry.brain, base_url: url.origin, token, adminToken };
+    // Optional trust credentials: without them the connector and verifier routes answer 401/403.
+    const connectorToken = entry.connector_token_env ? process.env[entry.connector_token_env] || undefined : undefined;
+    const verifierToken = entry.verifier_token_env ? process.env[entry.verifier_token_env] || undefined : undefined;
+    const all = [token, adminToken, connectorToken, verifierToken].filter(Boolean);
+    if (new Set(all).size !== all.length || !all.every(value => /^[!-~]+$/.test(value))) throw new InputError(`Configure distinct printable trust tokens in the environment for connection ${entry.id}.`);
+    return { id: entry.id, label: entry.label, brain: entry.brain, base_url: url.origin, token, adminToken, connectorToken, verifierToken };
   });
 }
 
@@ -267,10 +272,13 @@ export function createApp(connections, { demoRuntime = null, anthropic = null, d
     validateProfile(request.body.profile);
     if (conversations.size >= 100) throw new InputError('Session limit reached. Restart the local console to clear its memory.', 409);
     const conversation = { id: randomUUID(), brain_id: request.body.brain_id, profile: request.body.profile, turns: [] };
+    // A trust profile's key is declared once, only when the Brain has none by that name (an existing key is kept).
+    if (conversation.profile.trust) await prepareTrust(clientFor(request.body.brain_id), conversation);
     conversations.set(conversation.id, conversation);
     response.status(201).json(conversation);
     });
   });
+  app.get('/api/brains/:brain/trust', async (request, response) => response.json(await clientFor(request.params.brain).trustStats()));
   app.get('/api/conversations/:conversation', (request, response) => response.json(conversationFor(request.params.conversation)));
   app.post('/api/conversations/:conversation/messages', async (request, response) => {
     assertSchema('MessageInput', request.body);

@@ -6,9 +6,16 @@
 
 # Python
 __pycache__/
+*.pyc
+.pytest_cache/
 
-# Local secrets (ANTHROPIC_API_KEY, tokens)
+# OS cruft
+.DS_Store
+
+# Local secrets (ANTHROPIC_API_KEY, tokens, DB credentials)
 .env
+*credentials*.env
+atlas-credentials.env
 
 /.postman/
 /postman/
@@ -26,3 +33,6 @@ crash.log
 crash.*.log
 .terraform.tfstate.lock.info
 infra/terraform/root/backend.hcl
+
+# Host menu exports baked into the consult image (deploy/menus/README.md)
+deploy/menus/*.json

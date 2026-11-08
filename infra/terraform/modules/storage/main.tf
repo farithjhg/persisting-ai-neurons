@@ -4,7 +4,7 @@
 resource "aws_kms_key" "efs" {
   description             = "${var.name_prefix} brain file system and backups"
   enable_key_rotation     = true
-  deletion_window_in_days = 30
+  deletion_window_in_days = var.force_destroy ? 7 : 30
 }
 
 resource "aws_kms_alias" "efs" {

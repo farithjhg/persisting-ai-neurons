@@ -3,8 +3,18 @@
   "source_type": "issue",
   "relation": "helps_with",
   "need": "solution",
-  "search_fields": ["name", "aliases"],
-  "answer_fields": ["instructions", "name"],
+  "search_fields": [
+    "name",
+    "aliases"
+  ],
+  "answer_fields": [
+    "instructions",
+    "name"
+  ],
   "minimum_match": 0.6,
-  "record_kind": "environment"
+  "record_kind": "environment",
+  "trust": {
+    "key": "support.solution",
+    "field": "issue"
+  }
 }

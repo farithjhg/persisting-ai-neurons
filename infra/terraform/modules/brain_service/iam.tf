@@ -4,6 +4,8 @@
 
 data "aws_caller_identity" "current" {}
 
+data "aws_partition" "current" {}
+
 locals {
   ecs_tasks_trust = jsonencode({
     Version = "2012-10-17"
@@ -40,10 +42,11 @@ resource "aws_iam_role_policy" "execution" {
         Resource = "*"
       },
       {
-        Sid      = "EcrPull"
-        Effect   = "Allow"
-        Action   = ["ecr:BatchCheckLayerAvailability", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"]
-        Resource = var.ecr_repository_arn
+        Sid    = "EcrPull"
+        Effect = "Allow"
+        Action = ["ecr:BatchCheckLayerAvailability", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"]
+        # A console brain runs two images: the console's and its episode server's.
+        Resource = compact([var.ecr_repository_arn, local.console ? var.brain_repository_arn : null])
       },
       {
         Sid      = "Logs"
@@ -55,7 +58,7 @@ resource "aws_iam_role_policy" "execution" {
         Sid      = "Tokens"
         Effect   = "Allow"
         Action   = "secretsmanager:GetSecretValue"
-        Resource = [aws_secretsmanager_secret.brain.arn, aws_secretsmanager_secret.admin.arn]
+        Resource = concat([aws_secretsmanager_secret.brain.arn], aws_secretsmanager_secret.admin[*].arn, [for secret in aws_secretsmanager_secret.trust : secret.arn])
       },
     ]
   })
@@ -75,7 +78,7 @@ resource "aws_iam_role_policy" "task" {
 
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [
+    Statement = concat([
       {
         Sid       = "MountOwnAccessPoint"
         Effect    = "Allow"
@@ -83,6 +86,21 @@ resource "aws_iam_role_policy" "task" {
         Resource  = var.file_system_arn
         Condition = { StringEquals = { "elasticfilesystem:AccessPointArn" = var.access_point_arn } }
       },
-    ]
+      ], local.consult ? [
+      {
+        Sid      = "ReadOwnMenu"
+        Effect   = "Allow"
+        Action   = "s3:GetObject"
+        Resource = "arn:${data.aws_partition.current.partition}:s3:::${var.menu_bucket}/${var.menu_key}"
+      },
+      ] : [], local.console ? [
+      # ECS Exec: the SSM channels the port-forwarding tunnel to the console runs over.
+      {
+        Sid      = "EcsExec"
+        Effect   = "Allow"
+        Action   = ["ssmmessages:CreateControlChannel", "ssmmessages:CreateDataChannel", "ssmmessages:OpenControlChannel", "ssmmessages:OpenDataChannel"]
+        Resource = "*"
+      },
+    ] : [])
   })
 }

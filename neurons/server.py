@@ -1,13 +1,23 @@
 """The HTTP episode API: a thin wrapper over ``EpisodeBrain`` for clients in other processes and languages.
 
 One brain per process, named at start. Every route lives under ``/v1`` and requires ``Authorization: Bearer
-<token>``, the health route included; the token comes from the ``NEURONS_BRAIN_TOKEN`` environment variable only, and
+<token>``; the token comes from the ``NEURONS_BRAIN_TOKEN`` environment variable only, and
 without one every route answers 403. The admin routes under ``/v1/brains/<name>/admin`` (facts and their synapses,
 constraints, signals) take their own token, from ``NEURONS_ADMIN_TOKEN``, and only it; the brain token opens no admin
 route and the admin token no other. Errors are ``{"error": "...", "code": "..."}``. Each request writes one JSON line
 to the ``neurons.server`` logger (brain, episode, op, status, ms, replayed), never a body, data or token.
 
 The wrapper adds no behaviour the library lacks: it authenticates, validates, maps errors to status codes and logs.
+
+Consult (``neurons.consult``), brain token: ``POST /v1/brains/<name>/consult/sessions`` opens a session,
+``GET .../consult/sessions/<s>`` reads it, ``POST .../consult/sessions/<s>/close`` closes it and learns from its
+feedback; ``POST .../consult/(recall|learn|outcome|rank|feedback|observe|forget)`` and ``GET
+.../consult/(answers|metrics)``; a conflicting ``outcome`` is 409 ``conflict``.
+A refused ``learn`` is 422 with ``code`` ``empty``, ``too_long``, ``personal_data`` or ``refused_by_policy``; a closed
+session is 409. The rule engine: ``PUT /v1/brains/<name>/admin/consult/catalogues/<catalogue>`` (admin token) declares
+items, links, exclusion rules and names, ``GET`` and ``DELETE`` on it read and remove it; ``POST
+.../consult/(declare|check|alternatives)`` and ``GET .../consult/catalogues/<catalogue>`` use them. The learn policy:
+``PUT``, ``GET`` and ``DELETE /v1/brains/<name>/admin/consult/policy`` (admin token).
 
 Trust (``neurons.trust``): ``POST /v1/brains/<name>/trust/(capture|evidence|answer|claim)`` and
 ``GET /v1/brains/<name>/trust/stats`` take the brain token; ``POST /v1/brains/<name>/admin/trust/(keys|documents|evidence)``
@@ -43,6 +53,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import __version__
+from .consult import ConsultBrain, ConsultError
 from .episodes import (CONSTRAINT, COUNTER, EPISODE, OUTCOMES, OWNER, SIGNAL, SIGNAL_ON, AlreadySettled,
                        EpisodeBrain, EpisodeClosed, Vetoed, constraints, declare_constraint, declare_signal, signals)
 from .graph import EPISODIC, FACT, ProtectedError, ReferencedError, edge_key
@@ -234,6 +245,7 @@ class Api:
         self.episodes = EpisodeBrain(graph)
         self.knowledge = KnowledgeBrain(graph)
         self.trust = TrustBrain(graph)
+        self.consult = ConsultBrain(graph)
         self.name = name
         self.lock_timeout = lock_timeout
         E = r"/v1/brains/([^/]+)/episodes/([^/]+)"
@@ -243,6 +255,20 @@ class Api:
         self.routes = [
             ("POST", A + r"/knowledge/(publish|revoke)", "admin.knowledge"),
             ("POST", r"/v1/brains/([^/]+)/knowledge/(observe|resolve|feedback)", "knowledge"),
+            ("POST", r"/v1/brains/([^/]+)/consult/sessions", "consult.open"),
+            ("GET", r"/v1/brains/([^/]+)/consult/sessions/([^/]+)", "consult.session"),
+            ("POST", r"/v1/brains/([^/]+)/consult/sessions/([^/]+)/close", "consult.close"),
+            ("POST", r"/v1/brains/([^/]+)/consult/(recall|learn|outcome|rank|feedback|observe|forget|declare|check|"
+                                         r"alternatives)",
+             "consult"),
+            ("GET", r"/v1/brains/([^/]+)/consult/catalogues/([^/]+)", "consult.catalogue"),
+            ("PUT", A + r"/consult/catalogues/([^/]+)", "admin.consult.catalogue"),
+            ("GET", A + r"/consult/catalogues/([^/]+)", "admin.consult.catalogue.read"),
+            ("DELETE", A + r"/consult/catalogues/([^/]+)", "admin.consult.catalogue.delete"),
+            ("PUT", A + r"/consult/policy", "admin.consult.policy"),
+            ("GET", A + r"/consult/policy", "admin.consult.policy.read"),
+            ("DELETE", A + r"/consult/policy", "admin.consult.policy.delete"),
+            ("GET", r"/v1/brains/([^/]+)/consult/(answers|metrics)", "consult.read"),
             ("POST", A + r"/trust/(keys|documents|evidence)", "admin.trust"),
             ("POST", r"/v1/brains/([^/]+)/trust/(capture|evidence|answer|claim)", "trust"),
             ("POST", r"/v1/brains/([^/]+)/trust/(connector|verifier)/evidence", "trust.credential"),
@@ -323,7 +349,8 @@ class Api:
                       "personal_data": 422}[exc.code]
             raise ApiError(status, exc.code, str(exc)) from None
         except Vetoed as exc:
-            raise ApiError(409, "vetoed", f"{exc.item} is vetoed", item=exc.item, reason=exc.reason) from None
+            raise ApiError(409, "vetoed", f"{exc.item} is vetoed", item=exc.item, reason=exc.reason,
+                           on_fail=exc.on_fail) from None
         except EpisodeClosed as exc:
             raise ApiError(409, "episode_closed", str(exc)) from None
         except AlreadySettled as exc:
@@ -385,6 +412,129 @@ class Api:
 
     def op_admin_knowledge(self, request, operation):
         return self.op_knowledge(request, operation)
+
+    # ------------------------------------------------------------------ consult
+
+    CONSULT_FIELDS = {
+        "recall": (("text", "language"), ("context", "session")),
+        "learn": (("learn_key", "answer"), ("ttl_seconds",)),
+        "rank": (("candidates",), ("context", "session")),
+        "feedback": (("session", "candidate", "outcome"), ("context",)),
+        "observe": (("session", "kind"), ("data",)),
+        "forget": (("learn_key",), ()),
+        "outcome": (("learn_key", "event_id", "verdict", "source"), ()),
+        "declare": (("session", "properties"), ()),
+        "check": (("catalogue", "items"), ("session", "properties")),
+        "alternatives": (("catalogue", "group"), ("session", "properties", "exclude", "limit")),
+    }
+    CONSULT_STATUS = {"bad_request": 400, "not_found": 404, "session_closed": 409, "empty": 422, "too_long": 422,
+                      "personal_data": 422, "refused_by_policy": 422, "conflict": 409}
+
+    def _consult(self, fn, *args, **kwargs):
+        """Call the consult library under the brain's lock, mapping its refusals to the error table."""
+        with self._locked():
+            try:
+                return fn(*args, **kwargs)
+            except ConsultError as exc:
+                raise ApiError(self.CONSULT_STATUS[exc.code], exc.code, str(exc)) from None
+
+    def op_consult_open(self, request):
+        self._query(request, ())
+        request.key("consult")
+        body = request.body(optional=("labels",))
+        result = self._consult(self.consult.open_session, body.get("labels"))
+        request.line["episode"] = result["session"]
+        return 201, result
+
+    def op_consult_session(self, request, session):
+        self._query(request, ())
+        request.line["episode"] = session
+        return 200, self._consult(self.consult.session, session)
+
+    def op_consult_close(self, request, session):
+        self._query(request, ())
+        request.key("consult")
+        request.line["episode"] = session
+        body = request.body(optional=("outcome",))
+        return 200, self._consult(self.consult.close_session, session, body.get("outcome"))
+
+    def op_consult(self, request, operation):
+        """recall, learn, rank, feedback, observe and forget: the host's side of consult -> answer -> learn."""
+        self._query(request, ())
+        request.key("consult")
+        required, optional = self.CONSULT_FIELDS[operation]
+        body = _finite(request.body(required=required, optional=optional), "the body")
+        if isinstance(body.get("session"), str):
+            request.line["episode"] = body["session"]
+        if operation == "learn":
+            return 201, self._consult(self.consult.learn, body["learn_key"], body["answer"], body.get("ttl_seconds"))
+        if operation == "outcome":
+            return 200, self._consult(self.consult.outcome, body["learn_key"], body["event_id"], body["verdict"],
+                                      body["source"])
+        if operation == "forget":
+            forgotten = self._consult(self.consult.forget, body["learn_key"])
+            return 200, {"forgotten": forgotten, "key": body["learn_key"]}
+        if operation == "declare":
+            return 200, self._consult(self.consult.declare, body["session"], body["properties"])
+        if operation == "check":
+            return 200, self._consult(self.consult.check, body["catalogue"], body["items"], body.get("session"),
+                                      body.get("properties"))
+        if operation == "alternatives":
+            return 200, self._consult(self.consult.alternatives, body["catalogue"], body["group"], body.get("session"),
+                                      body.get("properties"), body.get("exclude") or (), body.get("limit", 10))
+        if operation == "observe":
+            return 200, self._consult(self.consult.observe, body["session"], body["kind"], body.get("data"))
+        if operation == "feedback":
+            return 200, self._consult(self.consult.feedback, body["session"], body["candidate"], body["outcome"],
+                                      body.get("context"))
+        if operation == "rank":
+            return 200, self._consult(self.consult.rank, body["candidates"], body.get("context"), body.get("session"))
+        return 200, self._consult(self.consult.recall, body["text"], body["language"], body.get("context"),
+                                  body.get("session"))
+
+    def op_consult_catalogue(self, request, name):
+        self._query(request, ())
+        return 200, self._consult(self.consult.catalogue, name)
+
+    def op_admin_consult_catalogue_delete(self, request, name):
+        self._query(request, ())
+        request.key("admin.consult.catalogue.delete")
+        return 200, {"deleted": name, "existed": self._consult(self.consult.delete_catalogue, name)}
+
+    def op_admin_consult_catalogue_read(self, request, name):
+        """The whole catalogue, as it was declared (the admin token): for a pack's plan and export."""
+        self._query(request, ())
+        return 200, self._consult(self.consult.catalogue_content, name)
+
+    def op_admin_consult_catalogue(self, request, name):
+        """Declare or replace a catalogue of items, links and exclusion rules (curated data: the admin token)."""
+        self._query(request, ())
+        request.key("consult")
+        body = _finite(request.body(required=("items",), optional=("links", "rules", "version", "names")), "the body")
+        return 200, self._consult(self.consult.put_catalogue, name, body["items"], body.get("links") or (),
+                                  body.get("rules") or (), body.get("version"), body.get("names"))
+
+    def op_admin_consult_policy(self, request):
+        """Declare or replace the consult learn policy (the admin token): what may be learned and served."""
+        self._query(request, ())
+        request.key("admin.consult.policy")
+        body = _finite(request.body(required=("policy",), optional=("owner",)), "the body")
+        return 200, self._consult(self.consult.put_policy, body["policy"], body.get("owner"))
+
+    def op_admin_consult_policy_read(self, request):
+        self._query(request, ())
+        return 200, self._consult(self.consult.policy)
+
+    def op_admin_consult_policy_delete(self, request):
+        self._query(request, ())
+        request.key("admin.consult.policy.delete")
+        return 200, {"deleted": "learn_policy", "existed": self._consult(self.consult.delete_policy)}
+
+    def op_consult_read(self, request, what):
+        self._query(request, ())
+        if what == "answers":
+            return 200, {"answers": self._consult(self.consult.answers)}
+        return 200, self._consult(self.consult.metrics)
 
     def op_trust(self, request, operation):
         """Trust operations with the brain token: role "caller", or "reporter" for a valid signed report."""
@@ -505,6 +655,8 @@ class Api:
         kind = _id(body.get("type"), "'type'")
         if kind in RULES:
             raise ApiError(409, "conflict", f"a {kind} is declared through the {kind}s routes, not as a fact")
+        if kind.startswith("consult_") or nid.startswith("consult:"):
+            raise ApiError(409, "conflict", "consult's neurons are declared through the consult routes, not as facts")
         if nid == COUNTER:
             raise ApiError(409, "conflict", f"{nid!r} is the episode counter's id: the library's, not a fact's")
         props = _props(body, NODE_RESERVED)
@@ -525,6 +677,8 @@ class Api:
         if cascade not in ("true", "false"):
             raise _bad("'cascade' must be true or false")
         request.key("admin.facts.delete")
+        if nid.startswith("consult:"):
+            raise ApiError(409, "conflict", "consult's neurons are removed through the consult routes, not as facts")
         with self._locked():
             n = self.graph.node(nid)
             if n is None:
@@ -547,6 +701,8 @@ class Api:
         ``updated_at``; the library reads neither on a FACT synapse."""
         for value, what in ((src, "src"), (rel, "rel"), (dst, "dst")):
             _id(value, what)
+        if src.startswith("consult:") or dst.startswith("consult:"):
+            raise ApiError(409, "conflict", "consult's links are declared through the consult routes, not as synapses")
         body = request.body(optional=("weight", "props"))
         weight = body.get("weight", 1.0)
         try:
@@ -575,6 +731,8 @@ class Api:
     def op_admin_synapses_delete(self, request, src, rel, dst):
         self._query(request, ())
         request.key("admin.synapses.delete")
+        if src.startswith("consult:") or dst.startswith("consult:"):
+            raise ApiError(409, "conflict", "consult's links are removed through the consult routes, not as synapses")
         with self._locked():
             existed = self.graph.edge(src, rel, dst, FACT) is not None
             if existed:
@@ -974,10 +1132,13 @@ def make_handler(api, token, request_timeout, admin_token=None, connector_token=
                 except ApiError as exc:
                     unrouted = exc
                 try:
-                    credential = "admin" if ADMIN_PATH.fullmatch(url.path) else next(
-                        (name for name, path in CREDENTIAL_PATHS.items() if path.fullmatch(url.path)), "brain")
-                    self._authorize(credential)
-                    denied = None
+                    if unrouted is None and op == "health":
+                        denied = None
+                    else:
+                        credential = "admin" if ADMIN_PATH.fullmatch(url.path) else next(
+                            (name for name, path in CREDENTIAL_PATHS.items() if path.fullmatch(url.path)), "brain")
+                        self._authorize(credential)
+                        denied = None
                 except ApiError as exc:
                     denied = exc
                 try:

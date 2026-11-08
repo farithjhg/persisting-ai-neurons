@@ -859,5 +859,94 @@ class EpisodesSurviveRestartsTest(unittest.TestCase):
             b.record(ep, "said")
 
 
+class OnFailPropagationTest(unittest.TestCase):
+    """on_fail from constraint props flows through violations(), suggest vetoes, Vetoed, and record conflicts."""
+
+    def setUp(self):
+        self.g, self.b = brain()
+
+    def _declare_with_on_fail(self, on_fail):
+        """Declare a constraint with the given on_fail value and record a hazard sensitivity."""
+        declare_constraint(self.g, "safe_air", paths=[["carries"]], record="sensitivity", on_fail=on_fail)
+        self.ep = self.b.open_episode("job")
+
+    def test_suggest_veto_carries_on_fail_string(self):
+        self._declare_with_on_fail("cancel")
+        self.b.record(self.ep, "sensitivity", mentions=["hazard:fumes"])
+        s = self.b.suggest(self.ep, "material", MATERIALS)
+        self.assertEqual(len(s["vetoed"]), 1)
+        self.assertEqual(s["vetoed"][0]["on_fail"], "cancel")
+
+    def test_suggest_veto_resolves_moment_map_for_suggest(self):
+        self._declare_with_on_fail({"suggest": "handover", "act": "refuse", "recheck": "flag"})
+        self.b.record(self.ep, "sensitivity", mentions=["hazard:fumes"])
+        s = self.b.suggest(self.ep, "material", MATERIALS)
+        self.assertEqual(s["vetoed"][0]["on_fail"], "handover")
+
+    def test_commit_raises_vetoed_with_correct_on_fail_string(self):
+        self._declare_with_on_fail("drop")
+        self.b.record(self.ep, "sensitivity", mentions=["hazard:fumes"])
+        with self.assertRaises(Vetoed) as ctx:
+            self.b.commit(self.ep, "material:resin")
+        self.assertEqual(ctx.exception.on_fail, "drop")
+
+    def test_commit_raises_vetoed_with_on_fail_from_moment_map_act(self):
+        self._declare_with_on_fail({"suggest": "handover", "act": "confirm", "recheck": "flag"})
+        self.b.record(self.ep, "sensitivity", mentions=["hazard:fumes"])
+        with self.assertRaises(Vetoed) as ctx:
+            self.b.commit(self.ep, "material:resin")
+        self.assertEqual(ctx.exception.on_fail, "confirm")
+
+    def test_record_conflict_carries_on_fail_for_recheck(self):
+        self._declare_with_on_fail({"suggest": "handover", "act": "refuse", "recheck": "flag"})
+        self.b.commit(self.ep, "material:resin")
+        out = self.b.record(self.ep, "sensitivity", mentions=["hazard:fumes"])
+        self.assertEqual(len(out["conflicts"]), 1)
+        self.assertEqual(out["conflicts"][0]["on_fail"], "flag")
+
+    def test_constraint_without_on_fail_defaults_to_refuse_in_all_paths(self):
+        # declare without on_fail — the default
+        declare_constraint(self.g, "safe_air", paths=[["carries"]], record="sensitivity")
+        ep = self.b.open_episode("job")
+        self.b.record(ep, "sensitivity", mentions=["hazard:fumes"])
+        # suggest
+        s = self.b.suggest(ep, "material", MATERIALS)
+        self.assertEqual(s["vetoed"][0]["on_fail"], "refuse")
+        # commit
+        ep2 = self.b.open_episode("job")
+        self.b.record(ep2, "sensitivity", mentions=["hazard:fumes"])
+        with self.assertRaises(Vetoed) as ctx:
+            self.b.commit(ep2, "material:resin")
+        self.assertEqual(ctx.exception.on_fail, "refuse")
+        # record conflict
+        ep3 = self.b.open_episode("job")
+        self.b.commit(ep3, "material:resin")
+        out = self.b.record(ep3, "sensitivity", mentions=["hazard:fumes"])
+        self.assertEqual(out["conflicts"][0]["on_fail"], "refuse")
+
+    def test_all_seven_on_fail_values_propagate_correctly(self):
+        from neurons.episodes import ON_FAIL
+        for value in ON_FAIL:
+            with self.subTest(on_fail=value):
+                g, b = brain()
+                declare_constraint(g, "safe_air", paths=[["carries"]], record="sensitivity", on_fail=value)
+                ep = b.open_episode("job")
+                b.record(ep, "sensitivity", mentions=["hazard:fumes"])
+                # suggest
+                s = b.suggest(ep, "material", MATERIALS)
+                self.assertEqual(s["vetoed"][0]["on_fail"], value)
+                # commit
+                ep2 = b.open_episode("job")
+                b.record(ep2, "sensitivity", mentions=["hazard:fumes"])
+                with self.assertRaises(Vetoed) as ctx:
+                    b.commit(ep2, "material:resin")
+                self.assertEqual(ctx.exception.on_fail, value)
+                # record conflict
+                ep3 = b.open_episode("job")
+                b.commit(ep3, "material:resin")
+                out = b.record(ep3, "sensitivity", mentions=["hazard:fumes"])
+                self.assertEqual(out["conflicts"][0]["on_fail"], value)
+
+
 if __name__ == "__main__":
     unittest.main()

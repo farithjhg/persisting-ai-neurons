@@ -1,8 +1,8 @@
 import unittest
 from unittest import mock
 
-from waiter_brain import restaurant
-from waiter_brain.restaurant import stage_order
+from examples.waiter_brain import restaurant
+from examples.waiter_brain.restaurant import stage_order
 
 from helpers import BrainTestCase, memory_waiter
 

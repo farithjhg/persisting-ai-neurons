@@ -24,29 +24,47 @@ The additive [knowledge reuse pilot](docs/KNOWLEDGE_REUSE.md) exposes `Knowledge
 
 ```
 pip install -r requirements.txt                   # python-dotenv for .env; the Anthropic SDK for the LLM layer
-python3 -m unittest discover -s tests -t tests    # 540 tests
-python3 -m unittest discover -s tests/brain -t tests  # the 179 brain-only tests, no waiter involved
+python3 -m unittest discover -s tests -t tests    # 782 tests
+python3 -m unittest discover -s tests/brain -t tests  # the 364 brain-only tests, no waiter involved
 python3 simulate.py                               # four customer agents dine, then the brain sleeps on it
 python3 demo.py                                   # five nights of service with restarts and learning
 ```
 
-Run the waiter as a server:
+**The brain holds no business logic.** The core is the `neurons` package; every use case lives with its host
+application or under `examples/`. The restaurant waiter below (`examples/waiter_brain`, with the simulator) is one
+example; `examples/ecommerce_support` is another. A host with its own model uses the generic consult API: it asks
+the brain before each model call (`recall`), teaches it the answer on a MISS (`learn`, optional `ttl_seconds` and an
+opaque context `version`), ranks its own candidates by what worked (`rank`, `feedback`, learned when a session
+closes) and keeps evidence (`observe`). Labels and candidates are opaque strings; the only screening is personal data.
+Deterministic safety is a generic rule engine: the host declares a catalogue (items, what they have directly or
+through components, whether it has data for them, exclusion rules as relation paths), a session `declare`s what it
+excludes, and `check` returns `allowed`, `vetoed` (with the path) or `unknown` (no data is never allowed), with
+`alternatives` among the host's items. The brain never knows what an item or a property means.
+
+```
+NEURONS_BRAIN_TOKEN=... NEURONS_ADMIN_TOKEN=... python3 -m neurons.server --brain ./brain/waiter --port 8765
+# POST /v1/brains/waiter/consult/sessions | recall | learn | rank | feedback | observe | forget | declare | check | alternatives
+# PUT  /v1/brains/waiter/admin/consult/catalogues/<name> (admin token) · GET /v1/brains/waiter/consult/catalogues/<name>
+# POST /v1/brains/waiter/consult/sessions/<s>/close · GET /v1/brains/waiter/consult/answers | metrics
+```
+
+Run the restaurant example (the simulator's waiter) as a server:
 
 ```
 echo "ANTHROPIC_API_KEY=..." > .env               # or export it; .env is git-ignored, the real environment wins
 echo "ANTHROPIC_WORKSPACE_ID=..." >> .env         # only if the key is not scoped to a workspace
-python3 -m waiter_brain.server --brain ./brain --print-qr --admin-token "$TOKEN" --staff-token "$STAFF_TOKEN"
-python3 -m waiter_brain.server --brain ./brain --nlu rules   # offline: keyword matcher instead of Claude
+python3 -m examples.waiter_brain.server --brain ./brain --print-qr --admin-token "$TOKEN" --staff-token "$STAFF_TOKEN"
+python3 -m examples.waiter_brain.server --brain ./brain --nlu rules   # offline: keyword matcher instead of Claude
 ```
 
-Use the brain from Claude Code: the checked-in [`.mcp.json`](.mcp.json) registers `neurons` as an MCP server (`python -m waiter_brain.mcp --brain ./brain`), so a new Claude Code session in this repo offers the brain's tools (`brain_query`, `brain_open_episode`, `brain_record`, `brain_suggest`, `brain_commit`, `brain_settle`, `brain_close_episode`, knowledge and trust tools) after you approve the server. It is `neurons.mcp` over a brain seeded on open with the restaurant's knowledge, so it works without admin tools, from an empty `./brain` or from one the waiter trained (`python3 demo.py ./brain`, whose nights end a few days before now so their lessons have barely faded). Seeding declares the waiter's allergen guard as `constraint:allergens`: record the table's allergies as `brain_record` with kind `allergy` and allergen ids in `mentions` (`allergen:nuts`), and an item reaching one, through an ingredient or directly, is vetoed in `brain_suggest` and refused by `brain_commit` however much it was learned. The guard fails closed: an `allergy` record naming a neuron that does not exist (`allergen:milk` for `allergen:dairy`), or the kind written `Allergy`, is refused rather than stored and ignored. It also declares `signal:pairing-accepted` / `-rejected` on `pairs_with` with the waiter's own consolidation deltas (+0.5 / -0.3), so closing an episode learns from its settled pairing suggestions what a waiter visit would; a lapsed one teaches nothing. Waiter visits and API episodes number `visit:` ids from one counter, so neither reuses an id the other issued, even once a visit is stored away, and erasing a waiter visit never touches an API episode. Only one process may hold a brain: stop the waiter server first, or point the MCP server at a running Brain Server instead (`"args": ["-m", "neurons.mcp", "--url", "http://127.0.0.1:8000", "--name", "<brain>"]` with `NEURONS_BRAIN_TOKEN` in `"env"`; that brain is seeded by whoever runs the server). Add `--enable-admin` for the admin tools. `tests/server/test_mcp_waiter.py` covers each of these, the `.mcp.json` command included, over stdio and across a restart.
+Use the brain from Claude Code: the checked-in [`.mcp.json`](.mcp.json) registers `neurons` as an MCP server (`python -m examples.waiter_brain.brain_mcp --brain ./brain`), so a new Claude Code session in this repo offers the brain's tools (`brain_query`, `brain_open_episode`, `brain_record`, `brain_suggest`, `brain_commit`, `brain_settle`, `brain_close_episode`, knowledge and trust tools) after you approve the server. It is `neurons.mcp` over a brain seeded on open with the restaurant's knowledge, so it works without admin tools, from an empty `./brain` or from one the waiter trained (`python3 demo.py ./brain`, whose nights end a few days before now so their lessons have barely faded). Seeding declares the waiter's allergen guard as `constraint:allergens`: record the table's allergies as `brain_record` with kind `allergy` and allergen ids in `mentions` (`allergen:nuts`), and an item reaching one, through an ingredient or directly, is vetoed in `brain_suggest` and refused by `brain_commit` however much it was learned. The guard fails closed: an `allergy` record naming a neuron that does not exist (`allergen:milk` for `allergen:dairy`), or the kind written `Allergy`, is refused rather than stored and ignored. It also declares `signal:pairing-accepted` / `-rejected` on `pairs_with` with the waiter's own consolidation deltas (+0.5 / -0.3), so closing an episode learns from its settled pairing suggestions what a waiter visit would; a lapsed one teaches nothing. Waiter visits and API episodes number `visit:` ids from one counter, so neither reuses an id the other issued, even once a visit is stored away, and erasing a waiter visit never touches an API episode. Only one process may hold a brain: stop the waiter server first, or point the MCP server at a running Brain Server instead (`"args": ["-m", "neurons.mcp", "--url", "http://127.0.0.1:8000", "--name", "<brain>"]` with `NEURONS_BRAIN_TOKEN` in `"env"`; that brain is seeded by whoever runs the server). Add `--enable-admin` for the admin tools. `tests/server/test_mcp_waiter.py` covers each of these, the `.mcp.json` command included, over stdio and across a restart.
 
 | Command | What it does |
 |---|---|
 | `simulate.py [--persona NAME] [--llm-customer] [--llm-waiter] [--brain DIR]` | Seats customer agents; prints each conversation and a service report |
 | `simulate.py --http <QR link> --speed 60` | A customer dines over real HTTP against a running server |
-| `python3 -m waiter_brain.server --speed 60` | Compresses time for simulations (one restaurant minute per real second) |
-| `python3 -m waiter_brain.orchestrator --brain DIR [--cycle]` | Runs one memory cycle and prints the brain's awareness report |
+| `python3 -m examples.waiter_brain.server --speed 60` | Compresses time for simulations (one restaurant minute per real second) |
+| `python3 -m examples.waiter_brain.orchestrator --brain DIR [--cycle]` | Runs one memory cycle and prints the brain's awareness report |
 
 ## How the brain is organised
 
@@ -338,7 +356,7 @@ and an allergy named in the same message is always declared.
 
 ## Validated scenarios
 
-Every scenario below is checked by an automated test (`python3 -m unittest discover -s tests -t tests`, 390 tests). Important rules were also checked by deliberately breaking them: the suite fails each time.
+Every scenario below is checked by an automated test (`python3 -m unittest discover -s tests -t tests`, 782 tests). Important rules were also checked by deliberately breaking them: the suite fails each time.
 
 ### End-to-end: customer agents dining (`tests/test_customer.py`, `simulate.py`)
 
@@ -548,6 +566,28 @@ Four customer agents scan the QR code and dine from arrival to payment. Latest `
 | Protections hold over HTTP: allergens, dishes in history, invalid layers and ids, missing neurons, visits in service | `test_protections_hold_over_http` |
 | Run a cycle, read awareness, recall, forget | `test_cycle_awareness_recall_and_forget` |
 
+### Learned answers: outcomes, withdrawal and audit (`tests/test_answer_outcomes.py`)
+
+A consult answer learned from the host now records whether it was right. The host reports outcomes with `POST /consult/outcome` (MCP `waiter_consult_outcome`) as `confirmed` or `wrong`, from a `guest`, `staff` or `audit` source. Each `event_id` counts once.
+
+A learned answer is withdrawn, and the question becomes learnable again, on any of three rules:
+- `staff-correction`: staff mark it wrong;
+- `net-wrong`: more wrongs than confirmations;
+- `two-wrong-in-window`: two wrongs less than 30 days apart.
+
+An optional host-injected auditor checks a learned-answer HIT against a fresh answer with probability `max(0.05, 1 / (1 + confirmed))`. When the auditor disagrees, the auditor's answer is served as a MISS (`audit-disagreement`). `GET /consult/metrics` adds `audits`, `audit_disagreements`, `answers_withdrawn`, `outcomes_confirmed`, `outcomes_wrong`, `wrong_rate` and `wrong_rate_upper_95` (the one-sided 95% Clopper-Pearson bound the pilot replay uses).
+
+| Scenario | Test |
+|---|---|
+| Counters start at zero, count serves, and are rebuilt from the log after a restart (old logs load with zeros) | `CountersTest` |
+| An outcome is idempotent on its `event_id`; a different verdict is a conflict; bad input and unknown keys are refused | `OutcomeApiTest` |
+| Each withdrawal rule withdraws with its reason; wrongs outweighed by confirmations or 30 days apart do not | `WithdrawalTest` |
+| A withdrawn answer is not served, can be learned again from scratch and stays listed | `WithdrawalTest` |
+| No auditor, no audit; the audit rate follows the formula; agree, disagree and malformed auditor replies | `AuditTest` |
+| Only learned-answer HITs are audited: allergen, price, live-state, greeting and unlearned-question turns never are | `test_only_learned_answer_hits_are_audited` |
+| Metrics survive a restart; the bound matches the pilot replay | `MetricsTest` |
+| `POST /consult/outcome`: 200, 400, 401, 404, 409; the MCP tool, local and `--url` | `tests/server/test_consult_learn.py`, `tests/server/test_waiter_mcp.py` |
+
 ### Privacy (`tests/test_privacy.py`)
 
 | Scenario | Test |
@@ -570,6 +610,13 @@ Four customer agents scan the QR code and dine from arrival to payment. Latest `
 | Staff API over HTTP: tokens, fields, filters, `404`, `409`, encoded ids, alerts | `StaffApiTest`, `StaffTokenOptionTest` |
 
 ## Known limits and what is not yet validated
+
+- **Outcome evidence on learned answers is tested offline only.**
+  - No host sends `/consult/outcome` yet.
+  - No model-backed auditor is wired into the server CLI, so `wrong_rate_upper_95` stays 1.0 until outcomes arrive.
+  - `wrong_rate` is wrong / (confirmed + wrong) over reported outcomes, not over serves. Guest and staff reports are self-selected; only the Brain's own audits are a random sample (a host can also report `source: audit`).
+  - Every learned-answer HIT appends a `served` line to the answer log, and nothing compacts it yet.
+  - The consult session has no lock under the threaded server. That is unchanged by this feature, but concurrent turns on the same learned answer can interleave.
 
 - **Claude hasn't been tested live.** This environment has no Anthropic credentials. The LLM path is tested with a fake client and through the real SDK against a local stand-in server. Next step: run `simulate.py --llm-customer --llm-waiter` with a key, and measure accuracy on real customer phrasings.
 - **No printable QR images yet.** The QR code is the link only (`--print-qr`).
@@ -645,7 +692,7 @@ neurons/            the brain: standard library only, no use-case imports (pypro
   server.py         the episode API and the admin API over HTTP: python -m neurons.server
   README.md         the library's own README: install, quick start, API, stability policy
   CHANGELOG.md      what each release changed
-waiter_brain/       the virtual waiter: one use case of the brain
+examples/waiter_brain/       the virtual waiter: one use case of the brain
   graph.py          } re-exports of the neurons modules, kept so existing imports work
   store.py          }
   privacy.py        }
@@ -664,7 +711,7 @@ waiter_brain/       the virtual waiter: one use case of the brain
   staff.py          staff API: kitchen tickets and alerts
 simulate.py         seat customer agents and print a service report
 demo.py             five nights of service with restarts
-tests/              540 tests; tests/brain/ are the 179 brain-only ones on a fake domain
+tests/              782 tests; tests/brain/ are the 364 brain-only ones on a fake domain
 Dockerfile          the brain server image: python -m neurons.server, one brain per container
 infra/terraform/    Terraform for AWS: bootstrap (state bucket) and root (ECS Fargate, EFS, ALB, WAF per brain)
 docs/DESIGN_VALIDATION.md

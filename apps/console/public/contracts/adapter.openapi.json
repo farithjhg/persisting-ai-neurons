@@ -750,7 +750,7 @@
     },
     "/api/operations": {
       "get": {
-        "summary": "Catalog of the 29 allowlisted native Brain operations",
+        "summary": "Catalog of the 41 allowlisted native Brain operations",
         "operationId": "get__api_operations",
         "security": [
           {
@@ -833,7 +833,7 @@
             }
           }
         },
-        "description": "No automatic retries. Only configured connections and catalog operations are allowed. Mutations require confirm_write; PUT additionally requires confirm_replace and DELETE requires confirm_delete. Choose auto, brain, admin or none authentication without exposing tokens. Use body OR raw_body, not both. Raw bodies permit testing invalid JSON. Body validation is intentionally delegated to the Brain Server. HTTP 200 from the adapter is an execution envelope, not proof of upstream success; inspect response.status and effect. Status 0 or 5xx on a mutation has an unknown effect. Reusing an Idempotency-Key is supported only where the Brain permits it. Path parameters exclude brain; that comes from the selected connection."
+        "description": "No automatic retries. Only configured connections and catalog operations are allowed. Mutations require confirm_write; PUT additionally requires confirm_replace and DELETE requires confirm_delete. Choose auto, brain, admin, connector, verifier or none authentication without exposing tokens. Use body OR raw_body, not both. Raw bodies permit testing invalid JSON. Body validation is intentionally delegated to the Brain Server. HTTP 200 from the adapter is an execution envelope, not proof of upstream success; inspect response.status and effect. Status 0 or 5xx on a mutation has an unknown effect. Reusing an Idempotency-Key is supported only where the Brain permits it. Path parameters exclude brain; that comes from the selected connection."
       }
     },
     "/api/brains/{brain}/status": {
@@ -905,6 +905,49 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Knowledge"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error: bad_request, unauthorized, forbidden, not_found, timeout, conflict, vetoed, too_large, unknown_neuron, bad_prior, internal or busy. See the server guide for the full code table.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/brains/{brain}/trust": {
+      "get": {
+        "summary": "Read the connected Brain's trust statistics",
+        "operationId": "get__api_brains_brain_trust",
+        "security": [
+          {
+            "ConsoleSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "brain",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrustStats"
                 }
               }
             }
@@ -2904,6 +2947,25 @@
             "type": "number",
             "minimum": 0.5,
             "maximum": 1
+          },
+          "trust": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "key",
+              "field"
+            ],
+            "description": "Optional: record answers in the trust layer under this catalogue key, with the source fact's id as the value of field.",
+            "properties": {
+              "key": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$"
+              },
+              "field": {
+                "type": "string",
+                "pattern": "^[a-z_][a-z0-9_]{0,63}$"
+              }
+            }
           }
         }
       },
@@ -3078,6 +3140,16 @@
           "error": {
             "type": "object",
             "additionalProperties": true
+          },
+          "trust": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TurnTrust"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -5221,6 +5293,8 @@
               "auto",
               "brain",
               "admin",
+              "connector",
+              "verifier",
               "none"
             ]
           },
@@ -5416,6 +5490,614 @@
         },
         "required": [
           "operations"
+        ],
+        "additionalProperties": true
+      },
+      "QueryInput": {
+        "type": "object",
+        "properties": {
+          "start": {},
+          "traverse": {},
+          "select": {},
+          "limit": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "QueryResult": {
+        "type": "object",
+        "properties": {
+          "select": {
+            "type": "string"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
+          "count": {
+            "type": "number"
+          },
+          "total": {
+            "type": "number"
+          }
+        },
+        "required": [],
+        "additionalProperties": true
+      },
+      "AdvanceInput": {
+        "type": "object",
+        "properties": {
+          "to_task": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "TrustCaptureInput": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "conditions": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                }
+              ]
+            }
+          },
+          "answer": {},
+          "origin": {
+            "type": "string",
+            "enum": [
+              "model",
+              "seed",
+              "connector"
+            ]
+          },
+          "subject": {
+            "type": "string"
+          },
+          "event_id": {
+            "type": "string"
+          },
+          "weight": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "key",
+          "conditions",
+          "answer",
+          "origin",
+          "subject",
+          "event_id"
+        ],
+        "additionalProperties": false
+      },
+      "TrustEvidenceInput": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "E0",
+              "E1",
+              "E2",
+              "E3",
+              "E4",
+              "E5"
+            ]
+          },
+          "event_id": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "verdict": {
+            "type": "string",
+            "enum": [
+              "pass",
+              "fail",
+              "unsure"
+            ]
+          },
+          "document": {
+            "type": "string"
+          },
+          "quote": {
+            "type": "string"
+          },
+          "conditions": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "answer": {},
+          "connector": {
+            "type": "string"
+          },
+          "value": {},
+          "generator": {
+            "type": "string"
+          },
+          "verifier": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "accept",
+              "reject",
+              "reopen",
+              "escalate",
+              "correct"
+            ]
+          },
+          "weight": {
+            "type": "number"
+          },
+          "decision": {
+            "type": "string",
+            "enum": [
+              "approve",
+              "reject"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "event_id",
+          "subject"
+        ],
+        "additionalProperties": false
+      },
+      "TrustAnswerInput": {
+        "type": "object",
+        "properties": {
+          "subject": {
+            "type": "string"
+          },
+          "question": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "context": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "episode": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject"
+        ],
+        "additionalProperties": false
+      },
+      "TrustClaimInput": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "subject"
+        ],
+        "additionalProperties": false
+      },
+      "TrustKeyInput": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "risk": {
+            "type": "string",
+            "enum": [
+              "low",
+              "medium",
+              "grants",
+              "high"
+            ]
+          },
+          "grants": {
+            "type": "boolean"
+          },
+          "connector": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "tenant",
+              "subject"
+            ]
+          },
+          "patterns": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "template": {
+            "type": "string"
+          },
+          "ttl_days": {
+            "type": "number"
+          },
+          "constraints": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "item": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "fields",
+          "risk"
+        ],
+        "additionalProperties": false
+      },
+      "TrustDocumentInput": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "source_of_record": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "revision",
+          "text"
+        ],
+        "additionalProperties": false
+      },
+      "TrustClaimView": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "conditions": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "answer": {},
+          "origin": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "observed",
+              "provisional",
+              "trusted",
+              "stale",
+              "withdrawn",
+              "review"
+            ]
+          },
+          "basis": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "next": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "key",
+          "state",
+          "next"
+        ],
+        "additionalProperties": true
+      },
+      "TrustAnswer": {
+        "type": "object",
+        "properties": {
+          "decision": {
+            "type": "string",
+            "enum": [
+              "trusted",
+              "provisional",
+              "clarify",
+              "miss",
+              "unknown",
+              "refused"
+            ]
+          },
+          "key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "claim": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TrustClaimView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "missing": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "decision"
+        ],
+        "additionalProperties": true
+      },
+      "TrustStats": {
+        "type": "object",
+        "properties": {
+          "policy": {
+            "type": "string"
+          },
+          "keys": {
+            "type": "number"
+          },
+          "documents": {
+            "type": "number"
+          },
+          "claims": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "number"
+            }
+          },
+          "promotions": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "number"
+            }
+          },
+          "answers": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "number"
+            }
+          }
+        },
+        "required": [
+          "policy",
+          "keys",
+          "documents",
+          "claims",
+          "promotions",
+          "answers"
+        ],
+        "additionalProperties": true
+      },
+      "TrustDeclared": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "number"
+          },
+          "replayed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "key",
+          "revision",
+          "replayed"
+        ],
+        "additionalProperties": true
+      },
+      "TrustGrounded": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "replayed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "revision",
+          "replayed"
+        ],
+        "additionalProperties": true
+      },
+      "TrustProfile": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$"
+          },
+          "field": {
+            "type": "string",
+            "pattern": "^[a-z_][a-z0-9_]{0,63}$"
+          }
+        },
+        "required": [
+          "key",
+          "field"
+        ],
+        "additionalProperties": false
+      },
+      "TurnTrust": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "decision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "served": {
+            "type": "boolean"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "claim": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TrustClaimView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "key",
+          "decision",
+          "served",
+          "claim",
+          "error"
         ],
         "additionalProperties": true
       }

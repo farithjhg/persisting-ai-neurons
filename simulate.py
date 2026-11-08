@@ -11,7 +11,7 @@ If the key is not scoped to a workspace, also set ANTHROPIC_WORKSPACE_ID.
 
 Against a running server (a real HTTP client, like the phone that scanned the QR code):
 
-    python3 -m waiter_brain.server --brain ./brain --speed 60 --print-qr --nlu rules
+    python3 -m examples.waiter_brain.server --brain ./brain --speed 60 --print-qr --nlu rules
     python3 simulate.py --http <QR payload printed for a table> --speed 60
 
 Each customer scans the QR code on their table, and the waiter takes it from there.
@@ -21,10 +21,10 @@ import argparse
 import shutil
 import tempfile
 
-from waiter_brain import Waiter, open_brain
-from waiter_brain.customer import PERSONAS, HttpChannel, InProcessChannel, LLMMind, ScriptedMind, dine
-from waiter_brain.orchestrator import Orchestrator
-from waiter_brain.restaurant import qr_payload
+from examples.waiter_brain import Waiter, open_brain
+from examples.waiter_brain.customer import PERSONAS, HttpChannel, InProcessChannel, LLMMind, ScriptedMind, dine
+from examples.waiter_brain.orchestrator import Orchestrator
+from examples.waiter_brain.restaurant import qr_payload
 
 
 class Clock:
@@ -73,7 +73,7 @@ def main():
     clock = Clock()
     waiter = Waiter(open_brain(path, clock=clock, durable=False))
     if args.llm_waiter:
-        from waiter_brain.llm import LLMUnderstander
+        from examples.waiter_brain.llm import LLMUnderstander
         waiter.nlu = LLMUnderstander(waiter.g)
     results = []
     try:

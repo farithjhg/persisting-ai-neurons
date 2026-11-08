@@ -1,5 +1,6 @@
 # A VPC across two availability zones (the ALB needs two), public subnets for the ALB, and either the tasks in the
-# public subnets with a public IP (default, no NAT cost) or private subnets behind one NAT gateway. All three security
+# public subnets with a public IP (default, no NAT cost) or private subnets behind one NAT gateway. An internal ALB
+# lives in private subnets; without a NAT gateway those have no route out (the ALB needs none). All three security
 # groups live here so their rules can reference each other without a cycle between modules.
 
 data "aws_availability_zones" "available" {
@@ -8,7 +9,7 @@ data "aws_availability_zones" "available" {
 
 locals {
   azs     = slice(data.aws_availability_zones.available.names, 0, 2)
-  private = var.use_nat_gateway ? 2 : 0
+  private = var.use_nat_gateway || var.internal_alb ? 2 : 0
 }
 
 resource "aws_vpc" "this" {
@@ -106,7 +107,7 @@ resource "aws_route_table" "private" {
 }
 
 resource "aws_route_table_association" "private" {
-  count = local.private
+  count = var.use_nat_gateway ? 2 : 0
 
   subnet_id      = aws_subnet.private[count.index].id
   route_table_id = aws_route_table.private[0].id
@@ -139,12 +140,30 @@ resource "aws_security_group" "efs" {
 }
 
 locals {
-  alb_ingress = {
+  # Behind CloudFront only CloudFront's origin-facing addresses reach the ALB, on 80 (CloudFront ends TLS).
+  alb_ingress = var.cloudfront_origin ? {} : {
     for pair in setproduct([443, 80], var.allowed_ingress_cidrs) : "${pair[0]}-${pair[1]}" => {
       port = pair[0]
       cidr = pair[1]
     }
   }
+}
+
+data "aws_ec2_managed_prefix_list" "cloudfront" {
+  count = var.cloudfront_origin ? 1 : 0
+
+  name = "com.amazonaws.global.cloudfront.origin-facing"
+}
+
+resource "aws_vpc_security_group_ingress_rule" "alb_from_cloudfront" {
+  count = var.cloudfront_origin ? 1 : 0
+
+  security_group_id = aws_security_group.alb.id
+  description       = "HTTP from CloudFront (VPC origin); viewers use HTTPS to CloudFront"
+  ip_protocol       = "tcp"
+  from_port         = 80
+  to_port           = 80
+  prefix_list_id    = data.aws_ec2_managed_prefix_list.cloudfront[0].id
 }
 
 resource "aws_vpc_security_group_ingress_rule" "alb" {

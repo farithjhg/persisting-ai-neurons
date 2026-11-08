@@ -1,0 +1,176 @@
+{
+  "_comment": "Single-restaurant virtual-waiter seed for Brunchit Chueca. REVIEW ARTIFACT — not yet wired. Mirrors the structure examples/waiter_brain/restaurant.py already uses (allergens, ingredients->has_allergen, items->contains->ingredient, direct has_allergen, pairings as seed priors, a service flow). The waiter's learned layer reinforces `pairs_with` on top of these priors from real visits. Prices/dishes drawn from the real Brunchit brunch style; allergens assigned per standard recipe composition and MUST be reviewed by the restaurant before production (allergen data is safety-critical).",
+
+  "restaurant": {
+    "id": "restaurant:main",
+    "name": "Brunchit Chueca",
+    "address": "Calle Augusto Figueroa, 33, Madrid",
+    "hours": "L-D: 09:00 - 16:00 (Cocina hasta 15:30)",
+    "walk_in_only": true
+  },
+
+  "allergens": {
+    "gluten": ["gluten", "wheat", "trigo", "celiaco", "celiaca", "coeliac"],
+    "dairy": ["dairy", "milk", "lactosa", "lactose", "leche"],
+    "nuts": ["nut", "nuts", "frutos secos", "nueces"],
+    "egg": ["egg", "eggs", "huevo", "huevos"],
+    "fish": ["fish", "pescado"],
+    "shellfish": ["shellfish", "marisco", "crustaceans"],
+    "soy": ["soy", "soja"],
+    "sulphites": ["sulphite", "sulphites", "sulfitos", "sulfito"]
+  },
+
+  "allergy_labels": { "nuts": "nut", "sulphites": "sulphite" },
+
+  "ingredients": {
+    "pan-challah": ["gluten", "egg"],
+    "pan-masa-madre": ["gluten"],
+    "pan-aceituna-kalamata": ["gluten"],
+    "bacon": [],
+    "mozzarella": ["dairy"],
+    "cheddar": ["dairy"],
+    "crema-trufa": ["dairy"],
+    "huevo": ["egg"],
+    "patata": [],
+    "aguacate": [],
+    "tomate": [],
+    "coliflor": [],
+    "pipas": [],
+    "kale": [],
+    "jengibre": [],
+    "pina": [],
+    "manzana": [],
+    "menta": [],
+    "pimiento": [],
+    "harissa": [],
+    "yogur-griego": ["dairy"],
+    "tofu-ahumado": ["soy"],
+    "cafe": [],
+    "leche-avena": [],
+    "aceite-oliva": []
+  },
+
+  "items": {
+    "croque-madame": {
+      "name": "Croque Madame",
+      "category": "main",
+      "kind": null,
+      "price_eur": 14.50,
+      "description": "Pan Challah artesanal, bacon, queso mozzarella, cheddar, crema de trufa y huevos al horno.",
+      "ingredients": ["pan-challah", "bacon", "mozzarella", "cheddar", "crema-trufa", "huevo"],
+      "direct_allergens": [],
+      "aliases": ["croque", "croque madame"]
+    },
+    "next-level-avo-toast": {
+      "name": "Next Level Avo Toast",
+      "category": "main",
+      "kind": null,
+      "price_eur": 12.90,
+      "description": "Pan de aceituna Kalamata, tomate, guacamole, rosa de aguacate, coliflor encurtida y pipas.",
+      "ingredients": ["pan-aceituna-kalamata", "tomate", "aguacate", "coliflor", "pipas"],
+      "direct_allergens": [],
+      "aliases": ["avo toast", "avocado toast", "tostada de aguacate"]
+    },
+    "tofu-scramble": {
+      "name": "Tofu Scramble Vegano",
+      "category": "main",
+      "kind": null,
+      "price_eur": 11.90,
+      "description": "Revuelto de tofu ahumado con verduras de temporada sobre pan de masa madre.",
+      "ingredients": ["tofu-ahumado", "pan-masa-madre", "tomate"],
+      "direct_allergens": [],
+      "aliases": ["tofu", "scramble", "revuelto vegano"]
+    },
+    "shakshuka": {
+      "name": "Shakshuka",
+      "category": "main",
+      "kind": null,
+      "price_eur": 11.00,
+      "description": "Guiso de pimientos y tomate con harissa, huevos al horno, yogur griego y tosta.",
+      "ingredients": ["pimiento", "tomate", "harissa", "huevo", "yogur-griego", "pan-masa-madre"],
+      "direct_allergens": [],
+      "aliases": ["shakshuka"]
+    },
+    "huevos-rotos": {
+      "name": "Huevos Rotos con Aguacate",
+      "category": "main",
+      "kind": null,
+      "price_eur": 12.50,
+      "description": "Huevos camperos rotos sobre patata panadera con aguacate, pimiento asado y aceite de oliva virgen extra.",
+      "ingredients": ["huevo", "patata", "aguacate", "pimiento", "aceite-oliva"],
+      "direct_allergens": [],
+      "aliases": ["huevos rotos", "huevos", "rotos"]
+    },
+    "pancakes": {
+      "name": "Pancakes de Masa Madre",
+      "category": "dessert",
+      "kind": null,
+      "price_eur": 9.50,
+      "description": "Torre de pancakes esponjosos con sirope de arce y frutos rojos.",
+      "ingredients": ["pan-masa-madre", "huevo"],
+      "direct_allergens": ["dairy"],
+      "aliases": ["pancakes", "tortitas"]
+    },
+    "zumo-green-detox": {
+      "name": "Zumo Green Detox",
+      "category": "drink",
+      "kind": "juice",
+      "price_eur": 7.90,
+      "description": "Zumo verde funcional de kale, menta, jengibre, piña y manzana orgánica.",
+      "ingredients": ["kale", "menta", "jengibre", "pina", "manzana"],
+      "direct_allergens": [],
+      "aliases": ["green detox", "zumo verde", "detox"]
+    },
+    "cafe-con-leche": {
+      "name": "Café con Leche",
+      "category": "drink",
+      "kind": "coffee",
+      "price_eur": 2.80,
+      "description": "Café de especialidad con leche.",
+      "ingredients": ["cafe"],
+      "direct_allergens": ["dairy"],
+      "aliases": ["cafe con leche", "coffee", "cafe"]
+    },
+    "flat-white-avena": {
+      "name": "Flat White con Avena",
+      "category": "drink",
+      "kind": "coffee",
+      "price_eur": 3.40,
+      "description": "Flat white de especialidad con leche de avena.",
+      "ingredients": ["cafe", "leche-avena"],
+      "direct_allergens": [],
+      "aliases": ["flat white", "flat white avena", "cafe avena"]
+    },
+    "agua-con-gas": {
+      "name": "Agua con Gas",
+      "category": "drink",
+      "kind": "soft",
+      "price_eur": 2.50,
+      "description": "Agua mineral con gas.",
+      "ingredients": [],
+      "direct_allergens": [],
+      "allergen_free": true,
+      "aliases": ["agua con gas", "sparkling water", "agua"]
+    }
+  },
+
+  "pairings": {
+    "_comment": "Sommelier/barista seed priors (dish -> {drink: strength}). The learned layer reinforces these from real guest behaviour; these are only the starting weights.",
+    "croque-madame": { "cafe-con-leche": 0.8, "zumo-green-detox": 0.5 },
+    "next-level-avo-toast": { "zumo-green-detox": 0.9, "flat-white-avena": 0.6 },
+    "tofu-scramble": { "zumo-green-detox": 0.9, "flat-white-avena": 0.7 },
+    "shakshuka": { "cafe-con-leche": 0.7, "agua-con-gas": 0.5 },
+    "huevos-rotos": { "zumo-green-detox": 0.8, "cafe-con-leche": 0.6, "agua-con-gas": 0.5 },
+    "pancakes": { "cafe-con-leche": 0.8, "flat-white-avena": 0.6 }
+  },
+
+  "service_flow": [
+    ["GREETING", null, "¡Bienvenidos a Brunchit! Un placer teneros aquí."],
+    ["ALLERGIES", null, "Antes de empezar, ¿alguien en la mesa tiene alguna alergia o intolerancia alimentaria?"],
+    ["DRINKS", "drink", "¿Qué os apetece para beber?"],
+    ["MAINS", "main", "¿Qué os gustaría de plato principal?"],
+    ["DESSERT", "dessert", "¿Os tentamos con un postre?"],
+    ["BILL", null, "¿Os traigo algo más o preparo la cuenta?"],
+    ["PAID", null, "¡Gracias por venir a Brunchit! Que tengáis un buen día."]
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "task_id": "task-waiter-consult",
+  "task_description": "Implement the Virtual Waiter Brain 'consult -> serve -> learn, with falling LLM usage' capability TEST-FIRST (TDD), driven by the approved BDD contract docs/specs/waiter-brain.feature and seeded from docs/brunchit-waiter-menu.json. Build a deterministic Brunchit seed loader that matches waiter_brain/restaurant.py graph shapes, a consult result model with explicit HIT/MISS and per-visit + aggregate LLM-call counters, and bind all six contract scenario groups to the existing, tested waiter mechanics (safety guard, recommender, consolidation/reinforcement/decay/long-term floor). Core stays standard-library-only and model-free; the LLM is a host-injected callable, a counting fake in tests. No regressions in the existing 782-test suite; named mechanics tests must pass unchanged.",
+  "status": "pending",
+  "feature_order": ["FEAT-001", "FEAT-002", "FEAT-003"],
+  "blocked_reason": null
+}

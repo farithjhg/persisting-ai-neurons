@@ -6,11 +6,16 @@ import { fixture } from './support.mjs';
 
 const base = '/v1/brains/{brain}';
 export const operationId = (method, path) => operations.find(operation => operation.method === method && operation.path === path).id;
-const connection = { id: 'test', brain: 'test', base_url: 'http://127.0.0.1:8001', token: 'private-brain', adminToken: 'private-admin' };
+const connection = { id: 'test', brain: 'test', base_url: 'http://127.0.0.1:8001', token: 'private-brain', adminToken: 'private-admin', connectorToken: 'private-connector', verifierToken: 'private-verifier' };
 
 test('catalog matches all native operations and guards all writes, parameters and targets', () => {
-  assert.equal(operations.length, 29);
-  assert.equal(new Set(operations.map(item => item.id)).size, 29);
+  assert.equal(operations.length, 41);
+  assert.equal(new Set(operations.map(item => item.id)).size, 41);
+  assert.equal(operations.find(item => item.path === '/v1/health').auth, 'none');
+  assert.equal(operations.find(item => item.path === `${base}/trust/connector/evidence`).auth, 'connector');
+  assert.equal(operations.find(item => item.path === `${base}/trust/verifier/evidence`).auth, 'verifier');
+  assert.equal(operations.find(item => item.path === `${base}/admin/trust/keys`).auth, 'admin');
+  assert.equal(operations.filter(item => item.group === 'trust').length, 10);
   for (const operation of operations.filter(item => item.method !== 'GET')) {
     const input = { operation_id: operation.id, path: Object.fromEntries(operation.parameters.filter(parameter => parameter.in === 'path' && parameter.name !== 'brain').map(parameter => [parameter.name, 'example'])) };
     assert.throws(() => prepareOperation(connection, input), /confirmation/);
@@ -43,7 +48,18 @@ test('executor preserves native error bodies, uses one attempt and never returns
   assert.ok(!JSON.stringify(unknown).includes('private-admin'));
 });
 
-test('all 29 operations execute against a temporary Brain including replay, veto, CRUD and errors', { timeout: 60000 }, async () => {
+test('executor sends each route its own credential and nothing for a credential the connection lacks', async () => {
+  const seen = [];
+  const transport = async (url, options) => { seen.push(options.headers.Authorization ?? null); return new Response('{}', { status: 200 }); };
+  const evidence = { body: { id: 'x', kind: 'E2', event_id: 'e', subject: 's' }, confirm_write: true };
+  await executeOperation(connection, { operation_id: operationId('POST', `${base}/trust/connector/evidence`), ...evidence }, transport);
+  await executeOperation(connection, { operation_id: operationId('POST', `${base}/trust/verifier/evidence`), ...evidence }, transport);
+  await executeOperation(connection, { operation_id: operationId('GET', '/v1/health') }, transport);
+  await executeOperation({ ...connection, connectorToken: undefined }, { operation_id: operationId('POST', `${base}/trust/connector/evidence`), ...evidence }, transport);
+  assert.deepEqual(seen, ['Bearer private-connector', 'Bearer private-verifier', null, null]);
+});
+
+test('all 41 operations execute against a temporary Brain including replay, veto, CRUD, trust and errors', { timeout: 60000 }, async () => {
   const lab = await fixture();
   const covered = new Set();
   try {
@@ -59,8 +75,9 @@ test('all 29 operations execute against a temporary Brain including replay, veto
       return result.body.response.body;
     };
     await execute('GET', '/v1/health');
-    await execute('GET', '/v1/health', { auth: 'none' }, 401);
+    await execute('GET', '/v1/health', { auth: 'brain' });
     await execute('GET', base);
+    await execute('GET', base, { auth: 'none' }, 401);
     const factPath = `${base}/admin/facts/{id}`;
     for (const id of ['source:one', 'choice:one', 'context:blocked', 'disposable:one']) await execute('PUT', factPath, { path: { id }, body: { type: id.split(':')[0], props: { name: id } } }, 201);
     await execute('PUT', factPath, { path: { id: 'disposable:one' }, body: { type: 'disposable', props: { name: 'Replaced' } } });
@@ -94,6 +111,31 @@ test('all 29 operations execute against a temporary Brain including replay, veto
     await execute('POST', `${base}/episodes/{episode}/record`, { path: { episode: guarded.id }, body: { kind: 'context', mentions: ['context:blocked'] } });
     await execute('POST', `${base}/episodes/{episode}/commit`, { path: { episode: guarded.id }, body: { item: 'choice:one' } }, 409);
     await execute('POST', `${base}/episodes`, { raw_body: '{ invalid' }, 400);
+    assert.equal((await execute('POST', `${base}/query`, { body: { limit: 5 } })).select, 'nodes');
+    await execute('POST', `${base}/episodes/{episode}/advance`, { path: { episode: guarded.id }, body: {} }, 400);
+    assert.equal((await execute('POST', `${base}/episodes/{episode}/advance`, { path: { episode: guarded.id }, body: { to_task: 'source:one' } })).task, 'source:one');
+    const trust = path => `${base}/trust/${path}`;
+    const trustAdmin = path => `${base}/admin/trust/${path}`;
+    await execute('POST', trustAdmin('keys'), { body: { key: 'support.solution', fields: ['issue'], risk: 'low', template: '{answer}' } });
+    await execute('POST', trustAdmin('keys'), { body: { key: 'support.reads', fields: ['issue'], risk: 'low', connector: 'crm' } });
+    const line = '| support.solution | issue=sync | Rebuild the cache |';
+    await execute('POST', trustAdmin('documents'), { body: { id: 'kb', revision: '1', text: line } });
+    const captured = await execute('POST', trust('capture'), { body: { key: 'support.solution', conditions: { issue: 'sync' }, answer: 'Rebuild the cache', origin: 'seed', subject: 'tester', event_id: 'capture-1' } });
+    assertSchema('TrustClaimView', captured);
+    assert.equal(captured.state, 'observed');
+    assert.equal((await execute('POST', trust('answer'), { body: { subject: 'tester', key: 'support.solution', context: { issue: 'sync' } } })).decision, 'miss');
+    await execute('POST', trust('evidence'), { body: { id: captured.id, kind: 'E4', outcome: 'accept', event_id: 'outcome-1', subject: 'tester' } });
+    await execute('POST', trust('evidence'), { body: { id: captured.id, kind: 'E1', event_id: 'ground-1', subject: 'tester', document: 'kb', quote: line, conditions: { issue: 'sync' }, answer: 'Rebuild the cache' } }, 403);
+    const grounded = await execute('POST', trust('verifier/evidence'), { body: { id: captured.id, kind: 'E1', event_id: 'ground-1', subject: 'verifier', document: 'kb', quote: line, conditions: { issue: 'sync' }, answer: 'Rebuild the cache' } });
+    assert.equal(grounded.state, 'provisional');
+    assert.equal((await execute('POST', trust('claim'), { body: { id: captured.id, subject: 'tester' } })).state, 'provisional');
+    const read = await execute('POST', trust('capture'), { body: { key: 'support.reads', conditions: { issue: 'sync' }, answer: 'v2', origin: 'connector', subject: 'tester', event_id: 'capture-2' } });
+    await execute('POST', trust('connector/evidence'), { body: { id: read.id, kind: 'E2', event_id: 'read-1', subject: 'crm', connector: 'crm', value: 'v2' } });
+    await execute('POST', trustAdmin('evidence'), { body: { id: captured.id, kind: 'E5', decision: 'approve', event_id: 'review-1', subject: 'admin' } });
+    const stats = await execute('GET', trust('stats'));
+    assertSchema('TrustStats', stats);
+    assert.equal(stats.keys, 2);
+    await execute('POST', trust('capture'), { body: { key: 'support.solution', conditions: { issue: 'sync' }, answer: 'mail me at someone@example.com', origin: 'seed', subject: 'tester', event_id: 'capture-3' } }, 422);
     await execute('GET', factPath, { path: { id: 'not-present' } }, 404);
     await execute('DELETE', edgePath, { path: { src: 'source:one', rel: 'recommends', dst: 'choice:one' } });
     await execute('DELETE', constraintPath, { path: { id: 'constraint:test' }, query: { owner: 'usecase:test' } });
@@ -114,7 +156,7 @@ test('all 29 operations execute against a temporary Brain including replay, veto
     assertSchema('KnowledgeRevoked', await execute('POST', `${base}/admin/knowledge/revoke`, { body: { id: observed.id } }));
     assert.equal((await execute('POST', `${base}/knowledge/resolve`, { body: resolveBody })).decision, 'reason');
     await execute('POST', `${base}/knowledge/resolve`, { body: resolveBody, idempotency_key: 'unsupported' }, 400);
-    assert.equal(covered.size, 29);
+    assert.equal(covered.size, 41);
     const blocked = await lab.request('/api/brains/test/execute', { operation_id: operationId('PUT', factPath), path: { id: 'must-not-exist' }, body: { type: 'fact' }, confirm_write: true });
     assert.equal(blocked.status, 409);
     await assert.rejects(lab.client.fact('must-not-exist'), error => error.status === 404);

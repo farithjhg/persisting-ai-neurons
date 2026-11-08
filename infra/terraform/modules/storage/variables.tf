@@ -37,3 +37,9 @@ variable "backup_retention_days" {
   description = "Days a daily backup is kept."
   type        = number
 }
+
+variable "force_destroy" {
+  description = "Let terraform destroy delete the backup vault with its recovery points, and schedule the KMS key's deletion after 7 days instead of 30."
+  type        = bool
+  default     = false
+}

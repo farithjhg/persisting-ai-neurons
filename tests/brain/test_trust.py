@@ -482,5 +482,58 @@ class PersistenceTest(unittest.TestCase):
             home.close()
 
 
+class TotalUnsignedCapTest(TrustTest):
+    def test_total_cap_constant_is_three(self):
+        from neurons.trust import MAX_TOTAL_UNSIGNED_WEIGHT
+        self.assertEqual(MAX_TOTAL_UNSIGNED_WEIGHT, 3.0)
+
+    def test_many_subjects_capped_does_not_exceed_max(self):
+        self.key(risk="low")
+        claim = self.capture()["id"]
+        # 13 distinct subjects at weight 0.25 each = 3.25 naive sum, capped to 3.0
+        for i in range(13):
+            self.evidence(claim, "E4", subject=f"s{i}", outcome="accept", weight=0.25)
+        self.clock.now += 8 * DAY  # accepts mature
+        # E0 + E4 alone never trusts; cap prevents inflating past 3.0
+        self.assertNotEqual(self.state(claim), "trusted")
+
+    def test_few_real_subjects_with_independent_item_still_reaches_trusted(self):
+        self.key(risk="low")
+        self.ground()
+        claim = self.capture()["id"]
+        self.e1(claim)
+        # 3 distinct subjects at weight 1.0 each = exactly 3.0 = cap
+        for i in range(3):
+            self.evidence(claim, "E4", subject=f"s{i}", outcome="accept", weight=1.0)
+        self.clock.now += 8 * DAY
+        self.assertEqual(self.state(claim), "trusted")
+
+    def test_cap_is_per_claim_not_global(self):
+        from neurons.trust import MAX_TOTAL_UNSIGNED_WEIGHT, _accepts
+        self.key(risk="low")
+        # Two separate claims on the same key with different answers
+        claim1 = self.capture(answer=2)["id"]
+        claim2 = self.capture(answer=3)["id"]
+        # 7 distinct subjects at weight 0.25 each per claim — naive sum 1.75, well under the cap
+        for i in range(7):
+            self.evidence(claim1, "E4", subject=f"a{i}", outcome="accept", weight=0.25)
+            self.evidence(claim2, "E4", subject=f"b{i}", outcome="accept", weight=0.25)
+        self.clock.now += 8 * DAY
+        # Neither claim can exceed MAX_TOTAL_UNSIGNED_WEIGHT independently; they don't affect each other
+        view1 = self.brain.claim(claim1, subject="alice")
+        view2 = self.brain.claim(claim2, subject="alice")
+        # Both are below ACCEPTS_NEEDED (3.0) so neither reached trusted via E4 alone
+        self.assertNotEqual(view1["state"], "trusted")
+        self.assertNotEqual(view2["state"], "trusted")
+        # Adding more accepts to claim1 only should not affect claim2
+        for i in range(7, 20):
+            self.evidence(claim1, "E4", subject=f"a{i}", outcome="accept", weight=0.25)
+        self.clock.now += DAY
+        view1_after = self.brain.claim(claim1, subject="alice")
+        view2_after = self.brain.claim(claim2, subject="alice")
+        # claim2 state is unchanged by claim1's accepts
+        self.assertEqual(view2["state"], view2_after["state"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -24,6 +24,7 @@ MATURE = 7 * DAY          # an accept counts as E4 only after this long without 
 PROBATION = 7 * DAY       # a newly trusted claim is withdrawn by one negative outcome during this period
 NEGATIVE_WINDOW = 30 * DAY
 ACCEPTS_NEEDED = 3.0      # weighted subjects of matured accepts
+MAX_TOTAL_UNSIGNED_WEIGHT = 3.0  # total E4 weight across all subjects; equal to the promotion threshold
 SUBJECTS_FOR_E0 = 2.0     # weighted capturing subjects that, with an E0 pass, make a low-risk claim provisional
 MAX_ROWS, MAX_ACCEPT_ROWS = 512, 400
 MAX_DOCUMENT = 48 * 1024   # UTF-8 bytes of a grounded document: fits one 64 KiB HTTP body with its envelope
@@ -247,7 +248,7 @@ def _accepts(rows, t):
         if any(row["at"] <= at <= row["at"] + MATURE for at in negatives):
             continue
         weights[row["subject"]] = max(weights.get(row["subject"], 0.0), row["weight"])
-    return sum(weights.values())
+    return min(sum(weights.values()), MAX_TOTAL_UNSIGNED_WEIGHT)
 
 
 def _step(spec, rows, documents, t, pairs, previous, since, basis):

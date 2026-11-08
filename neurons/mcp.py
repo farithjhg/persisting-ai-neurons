@@ -596,7 +596,7 @@ AGENT_TOOLS = [
     },
     {
         "name": "brain_open_episode",
-        "description": "Open a new episode (visit, support session, order) with masked context.",
+        "description": "Open a new episode (a conversation, a support case) with masked context.",
         "inputSchema": {
             "type": "object",
             "properties": {

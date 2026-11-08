@@ -1,0 +1,7 @@
+{
+  "task_id": "task-demo-improvements-2026-10-28",
+  "task_description": "Three UI/backend improvements to the BaaS demo app: (1) human-readable Brain Setup panel with fact cards grouped by type, (2) MongoDB-backed brain config storage with LLM API key management, (3) JSON seed UI with textarea/file-upload and live validation.",
+  "status": "pending",
+  "feature_order": ["FEAT-001", "FEAT-002", "FEAT-003"],
+  "blocked_reason": null
+}

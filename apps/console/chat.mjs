@@ -35,12 +35,29 @@ export async function readKnowledge(client) {
   return listing.facts;
 }
 
+// Trust (policy trust/1). With profile.trust = { key, field }, a turn first asks the trust layer about the matched
+// source, then captures the Brain's answer as a claim (origin "seed": it comes from curated facts, not a model) and
+// feedback becomes a customer outcome (E4). A claim is never trusted by being captured: grounding (E1) and matured
+// accepts from several subjects promote it. The subject is the conversation's pseudonym, never personal data.
+const subjectOf = conversation => `console-${conversation.id}`;
+const trustError = error => error?.code ?? error?.name ?? 'error';
+
+export async function prepareTrust(client, conversation) {
+  const { key, field } = conversation.profile.trust;
+  try {
+    await client.answerTrust({ subject: subjectOf(conversation), key, context: {} });
+  } catch (error) {
+    if (error?.status !== 404) throw error;
+    await client.declareTrustKey(key, { fields: [field], risk: 'low', template: '{answer}' });
+  }
+}
+
 export async function answer(client, conversation, message, records = []) {
   const profile = conversation.profile;
   const facts = await readKnowledge(client);
   const result = {
     id: randomUUID(), message, status: 'insufficient_knowledge', answer: 'No source fact matched this interaction profile.',
-    episode_id: null, suggestion: null, source: null, evidence: [], matches: [], feedback: null, learned: [], records,
+    episode_id: null, suggestion: null, source: null, evidence: [], matches: [], feedback: null, learned: [], records, trust: null,
   };
   const matches = matchFacts(message, facts, profile);
   result.matches = matches.slice(0, 10);
@@ -56,6 +73,13 @@ export async function answer(client, conversation, message, records = []) {
   const source = await client.fact(matches[0].id);
   result.source = source.id;
   result.evidence.push(source);
+  if (profile.trust) {
+    result.trust = { key: profile.trust.key, subject: subjectOf(conversation), decision: null, served: false, text: null, claim: null, error: null };
+    try {
+      const looked = await client.answerTrust({ subject: result.trust.subject, key: profile.trust.key, context: { [profile.trust.field]: source.id } });
+      Object.assign(result.trust, { decision: looked.decision, claim: looked.claim ?? null, text: looked.text ?? null });
+    } catch (error) { result.trust.error = trustError(error); }
+  }
   const edges = source.out.filter(edge => edge.rel === profile.relation);
   const candidates = edges.filter(edge => facts.some(fact => fact.id === edge.dst && fact.type === profile.need)).map(edge => ({ item: edge.dst, prior: edge.weight }));
   if (!candidates.length) {
@@ -91,6 +115,14 @@ export async function answer(client, conversation, message, records = []) {
     }
     result.answer = rendered;
     result.status = 'answered';
+    if (result.trust && !result.trust.error) {
+      try {
+        const claim = await client.captureTrust(profile.trust.key, { conditions: { [profile.trust.field]: source.id }, answer: rendered, origin: 'seed', subject: result.trust.subject, eventId: `${result.id}:capture` });
+        result.trust.claim = claim;
+        // A trusted claim serves its stored text: the same answer every time until its evidence lapses.
+        if (result.trust.decision === 'trusted' && result.trust.text) { result.answer = result.trust.text; result.trust.served = true; }
+      } catch (error) { result.trust.error = trustError(error); }
+    }
     return result;
   } catch (error) {
     result.status = 'error';
@@ -113,5 +145,11 @@ export async function feedback(client, turn, outcome) {
   turn.feedback = outcome;
   turn.learned = closed.learned;
   delete turn.feedback_pending;
+  // Accepted and rejected answers are customer outcomes (E4) on the turn's claim; a skipped one adds no evidence.
+  if (turn.trust?.claim?.id && outcome !== 'lapsed') {
+    try {
+      turn.trust.claim = await client.trustEvidence(turn.trust.claim.id, { kind: 'E4', outcome: outcome === 'accepted' ? 'accept' : 'reject' }, { eventId: `${turn.id}:outcome`, subject: turn.trust.subject });
+    } catch (error) { turn.trust.error = trustError(error); }
+  }
   return turn;
 }

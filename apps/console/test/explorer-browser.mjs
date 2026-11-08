@@ -19,7 +19,7 @@ try {
   await page.getByText('Connected', { exact: true }).waitFor();
   const catalog = (await lab.request('/api/operations')).body.operations;
   const covered = new Set();
-  assert.equal(await page.locator('#operation-select option').count(), 29);
+  assert.equal(await page.locator('#operation-select option').count(), 41);
   const choose = async (method, path, options = {}) => {
     const operation = catalog.find(item => item.method === method && item.path === path);
     await page.getByLabel('Operation', { exact: true }).selectOption(operation.id);
@@ -66,8 +66,9 @@ try {
   const execute = async (method, path, options = {}, expected = 200) => executeSelected(await choose(method, path, options), expected);
 
   await execute('GET', '/v1/health');
-  await execute('GET', '/v1/health', { auth: 'none' }, 401);
+  await execute('GET', '/v1/health', { auth: 'brain' });
   await execute('GET', base);
+  await execute('GET', base, { auth: 'none' }, 401);
   const factPath = `${base}/admin/facts/{id}`;
   for (const id of ['source:one', 'item:one', 'context:blocked', 'disposable:one']) {
     const operation = await choose('PUT', factPath, { path: { id }, body: { type: id.split(':')[0], props: { name: id } } });
@@ -138,13 +139,29 @@ try {
   assert.equal((await execute('POST', `${base}/knowledge/feedback`, { body: { event_id: 'browser-feedback', id: observed.id, subject: 'alice', outcome: 'accepted' } })).outcome, 'accepted');
   assert.equal((await execute('POST', `${base}/admin/knowledge/revoke`, { body: { id: observed.id } })).state, 'revoked');
   assert.equal((await execute('POST', `${base}/knowledge/resolve`, { body: resolveBody })).decision, 'reason');
+  assert.equal((await execute('POST', `${base}/query`, { body: { limit: 5 } })).select, 'nodes');
+  assert.equal((await execute('POST', `${base}/episodes/{episode}/advance`, { path: { episode: blocked.id }, body: { to_task: 'source:one' } })).task, 'source:one');
+  const line = '| support.solution | issue=sync | Rebuild the cache |';
+  await execute('POST', `${base}/admin/trust/keys`, { body: { key: 'support.solution', fields: ['issue'], risk: 'low', template: '{answer}' } });
+  await execute('POST', `${base}/admin/trust/keys`, { body: { key: 'support.reads', fields: ['issue'], risk: 'low', connector: 'crm' } });
+  await execute('POST', `${base}/admin/trust/documents`, { body: { id: 'kb', revision: '1', text: line } });
+  const claim = await execute('POST', `${base}/trust/capture`, { body: { key: 'support.solution', conditions: { issue: 'sync' }, answer: 'Rebuild the cache', origin: 'seed', subject: 'tester', event_id: 'capture-1' } });
+  assert.equal(claim.state, 'observed');
+  assert.equal((await execute('POST', `${base}/trust/answer`, { body: { subject: 'tester', key: 'support.solution', context: { issue: 'sync' } } })).decision, 'miss');
+  await execute('POST', `${base}/trust/evidence`, { body: { id: claim.id, kind: 'E4', outcome: 'accept', event_id: 'outcome-1', subject: 'tester' } });
+  assert.equal((await execute('POST', `${base}/trust/verifier/evidence`, { body: { id: claim.id, kind: 'E1', event_id: 'ground-1', subject: 'verifier', document: 'kb', quote: line, conditions: { issue: 'sync' }, answer: 'Rebuild the cache' } })).state, 'provisional');
+  assert.equal((await execute('POST', `${base}/trust/claim`, { body: { id: claim.id, subject: 'tester' } })).state, 'provisional');
+  const read = await execute('POST', `${base}/trust/capture`, { body: { key: 'support.reads', conditions: { issue: 'sync' }, answer: 'v2', origin: 'connector', subject: 'tester', event_id: 'capture-2' } });
+  await execute('POST', `${base}/trust/connector/evidence`, { body: { id: read.id, kind: 'E2', event_id: 'read-1', subject: 'crm', connector: 'crm', value: 'v2' } });
+  await execute('POST', `${base}/admin/trust/evidence`, { body: { id: claim.id, kind: 'E5', decision: 'approve', event_id: 'review-1', subject: 'admin' } });
+  assert.equal((await execute('GET', `${base}/trust/stats`)).keys, 2);
   await execute('DELETE', factPath, { path: { id: 'disposable:one' }, query: { cascade: true } });
-  assert.equal(covered.size, 29);
-  await page.getByText('29 / 29 successful operations this session', { exact: true }).waitFor();
+  assert.equal(covered.size, 41);
+  await page.getByText('41 / 41 successful operations this session', { exact: true }).waitFor();
   await page.getByRole('button', { name: 'Request', exact: true }).click();
   assert.ok((await page.locator('.raw-response').innerText()).includes('DELETE'));
   await page.getByRole('button', { name: 'History', exact: true }).click();
-  assert.ok(await page.locator('.execution-row').count() >= 29);
+  assert.ok(await page.locator('.execution-row').count() >= 41);
   await page.locator('.execution-row').first().click();
   const exportEvent = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Export execution', exact: true }).click();
@@ -153,7 +170,7 @@ try {
   await page.getByText('No operation executed.', { exact: true }).waitFor();
   await page.getByLabel('Brain server', { exact: true }).selectOption('test');
   await page.locator('.result-content').waitFor();
-  for (const [nav, count] of [['Connections', 2], ['Rules', 7], ['Episodes', 9]]) {
+  for (const [nav, count] of [['Connections', 2], ['Rules', 7], ['Episodes', 10]]) {
     await page.getByRole('button', { name: nav, exact: true }).click();
     assert.equal(await page.locator('#operation-select option').count(), count);
   }
@@ -169,7 +186,7 @@ try {
     await page.screenshot({ path: `${output}/explorer-${width}.png`, fullPage: true });
   }
   assert.deepEqual(errors, []);
-  console.log('PASS: all 29 operations executed through browser controls; knowledge observe/publish/resolve/feedback/revoke, form editing, mutation/cancel guards, replay, learning, errors, request history, downloads, connection isolation and responsive layouts.');
+  console.log('PASS: all 41 operations executed through browser controls; knowledge observe/publish/resolve/feedback/revoke, form editing, mutation/cancel guards, replay, learning, errors, request history, downloads, connection isolation and responsive layouts.');
 } catch (error) {
   if (page) { await page.screenshot({ path: `${output}/explorer-failure.png`, fullPage: true }); console.error((await page.locator('body').innerText()).slice(-6000)); }
   throw error;

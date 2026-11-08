@@ -11,6 +11,32 @@ unknown neuron is refused): nothing in 0.2.0's public API, HTTP API or
 on-disk format changes.
 
 ### Added
+- Consult (`neurons.consult`, `ConsultBrain`): a host asks the brain before its own model. It covers:
+  - `recall`, a HIT or a MISS with a `learn_key`, and `learn`;
+  - `rank` and `feedback`;
+  - catalogues with exclusion rules (`declare`, `check`, `alternatives`; missing data is never allowed).
+
+  The core names no business. HTTP routes are under `/v1/brains/<name>/consult/...` with the brain token; catalogues
+  are declared through `/admin/consult/catalogues/<name>`, which `GET` reads and `DELETE` removes.
+- Consult learn policy, declared as data (`PUT`, `GET`, `DELETE /admin/consult/policy`):
+  - `never_labels`: questions on these topics are never learned or served;
+  - `refuse_answers_mentioning`: an answer naming a node of these kinds is refused, as `refused_by_policy` (422);
+    an answer holding letters the name matcher can't read (another script) is refused too;
+  - `refuse_answers_matching`: regular expressions an answer may never match;
+  - `check_answers`: a learned answer naming an item that the session's declarations exclude is not served.
+
+  Catalogue nodes carry `names`.
+- Evidence on learned answers. `ConsultBrain.outcome` and `POST .../consult/outcome` record each answer's served,
+  confirmed and wrong counts. An answer is withdrawn on a staff correction, on net wrongs, or on two wrongs within the
+  trust ladder's negative window. A conflicting event is 409 `conflict`. Every HIT carries `audit` (None, `sample` or
+  `required`). The audited wrong rate has a one-sided Clopper-Pearson bound (`neurons.stats`), and the policy's
+  `max_wrong_upper` gates on it.
+- Outcome events are stored one neuron per event (`consult:event:<digest>`). Events recorded by the first
+  unreleased draft (`consult:events:<digest>`, one neuron per question) are not read: retrying such an event counts it
+  again. No released version wrote them.
+- Domain packs (`neurons.pack`, `python -m neurons.pack check|plan|load|export`): a domain's declarations as one
+  JSON file, loaded through the admin API of a running brain. Ownership is recorded per pack. Changing or removing a
+  rule needs `--allow-rule-changes`. Exports carry declarations only, never what was learned.
 - Storage integrity: the errors `CorruptLogError` (a `json.JSONDecodeError` naming the log and `line N`) and
   `BrainLockedError` (a `RuntimeError` naming the directory). `open_brain` takes an exclusive, non-blocking lock on the
   sidecar `brain.lock`, held until `graph.log.close()`; the server and MCP CLIs exit 2 with one line on a held brain.
@@ -48,9 +74,9 @@ on-disk format changes.
 - `declare_constraint` takes the `constraint/v1` form (`docs/CONSTRAINT_CONTRACT.md`): `shape` (`path` with
   `expect` absent/present/all_in, `membership`, `compare`, `count`, `required`, `scope`, or 0.2.0's
   `path_hits_record`), `engine`, `owner` and `on_fail`, validated and stored, and any other field of a shape stored
-  as given. `path_hits_record` and `path`/`absent` are evaluated as before; the other kinds are stored and listed
-  with `enforced: False` and take part in no veto until a later release evaluates them. Redeclaring replaces the
-  whole rule, stale fields included.
+  as given. All seven constraint shapes (`path_hits_record`, `path`, `membership`, `compare`, `count`, `required`,
+  `scope`) are evaluated by the constraint engine; every constraint that is fully specified carries `enforced: true`.
+  Redeclaring replaces the whole rule, stale fields included.
 - `constraints(graph)` and `signals(graph)` are public (`neurons.__all__`). A constraint in the v1 form lists with
   every stored field plus `enforced`; a rule declared as 0.2.0 declared it keeps 0.2.0's listing shape (read
   `c.get("enforced", True)`).
@@ -67,7 +93,7 @@ on-disk format changes.
   kind only in case. Either one used to be stored and veto nothing, so a typo silently turned a constraint off.
 - `neurons.mcp.main` takes `prepare`, `prog` and `description` (all optional): `prepare(graph)` runs on a `--brain`
   directory before serving, so a use case can seed its knowledge, constraints and signals for agents without admin
-  tools (`python -m waiter_brain.mcp` does).
+  tools (`python -m examples.waiter_brain.brain_mcp` does).
 - A second `open_brain` of a directory that is already open, in another process or in the same one, now raises
   `BrainLockedError` instead of being let in. One writer per directory was already the documented rule; it is now
   enforced, so code that opened a directory twice without closing it first must close it.

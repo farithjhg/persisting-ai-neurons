@@ -13,7 +13,7 @@ override_resource {
 }
 
 override_resource {
-  target = module.brain["tutor"].aws_secretsmanager_secret.admin
+  target = module.brain["tutor"].aws_secretsmanager_secret.admin[0]
   values = { arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:neurons-prod/tutor/admin-token-BBBBBB" }
 }
 
@@ -23,7 +23,7 @@ override_resource {
 }
 
 override_resource {
-  target = module.brain["cafe"].aws_secretsmanager_secret.admin
+  target = module.brain["cafe"].aws_secretsmanager_secret.admin[0]
   values = { arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:neurons-prod/cafe/admin-token-DDDDDD" }
 }
 

@@ -9,7 +9,7 @@ output "public_subnet_ids" {
 }
 
 output "private_subnet_ids" {
-  description = "IDs of the two private subnets (empty when use_nat_gateway is false)."
+  description = "IDs of the two private subnets (empty unless use_nat_gateway or internal_alb)."
   value       = aws_subnet.private[*].id
 }
 

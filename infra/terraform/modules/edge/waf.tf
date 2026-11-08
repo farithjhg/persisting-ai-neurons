@@ -23,7 +23,16 @@ resource "aws_wafv2_web_acl" "this" {
     statement {
       rate_based_statement {
         limit              = var.waf_rate_limit
-        aggregate_key_type = "IP"
+        aggregate_key_type = local.tls ? "IP" : "FORWARDED_IP"
+
+        # Behind CloudFront the ALB sees CloudFront's addresses; X-Forwarded-For carries the viewer's.
+        dynamic "forwarded_ip_config" {
+          for_each = local.tls ? [] : [1]
+          content {
+            header_name       = "X-Forwarded-For"
+            fallback_behavior = "MATCH"
+          }
+        }
       }
     }
 

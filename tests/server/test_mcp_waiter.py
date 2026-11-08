@@ -17,10 +17,10 @@ from neurons import open_brain
 from neurons.episodes import EpisodeBrain
 from neurons.graph import FACT, LEARNED
 from neurons.mcp import LocalBackend, McpServer
-from waiter_brain import Waiter
-from waiter_brain.consolidation import ACCEPTED, REJECTED
-from waiter_brain.orchestrator import Orchestrator
-from waiter_brain.restaurant import (ALLERGEN_CONSTRAINT, KNOWLEDGE_VERSION, PAIRING_SIGNALS, RESTAURANT_ID,
+from examples.waiter_brain import Waiter
+from examples.waiter_brain.consolidation import ACCEPTED, REJECTED
+from examples.waiter_brain.orchestrator import Orchestrator
+from examples.waiter_brain.restaurant import (ALLERGEN_CONSTRAINT, KNOWLEDGE_VERSION, PAIRING_SIGNALS, RESTAURANT_ID,
                                      seed)
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -230,7 +230,7 @@ class WaiterMcpTest(unittest.TestCase):
 
     def test_mcp_json_serves_the_seeded_waiter_brain(self):
         server = json.loads((ROOT / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]["neurons"]
-        self.assertEqual(server["args"][:2], ["-m", "waiter_brain.mcp"])
+        self.assertEqual(server["args"][:2], ["-m", "examples.waiter_brain.brain_mcp"])
         self.assertIn("--brain", server["args"])
 
 
@@ -246,7 +246,7 @@ class WaiterMcpProcessTest(unittest.TestCase):
         msgs += [{"jsonrpc": "2.0", "id": i, "method": "tools/call", "params": {"name": n, "arguments": a}}
                  for i, (n, a) in enumerate(calls, 1)]
         env = dict(os.environ, PYTHONPATH=os.pathsep.join(filter(None, [str(ROOT), os.environ.get("PYTHONPATH")])))
-        proc = subprocess.run([sys.executable, "-m", "waiter_brain.mcp", "--brain", self.dir],
+        proc = subprocess.run([sys.executable, "-m", "examples.waiter_brain.brain_mcp", "--brain", self.dir],
                               input="".join(json.dumps(m) + "\n" for m in msgs), capture_output=True, text=True,
                               timeout=60, cwd=ROOT, env=env)
         self.assertEqual(proc.returncode, 0, proc.stderr)

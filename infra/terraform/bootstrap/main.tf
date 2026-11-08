@@ -12,7 +12,7 @@ locals {
 resource "aws_kms_key" "state" {
   description             = "${var.project} Terraform state"
   enable_key_rotation     = true
-  deletion_window_in_days = 30
+  deletion_window_in_days = var.force_destroy ? 7 : 30
 }
 
 resource "aws_kms_alias" "state" {
@@ -23,10 +23,9 @@ resource "aws_kms_alias" "state" {
 resource "aws_s3_bucket" "state" {
   bucket = local.bucket_name
 
-  # The state holds the brain tokens and the map of every resource: never destroy it with the stack.
-  lifecycle {
-    prevent_destroy = true
-  }
+  # The state holds the brain tokens and the map of every resource. A destroy fails while the bucket holds any state
+  # version, unless force_destroy is set: set it only for the final teardown, after the main stack is destroyed.
+  force_destroy = var.force_destroy
 }
 
 resource "aws_s3_bucket_versioning" "state" {

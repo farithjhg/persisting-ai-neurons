@@ -6,9 +6,9 @@ A constraint and a signal are FACT neurons, so they are curated data, logged, sn
   along any of its declared relation sequences, ends at a neuron that a record of the declared kind in the same
   episode mentions. The evaluator follows FACT synapses only: learned or episodic weights can never decide, add or
   lift a veto.
-- The other kinds of ``constraint/v1`` (docs/CONSTRAINT_CONTRACT.md: ``path`` with ``present`` or ``all_in``,
-  ``membership``, ``compare``, ``count``, ``required``, ``scope``) are declared, stored and listed with their fields,
-  but this engine does not evaluate them: ``constraints`` says so with ``enforced: False``.
+- All seven kinds of ``constraint/v1`` are evaluated (docs/CONSTRAINT_CONTRACT.md): ``path`` (absent, present,
+  all_in), ``path_hits_record``, ``membership``, ``compare``, ``count``, ``required``, and ``scope``.
+  ``constraints`` reports ``enforced: True`` for each fully-specified rule.
 - Both are named by their neuron id: ``"constraint:<name>"`` / ``"signal:<name>"``; the prefix is added when the id
   given lacks it. Declaring again under the same id replaces the rule.
 - A signal says what an outcome teaches. ``accepted`` and ``rejected`` reinforce ``suggestion.for -relation->
@@ -497,29 +497,31 @@ def _evaluate_rule(graph, c, item, records, episode):
 
 def violations(graph, item, records, episode=None):
     """Every constraint ``item`` breaks given an episode's ``records`` (dicts with ``kind`` and ``mentions``) and
-    optional ``episode`` state dict, in constraint id order, as ``{"constraint", "reason"}``. Reads facts and episode
-    records/context only; writes nothing. Only the enforced constraints take part."""
+    optional ``episode`` state dict, in constraint id order, as ``{"constraint", "reason", "on_fail"}``. Reads facts
+    and episode records/context only; writes nothing. Only the enforced constraints take part."""
     found = []
     enforced = _enforced(graph)
     if graph.node(item) is None:
         for c in enforced:
             if c["shape"] == "required" and c.get("ref", "").startswith("subject"):
-                found.append({"constraint": c["id"], "reason": f"{c['id']}: unknown neuron {item!r}"})
+                found.append({"constraint": c["id"], "reason": f"{c['id']}: unknown neuron {item!r}",
+                              "on_fail": c.get("on_fail", "refuse")})
         return found
     for c in enforced:
         reason = _evaluate_rule(graph, c, item, records, episode)
         if reason is not None:
-            found.append({"constraint": c["id"], "reason": reason})
+            found.append({"constraint": c["id"], "reason": reason, "on_fail": c.get("on_fail", "refuse")})
     return found
 
 
 class Vetoed(Exception):
     """A commitment a declared constraint forbids; nothing was written."""
 
-    def __init__(self, item, reason):
+    def __init__(self, item, reason, on_fail='refuse'):
         super().__init__(reason)
         self.item = item
         self.reason = reason
+        self.on_fail = on_fail
 
 
 class EpisodeClosed(Exception):
@@ -605,6 +607,18 @@ class EpisodeBrain:
     @staticmethod
     def _vetoes(found):
         return "; ".join(v["reason"] for v in found)
+
+    @staticmethod
+    def _on_fail_for(found, moment='suggest'):
+        """The on_fail action for ``moment`` from the first violation in ``found``; 'refuse' when absent."""
+        if not found:
+            return 'refuse'
+        value = found[0].get('on_fail', 'refuse')
+        if value is None:
+            return 'refuse'
+        if isinstance(value, dict):
+            return value.get(moment, 'refuse')
+        return value
 
     def _learned(self, candidate, for_item):
         """Sum of effective LEARNED weights of the declared signals' relations into ``candidate``, each distinct
@@ -740,7 +754,9 @@ class EpisodeBrain:
                     if c["status"] == "committed":
                         found = violations(self.graph, c["item"], records, episode=ep_state)
                         if found:
-                            conflicts.append({"commitment": c["id"], "item": c["item"], "reason": self._vetoes(found)})
+                            conflicts.append({"commitment": c["id"], "item": c["item"],
+                                              "reason": self._vetoes(found),
+                                              "on_fail": self._on_fail_for(found, 'recheck')})
             if kind == "declined" and p["pending_suggestion"] is not None:
                 changes.update(self._settled(p, p["pending_suggestion"], "rejected"))
             return self._write(n, idempotency_key, "record", {"record": rid, "conflicts": conflicts}, **changes)
@@ -789,7 +805,8 @@ class EpisodeBrain:
                     continue
                 found = violations(self.graph, item, p["records"], episode=p)
                 if found:
-                    vetoed.append({"item": item, "reason": self._vetoes(found)})
+                    vetoed.append({"item": item, "reason": self._vetoes(found),
+                                   "on_fail": self._on_fail_for(found, 'suggest')})
                     continue
                 learned = round(self._learned(item, for_item), 6)
                 ranked.append({"item": item, "prior": prior, "learned": learned, "score": round(prior + learned, 6)})
@@ -823,7 +840,8 @@ class EpisodeBrain:
             prospective = dict(p, commitments=p["commitments"] + [{"item": item, "qty": qty, "status": "committed"}])
             found = violations(self.graph, item, p["records"], episode=prospective)
             if found:
-                raise Vetoed(item, self._vetoes(found))
+                on_fail_action = self._on_fail_for(found, 'act')
+                raise Vetoed(item, self._vetoes(found), on_fail=on_fail_action)
             changes = {}
             pending = p["pending_suggestion"]
             accepts = pending is not None and next(s for s in p["suggestions"] if s["id"] == pending)["item"] == item

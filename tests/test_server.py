@@ -4,7 +4,7 @@ import unittest
 import urllib.error
 import urllib.request
 
-from waiter_brain.server import serve
+from examples.waiter_brain.server import serve
 
 from helpers import memory_waiter
 

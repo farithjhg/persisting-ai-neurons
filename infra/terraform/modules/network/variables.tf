@@ -14,7 +14,7 @@ variable "use_nat_gateway" {
 }
 
 variable "internal_alb" {
-  description = "Place the load balancer in the private subnets (needs use_nat_gateway)."
+  description = "Place the load balancer in the private subnets (created for it when use_nat_gateway is false)."
   type        = bool
   default     = false
 }
@@ -22,6 +22,12 @@ variable "internal_alb" {
 variable "container_port" {
   description = "Port the server listens on in the tasks."
   type        = number
+}
+
+variable "cloudfront_origin" {
+  description = "The load balancer is a CloudFront VPC origin: admit only CloudFront's origin-facing prefix list on 80, instead of allowed_ingress_cidrs."
+  type        = bool
+  default     = false
 }
 
 variable "allowed_ingress_cidrs" {

@@ -76,9 +76,15 @@ class TwoTokensTest(AdminAuthTest):
                     self.assertError(self.srv.call(method, path, body=body, token=token), 401, "unauthorized")
 
     def test_episode_routes_and_health_refuse_the_admin_token(self):
-        for method, path, body in BRAIN_ROUTES:
+        non_health = [(m, p, b) for m, p, b in BRAIN_ROUTES if p != "/v1/health"]
+        for method, path, body in non_health:
             with self.subTest(route=f"{method} {path}"):
                 self.assertError(self.srv.call(method, path, body=body, token=ADMIN), 401, "unauthorized")
+
+    def test_health_is_open_to_any_token_including_admin(self):
+        # Health bypasses auth; even the admin token (or no token) gets 200.
+        self.assertEqual(self.srv.call("GET", "/v1/health", token=ADMIN)[:2], (200, {"ok": True}))
+        self.assertEqual(self.srv.call("GET", "/v1/health", token=None)[:2], (200, {"ok": True}))
 
     def test_the_right_token_of_the_two_serves(self):
         s, p, _ = self.srv.call("GET", f"{A}/facts?type=drink", token=ADMIN)

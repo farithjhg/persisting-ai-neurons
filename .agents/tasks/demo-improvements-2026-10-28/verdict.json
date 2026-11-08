@@ -1,0 +1,4 @@
+{
+  "verdict": "APPROVED",
+  "note": "All four review issues were fixed in commit 4777fa2 (the convergence-fixer's uncommitted changes, committed by the orchestrator after the step hit a usage limit). Verified: (1) POST /api/config preserves the stored LLM key when the field is blank and the frontend omits the key from the payload when empty; (2) GET /api/brain/constraints returns live brain constraints, not DEMO_SEED; (3) the seed handler surfaces partial-failure errors via result.errors; (4) renderBrainState has a catch-all group for custom fact types. Server verified booting without MongoDB (graceful 503s) and serving the template route on a clean port."
+}
