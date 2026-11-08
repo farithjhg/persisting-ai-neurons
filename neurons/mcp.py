@@ -928,8 +928,12 @@ class McpServer:
                 out.flush()
 
 
-def main(argv=None):
-    parser = argparse.ArgumentParser(prog="python -m neurons.mcp", description=(__doc__ or "").split("\n\n")[0])
+def main(argv=None, prepare=None, prog="python -m neurons.mcp", description=None):
+    """Run the stdio server. ``prepare(graph)``, when given, runs on a ``--brain`` directory after it is opened and
+    before the first message is read: a use case seeds its curated knowledge, constraints and signals there, so an
+    agent without admin tools still gets a brain it can suggest from and learn in. It never runs with ``--url``,
+    whose brain lives in the server."""
+    parser = argparse.ArgumentParser(prog=prog, description=description or (__doc__ or "").split("\n\n")[0])
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--brain", help="local brain directory to open directly")
     group.add_argument("--url", help="base URL of a running neurons.server (e.g. http://127.0.0.1:8000)")
@@ -945,6 +949,8 @@ def main(argv=None):
             print(error, file=sys.stderr, flush=True)
             raise SystemExit(2) from None
         try:
+            if prepare is not None:
+                prepare(graph)
             server = McpServer(LocalBackend(graph, name=name), enable_admin=args.enable_admin)
             server.serve_stdio()
         finally:

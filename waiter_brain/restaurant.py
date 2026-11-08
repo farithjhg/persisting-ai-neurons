@@ -4,13 +4,23 @@ never learned from conversations."""
 
 import secrets
 
+from neurons.episodes import declare_constraint, declare_signal
+
+from .consolidation import ACCEPTED, REJECTED
 from .graph import FACT
 
 RESTAURANT_ID = "restaurant:main"
 
 # Bump when the curated knowledge changes shape, and add an upgrade step below:
 # brains already on disk were seeded with an older version.
-KNOWLEDGE_VERSION = 3
+KNOWLEDGE_VERSION = 4
+
+# The same guard and the same lessons, declared for the episode API (HTTP, MCP, TypeScript), which knows nothing about
+# restaurants: an agent that records an "allergy" mentioning allergen neurons gets the same vetoes the waiter applies,
+# and a pairing it suggests and gets accepted or rejected teaches what the waiter's own consolidation would.
+ALLERGY_RECORD = "allergy"
+ALLERGEN_CONSTRAINT = "constraint:allergens"
+PAIRING_SIGNALS = {"signal:pairing-accepted": ("accepted", ACCEPTED), "signal:pairing-rejected": ("rejected", REJECTED)}
 
 TABLES = range(1, 13)  # each table has a QR code holding an unguessable token
 
@@ -134,7 +144,17 @@ def seed(graph):
             if i:
                 graph.add_edge(f"stage:{STAGES[i - 1][0]}", "next", f"stage:{stage}", FACT)
         _seed_tables(graph)
+        _declare_episode_rules(graph)
     return True
+
+
+def _declare_episode_rules(graph):
+    """FACT-layer rules for the episode API: the allergen guard of ``safety.allergens_of`` and the pairing lessons
+    of ``consolidation``. Redeclaring replaces them, so this is idempotent."""
+    declare_constraint(graph, ALLERGEN_CONSTRAINT, paths=[["contains", "has_allergen"], ["has_allergen"]],
+                       record=ALLERGY_RECORD, owner="usecase:waiter", on_fail="refuse")
+    for sid, (on, delta) in PAIRING_SIGNALS.items():
+        declare_signal(graph, sid, on, "pairs_with", delta)
 
 
 def _seed_tables(graph):
@@ -202,5 +222,7 @@ def _upgrade(graph, version):
             graph.add_edge("stage:ALLERGIES", "next", "stage:DRINKS", FACT)
         if version < 3:  # v3: tables with QR codes
             _seed_tables(graph)
+        if version < 4:  # v4: the allergen guard and pairing lessons, declared for the episode API
+            _declare_episode_rules(graph)
         graph.set_props(RESTAURANT_ID, version=KNOWLEDGE_VERSION)
     return True

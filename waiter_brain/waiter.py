@@ -73,6 +73,8 @@ class Waiter:
             # A persistent counter: counting visits would reuse numbers once old visits are archived.
             r = self.g.node(RESTAURANT_ID).props
             n = r.get("visits_opened", max([int(v.id.split(":")[1]) for v in self.g.find(type="visit")] or [0])) + 1
+            while self.g.node(f"visit:{n:04d}") is not None:  # an episode opened through the API can hold the id
+                n += 1
             self.g.set_props(RESTAURANT_ID, visits_opened=n)
             vid = f"visit:{n:04d}"
             self.g.add_node(vid, "visit", EPISODIC, table=mask(str(table)), stage="GREETING",
