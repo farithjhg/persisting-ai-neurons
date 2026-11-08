@@ -1,0 +1,481 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How the Brain works</title>
+<style>
+  :root { --bg: #0e1320; --ink: #e9eef8; --mute: #8b95ab; --blue: #5ab0ff; --pink: #ff8fb8; --gold: #ffd36e;
+          --green: #3ecf8e; --red: #ff6b6b; --violet: #b48cff; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: radial-gradient(ellipse at 50% 30%, #18213a 0%, var(--bg) 70%); color: var(--ink);
+         font: 15px/1.45 system-ui, "Segoe UI", sans-serif; min-height: 100vh; }
+  header { display: flex; align-items: center; gap: 14px; padding: 14px 22px; flex-wrap: wrap; }
+  h1 { margin: 0; font-size: 20px; font-weight: 650; }
+  h1 span { color: var(--pink); }
+  .bar { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; }
+  button { background: #1d2740; color: var(--ink); border: 1px solid #304066; border-radius: 999px; padding: 7px 14px;
+           cursor: pointer; font: inherit; font-size: 14px; }
+  button:hover { background: #26345a; }
+  button.primary { background: linear-gradient(135deg, #ff7aa8, #8a6bff); border: 0; }
+  button:disabled { opacity: .45; cursor: default; }
+  svg { display: block; width: 100%; max-height: calc(100vh - 150px); }
+  footer { display: flex; gap: 18px; align-items: center; padding: 6px 22px 16px; flex-wrap: wrap; }
+  #say { flex: 1; min-width: 280px; font-size: 18px; min-height: 28px; transition: opacity .25s; }
+  .stat { background: #18213a; border: 1px solid #2a3758; border-radius: 10px; padding: 6px 12px; font-size: 13px; color: var(--mute); }
+  .stat b { color: var(--ink); font-size: 17px; margin-left: 6px; }
+
+  .card rect.box { fill: #182038; stroke: #34446c; stroke-width: 1.5; transition: stroke .3s, fill .3s; }
+  .card text.t { fill: var(--ink); font-size: 16px; font-weight: 650; text-anchor: middle; }
+  .card text.s { fill: var(--mute); font-size: 12px; text-anchor: middle; }
+  .card.on rect.box { stroke: var(--blue); fill: #1c2c50; }
+  .card.ok rect.box { stroke: var(--green); fill: #15302a; }
+  .card.bad rect.box { stroke: var(--red); fill: #331c25; }
+  .link { fill: none; stroke: #2f3c60; stroke-width: 2.5; }
+  .link.learn { stroke: var(--violet); stroke-dasharray: 7 6; opacity: .55; }
+  .link-label { fill: var(--mute); font-size: 12px; }
+
+  .brain-outline circle { fill: none; stroke: var(--pink); stroke-width: 7; }
+  .brain-fill circle { fill: #2a1c33; }
+  .brain-folds path { fill: none; stroke: var(--pink); stroke-width: 2.2; opacity: .28; stroke-linecap: round; }
+  #brain { transition: opacity .6s; }
+  #brain.asleep { opacity: .18; }
+  #brain.puzzled .brain-outline circle { stroke: var(--red); }
+
+  .syn line { stroke: var(--blue); stroke-linecap: round; opacity: .45; transition: stroke-width .6s, opacity .3s; }
+  .syn.fact line { stroke: #a9b3c9; }
+  .syn.rule line { stroke: var(--red); stroke-dasharray: 6 5; }
+  .syn text { fill: var(--mute); font-size: 11px; text-anchor: middle; paint-order: stroke; stroke: #2a1c33; stroke-width: 4px; }
+  .syn.on line { opacity: 1; filter: url(#glow); }
+  .syn.on text { fill: var(--ink); }
+  .syn.on line:not([stroke-dasharray]) { stroke-dasharray: 10 6; animation: flow .6s linear infinite; }
+  @keyframes flow { to { stroke-dashoffset: -16; } }
+  .syn.rule.on line { stroke-dasharray: 6 5; animation: none; }
+
+  .neuron circle.core { fill: var(--gold); stroke: #fff6; stroke-width: 2; transition: fill .3s, r .3s; }
+  .neuron circle.halo { fill: var(--gold); opacity: 0; transition: opacity .3s; }
+  .neuron text { fill: var(--ink); font-size: 12px; text-anchor: middle; paint-order: stroke; stroke: #2a1c33; stroke-width: 4px; }
+  .neuron.on circle.core { fill: #fff; }
+  .neuron.on circle.halo { opacity: .35; }
+  .neuron.scan circle.halo { opacity: .25; }
+  .neuron.blocked circle.core { fill: var(--red); }
+  .neuron.new { animation: grow .9s ease-out; }
+  @keyframes grow { from { transform: scale(0); } 70% { transform: scale(1.3); } to { transform: scale(1); } }
+  .neuron, .syn { transform-box: fill-box; transform-origin: center; }
+  .hidden { display: none; }
+
+  #shield path { fill: #1d2a1f; stroke: var(--green); stroke-width: 2.5; transition: fill .3s, stroke .3s; }
+  #shield.bad path { fill: #3a1d24; stroke: var(--red); }
+  #shield text { fill: var(--ink); font-size: 12px; font-weight: 650; text-anchor: middle; }
+  .cyl ellipse, .cyl path { fill: #182038; stroke: #34446c; stroke-width: 1.5; transition: stroke .3s; }
+  .cyl.on ellipse, .cyl.on path { stroke: var(--blue); }
+  .cyl text { fill: var(--ink); font-size: 12px; text-anchor: middle; }
+  #disk.on rect.box { stroke: var(--violet); fill: #241b3c; }
+  .bubble rect { fill: #fff; }
+  .bubble text { fill: #111827; font-size: 14px; font-weight: 550; }
+  .bubble { transition: opacity .3s; }
+  #pkt { fill: #fff; filter: url(#glow); }
+  .note { margin: 4px 0 10px; font-size: 13px; color: var(--mute); }
+  .note code { color: var(--ink); }
+</style>
+</head>
+<body>
+<header>
+  <h1>How the <span>Brain</span> works</h1>
+  <p class="note">An animated illustration, not a demo: nothing here runs the Brain, calls a model or writes to disk.
+    The real persistence is shown by <code>demo.py</code> (five nights of service with restarts) and checked by the test suite.</p>
+  <div class="bar">
+    <button class="primary" data-run="all">Play the whole story</button>
+    <button data-run="hit">1. It knows</button>
+    <button data-run="miss">2. It doesn't know (and learns)</button>
+    <button data-run="rule">3. A rule says no</button>
+    <button data-run="restart">4. Restart: nothing is lost</button>
+    <button data-run="reset">Reset</button>
+  </div>
+</header>
+
+<svg id="svg" viewBox="0 0 1220 690" role="img" aria-label="A brain made of neurons and synapses in front of an LLM">
+  <defs>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="4" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0,0L10,5L0,10z" fill="#3d4c76"/>
+    </marker>
+    <marker id="arrv" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0,0L10,5L0,10z" fill="#b48cff"/>
+    </marker>
+  </defs>
+
+  <!-- links between components -->
+  <g id="links">
+    <path class="link" d="M130,345 L178,345" marker-end="url(#arr)"/>
+    <path class="link" d="M362,345 L392,330" marker-end="url(#arr)"/>
+    <path class="link" d="M800,235 L918,190" marker-end="url(#arr)"/>
+    <text class="link-label" x="830" y="196">knows</text>
+    <path class="link" d="M790,390 L918,470" marker-end="url(#arr)"/>
+    <text class="link-label" x="800" y="452">doesn't know</text>
+    <path class="link" d="M1040,432 L1040,232" marker-end="url(#arr)"/>
+    <path class="link" d="M960,550 L930,600 M1040,550 L1040,598 M1120,550 L1150,600"/>
+    <path class="link learn" d="M920,520 C840,600 760,560 735,455" marker-end="url(#arrv)"/>
+    <text class="link-label" x="790" y="600" fill="#b48cff">remembers the answer</text>
+    <path class="link" d="M600,515 L600,585" marker-end="url(#arr)"/>
+  </g>
+
+  <!-- user -->
+  <g id="user">
+    <circle cx="88" cy="300" r="20" fill="none" stroke="#e9eef8" stroke-width="3"/>
+    <path d="M52,385 C52,340 124,340 124,385" fill="none" stroke="#e9eef8" stroke-width="3"/>
+    <text x="88" y="410" fill="#e9eef8" font-size="15" text-anchor="middle" font-weight="650">Customer</text>
+  </g>
+
+  <g id="cards"></g>
+
+  <!-- the brain -->
+  <g id="brain">
+    <g class="brain-outline">
+      <circle cx="505" cy="265" r="110"/><circle cx="600" cy="215" r="115"/><circle cx="700" cy="255" r="110"/>
+      <circle cx="555" cy="355" r="105"/><circle cx="665" cy="350" r="100"/><circle cx="745" cy="335" r="65"/>
+      <circle cx="725" cy="420" r="52"/>
+    </g>
+    <g class="brain-fill">
+      <circle cx="505" cy="265" r="110"/><circle cx="600" cy="215" r="115"/><circle cx="700" cy="255" r="110"/>
+      <circle cx="555" cy="355" r="105"/><circle cx="665" cy="350" r="100"/><circle cx="745" cy="335" r="65"/>
+      <circle cx="725" cy="420" r="52"/>
+    </g>
+    <path d="M640,450 C650,480 655,500 650,520 L680,520 C685,495 690,470 690,450 Z" fill="#2a1c33" stroke="#ff8fb8" stroke-width="5"/>
+    <g class="brain-folds">
+      <path d="M430,230 C470,200 500,250 540,215 S600,170 640,200"/>
+      <path d="M470,300 C510,280 530,320 575,295 S640,270 690,300 S750,285 790,305"/>
+      <path d="M450,370 C490,350 520,390 560,365 S620,345 650,380"/>
+      <path d="M600,120 C590,160 620,180 600,215"/>
+      <path d="M690,170 C670,200 700,225 680,255"/>
+      <path d="M700,410 C720,400 740,420 760,410"/>
+    </g>
+    <g id="syns"></g>
+    <g id="neurons"></g>
+  </g>
+
+  <g id="shield" transform="translate(410,120)">
+    <path d="M0,-32 L42,-20 L42,5 C42,25 22,37 0,44 C-22,37 -42,25 -42,5 L-42,-20 Z"/>
+    <text y="2">Rules</text>
+    <text y="18" font-size="10" font-weight="400" fill="#8b95ab">always win</text>
+  </g>
+
+  <g id="cyls"></g>
+
+  <g id="qBubble" class="bubble" opacity="0">
+    <rect x="20" y="190" rx="12" width="310" height="44"/>
+    <path d="M70,234 L84,252 L96,234 Z" fill="#fff"/>
+    <text id="qText" x="36" y="218"></text>
+  </g>
+  <g id="aBubble" class="bubble" opacity="0">
+    <rect x="895" y="60" rx="12" width="300" height="52"/>
+    <path d="M1030,112 L1040,128 L1052,112 Z" fill="#fff"/>
+    <text id="aText" x="911" y="83"></text>
+    <text id="aSub" x="911" y="102" font-size="11" font-weight="400" fill="#4b5563"></text>
+  </g>
+
+  <circle id="pkt" r="9" cx="-50" cy="-50"/>
+</svg>
+
+<footer>
+  <div id="say">Pick a scenario above, or play the whole story.</div>
+  <div class="stat">Answered by the Brain<b id="nBrain">0</b></div>
+  <div class="stat">LLM calls<b id="nLLM">0</b></div>
+</footer>
+
+<script>
+(() => {
+  "use strict";
+  const NS = "http://www.w3.org/2000/svg";
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, attrs, parent, text) => {
+    const n = document.createElementNS(NS, tag);
+    for (const k in attrs) n.setAttribute(k, attrs[k]);
+    if (text != null) n.textContent = text;
+    parent.appendChild(n);
+    return n;
+  };
+
+  // --------------------------------------------------------------- components
+  const cards = {};
+  function card(id, x, y, w, h, title, sub, parent = $("cards")) {
+    const g = el("g", { class: "card", id }, parent);
+    el("rect", { class: "box", x: x - w / 2, y: y - h / 2, width: w, height: h, rx: 14 }, g);
+    el("text", { class: "t", x, y: y - 4 }, g, title);
+    el("text", { class: "s", x, y: y + 16 }, g, sub);
+    cards[id] = g;
+  }
+  card("support", 270, 345, 180, 84, "Support System", "your app / chatbot");
+  card("answer", 1040, 190, 200, 76, "Answer", "back to the customer");
+  card("llm", 1040, 490, 200, 84, "LLM", "slow, costs money");
+  card("disk", 600, 615, 300, 64, "Saved on disk", "events.jsonl (log) + snapshot.json");
+
+  const cylinders = {};
+  for (const [id, x, label] of [["mem", 925, "Memory"], ["rag", 1040, "RAG"], ["db", 1155, "Business DB"]]) {
+    const g = el("g", { class: "cyl" }, $("cyls"));
+    el("path", { d: `M${x - 45},610 L${x - 45},655 A45,12 0 0 0 ${x + 45},655 L${x + 45},610` }, g);
+    el("ellipse", { cx: x, cy: 610, rx: 45, ry: 12 }, g);
+    el("text", { x, y: 642 }, g, label);
+    cylinders[id] = g;
+  }
+
+  // --------------------------------------------------------- neurons & synapses
+  const NEURONS = {
+    pancakes: [505, 245, "Pancakes"], coffee: [655, 190, "Coffee"], juice: [740, 285, "Orange juice"],
+    fruit: [610, 300, "Fruit bowl"], gluten: [500, 360, "Gluten"], celiac: [660, 390, "Celiac customer"],
+    vegan: [545, 150, "Vegan bowl"],
+  };
+  // [a, b, kind, label, weight]   kind: learned | fact | rule
+  const SYNAPSES = [
+    ["pancakes", "coffee", "learned", "goes with", 0.8], ["pancakes", "juice", "learned", "goes with", 0.4],
+    ["fruit", "coffee", "learned", "goes with", 0.5], ["pancakes", "gluten", "fact", "contains", 1],
+    ["celiac", "gluten", "rule", "must avoid", 1], ["vegan", "coffee", "learned", "goes with", 0.3],
+  ];
+  const neurons = {}, syns = {};
+  for (const [a, b, kind, label, w] of SYNAPSES) {
+    const [x1, y1] = NEURONS[a], [x2, y2] = NEURONS[b];
+    const g = el("g", { class: "syn " + kind }, $("syns"));
+    const line = el("line", { x1, y1, x2, y2 }, g);
+    const t = el("text", { x: (x1 + x2) / 2, y: (y1 + y2) / 2 - 6 }, g);
+    syns[a + "-" + b] = { g, line, t, kind, label, w0: w, w };
+  }
+  for (const [id, [x, y, label]] of Object.entries(NEURONS)) {
+    const g = el("g", { class: "neuron" }, $("neurons"));
+    el("circle", { class: "halo", cx: x, cy: y, r: 26 }, g);
+    el("circle", { class: "core", cx: x, cy: y, r: 11 }, g);
+    el("text", { x, y: y + 28 }, g, label);
+    neurons[id] = g;
+  }
+  function drawSyn(s) {
+    s.line.setAttribute("stroke-width", s.kind === "learned" ? 1.5 + s.w * 6 : 3);
+    s.t.textContent = s.kind === "learned" ? `${s.label} ${s.w.toFixed(1)}` : s.label;
+  }
+
+  // ------------------------------------------------------------------- state
+  const st = { learned: false, nBrain: 0, nLLM: 0 };
+  function reset() {
+    st.learned = false; st.nBrain = 0; st.nLLM = 0;
+    for (const s of Object.values(syns)) { s.w = s.w0; drawSyn(s); }
+    calm();
+    neurons.vegan.classList.add("hidden");
+    syns["vegan-coffee"].g.classList.add("hidden");
+    $("brain").classList.remove("asleep");
+    counters();
+    say("Pick a scenario above, or play the whole story.");
+  }
+  function calm() {
+    document.querySelectorAll(".on,.ok,.bad,.scan,.blocked,.puzzled").forEach((n) => n.classList.remove("on", "ok", "bad", "scan", "blocked", "puzzled"));
+    $("qBubble").setAttribute("opacity", 0);
+    $("aBubble").setAttribute("opacity", 0);
+    $("pkt").setAttribute("cx", -50);
+  }
+  const counters = () => { $("nBrain").textContent = st.nBrain; $("nLLM").textContent = st.nLLM; };
+  const say = (text) => { $("say").textContent = text; };
+
+  // ---------------------------------------------------------------- animation
+  class Stop extends Error {}
+  let token = 0;
+  const alive = (t) => { if (t !== token) throw new Stop(); };
+  const wait = (t, ms) => new Promise((r) => setTimeout(r, ms)).then(() => alive(t));
+
+  function move(t, pts, ms = 900) {
+    const segs = [];
+    let total = 0;
+    for (let i = 1; i < pts.length; i++) {
+      const len = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+      segs.push([pts[i - 1], pts[i], len]);
+      total += len;
+    }
+    const pkt = $("pkt");
+    return new Promise((resolve, reject) => {
+      const t0 = performance.now();
+      const frame = (now) => {
+        if (t !== token) return reject(new Stop());
+        let d = Math.min(1, (now - t0) / ms) * total;
+        for (const [a, b, len] of segs) {
+          if (d <= len || b === segs.at(-1)[1]) {
+            const f = len ? Math.min(1, d / len) : 1;
+            pkt.setAttribute("cx", a[0] + (b[0] - a[0]) * f);
+            pkt.setAttribute("cy", a[1] + (b[1] - a[1]) * f);
+            break;
+          }
+          d -= len;
+        }
+        if (now - t0 < ms) requestAnimationFrame(frame); else resolve();
+      };
+      requestAnimationFrame(frame);
+    });
+  }
+
+  function bubble(id, text, sub) {
+    $(id === "q" ? "qText" : "aText").textContent = text;
+    if (sub != null) $("aSub").textContent = sub;
+    $(id + "Bubble").setAttribute("opacity", 1);
+  }
+
+  async function scan(t) {
+    const ids = Object.keys(neurons).filter((id) => !neurons[id].classList.contains("hidden"));
+    for (const id of ids) { neurons[id].classList.add("scan"); await wait(t, 90); }
+    await wait(t, 250);
+    ids.forEach((id) => neurons[id].classList.remove("scan"));
+  }
+
+  const P = {
+    toSupport: [[120, 345], [190, 345]],
+    toBrain: [[350, 345], [420, 320], [505, 260]],
+    brainToAnswer: [[655, 190], [800, 235], [940, 190]],
+    brainToLLM: [[600, 300], [790, 390], [940, 480]],
+    llmToAnswer: [[1040, 450], [1040, 225]],
+    learn: [[920, 520], [840, 590], [760, 540], [735, 455], [545, 150]],
+    diskToBrain: [[600, 585], [600, 515], [600, 300]],
+    brainToDisk: [[600, 300], [600, 515], [600, 590]],
+  };
+
+  // save() and restart() only animate: the state stays in this page's memory. The Brain's real write-ahead log and
+  // snapshot are neurons/store.py; demo.py and the tests restart a real process.
+  async function save(t) {
+    await move(t, P.brainToDisk, 700);
+    cards.disk.classList.add("on");
+    await wait(t, 700);
+    cards.disk.classList.remove("on");
+  }
+
+  // --------------------------------------------------------------- scenarios
+  async function ask(t, question) {
+    calm();
+    bubble("q", question);
+    say("A customer asks a question.");
+    await move(t, P.toSupport, 500);
+    cards.support.classList.add("on");
+    say("The app asks the Brain first, before spending an LLM call.");
+    await move(t, P.toBrain, 800);
+    say("The Brain looks through its neurons...");
+    await scan(t);
+  }
+
+  async function hit(t) {
+    await ask(t, "What goes well with pancakes?");
+    neurons.pancakes.classList.add("on");
+    neurons.coffee.classList.add("on");
+    syns["pancakes-coffee"].g.classList.add("on");
+    say("Found it: Pancakes is connected to Coffee by a strong synapse (0.8).");
+    await wait(t, 2200);
+    await move(t, P.brainToAnswer, 800);
+    cards.answer.classList.add("ok");
+    bubble("a", "Try it with a coffee!", "from the Brain: instant, free, 0 LLM calls");
+    st.nBrain++; counters();
+    say("Answered by the Brain: instant, free, and the same answer every time.");
+    await wait(t, 2400);
+    const s = syns["pancakes-coffee"];
+    say("The customer says yes, so that synapse gets a bit stronger. That is learning.");
+    s.w = Math.min(1, s.w + 0.1); drawSyn(s);
+    await wait(t, 1600);
+    await save(t);
+    say("Every change is written to the log on disk first, so it is never lost.");
+    await wait(t, 2000);
+  }
+
+  async function miss(t) {
+    if (st.learned) return again(t);
+    await ask(t, "Do you have a vegan option?");
+    $("brain").classList.add("puzzled");
+    say("No neuron for \"vegan\": the Brain doesn't know, and it won't make something up.");
+    await wait(t, 2200);
+    $("brain").classList.remove("puzzled");
+    await move(t, P.brainToLLM, 800);
+    cards.llm.classList.add("on");
+    Object.values(cylinders).forEach((c) => c.classList.add("on"));
+    st.nLLM++; counters();
+    say("Only now does the app call the LLM, with RAG and the business data, as it does today.");
+    await wait(t, 2200);
+    await move(t, P.llmToAnswer, 700);
+    cards.answer.classList.add("ok");
+    bubble("a", "Yes: the Vegan bowl.", "from the LLM: slower, 1 paid call");
+    await wait(t, 1800);
+    say("The answer goes back into the Brain: a new neuron and a new synapse grow.");
+    await move(t, P.learn, 1400);
+    neurons.vegan.classList.remove("hidden");
+    neurons.vegan.classList.add("new", "on");
+    syns["vegan-coffee"].g.classList.remove("hidden");
+    syns["vegan-coffee"].g.classList.add("on");
+    st.learned = true;
+    await wait(t, 2000);
+    neurons.vegan.classList.remove("new");
+    await save(t);
+    await wait(t, 600);
+    await again(t);
+  }
+
+  async function again(t) {
+    await ask(t, "Do you have a vegan option?");
+    neurons.vegan.classList.add("on");
+    say("Next time, same question: now the Brain knows it.");
+    await wait(t, 1800);
+    await move(t, P.brainToAnswer, 800);
+    cards.answer.classList.add("ok");
+    bubble("a", "Yes: the Vegan bowl.", "from the Brain: 0 LLM calls this time");
+    st.nBrain++; counters();
+    say("The more it is used, the fewer LLM calls you pay for.");
+    await wait(t, 2600);
+  }
+
+  async function rule(t) {
+    await ask(t, "I'm celiac. Can I have pancakes?");
+    neurons.celiac.classList.add("on");
+    neurons.gluten.classList.add("on");
+    syns["celiac-gluten"].g.classList.add("on");
+    say("Rule: a celiac customer must avoid gluten.");
+    await wait(t, 2000);
+    neurons.pancakes.classList.add("on");
+    syns["pancakes-gluten"].g.classList.add("on");
+    say("Fact: pancakes contain gluten.");
+    await wait(t, 1800);
+    $("shield").classList.add("bad");
+    neurons.pancakes.classList.add("blocked");
+    say("So pancakes are blocked, even though the Brain knows people love them. Rules always win, the LLM can't override them.");
+    await wait(t, 3000);
+    neurons.fruit.classList.add("on");
+    await move(t, P.brainToAnswer, 800);
+    cards.answer.classList.add("ok");
+    bubble("a", "Not pancakes. Try the Fruit bowl!", "rule enforced: no gluten for celiacs");
+    st.nBrain++; counters();
+    await wait(t, 2600);
+  }
+
+  async function restart(t) {
+    calm();
+    say("The server restarts (deploy, crash, power cut...).");
+    $("brain").classList.add("asleep");
+    await wait(t, 1800);
+    cards.disk.classList.add("on");
+    say("On start-up it loads the snapshot and replays the log...");
+    await move(t, P.diskToBrain, 1200);
+    $("brain").classList.remove("asleep");
+    cards.disk.classList.remove("on");
+    await scan(t);
+    say(st.learned ? "...and everything is back: every fact, rule and lesson learned, including the vegan bowl." : "...and everything is back: every fact, rule and lesson learned.");
+    await wait(t, 2800);
+  }
+
+  async function all(t) {
+    await hit(t); await miss(t); await rule(t); await restart(t);
+    calm();
+    say("That's it: a memory in front of the LLM that learns, follows the rules, and never forgets.");
+  }
+
+  const RUN = { hit, miss, rule, restart, all };
+  document.querySelectorAll("[data-run]").forEach((b) => b.addEventListener("click", async () => {
+    const name = b.dataset.run;
+    const t = ++token;
+    if (name === "reset") return reset();
+    if (name === "all") reset();
+    try { await RUN[name](t); } catch (e) { if (!(e instanceof Stop)) throw e; }
+  }));
+
+  reset();
+})();
+</script>
+</body>
+</html>
