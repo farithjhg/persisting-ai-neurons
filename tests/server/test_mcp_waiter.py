@@ -19,6 +19,7 @@ from neurons.graph import FACT, LEARNED
 from neurons.mcp import LocalBackend, McpServer
 from waiter_brain import Waiter
 from waiter_brain.consolidation import ACCEPTED, REJECTED
+from waiter_brain.orchestrator import Orchestrator
 from waiter_brain.restaurant import (ALLERGEN_CONSTRAINT, KNOWLEDGE_VERSION, PAIRING_SIGNALS, RESTAURANT_ID,
                                      seed)
 
@@ -184,6 +185,53 @@ class WaiterMcpTest(unittest.TestCase):
         self.assertNotIn(third, (first, vid))
         waiter.handle(vid, "No allergies, thanks")  # the waiter's own visit still works
         self.assertEqual(api.episode(first)["status"], "open")
+
+    def test_an_archived_visit_keeps_its_id_and_its_erase_never_touches_an_api_episode(self):
+        waiter = Waiter(self.g)
+        orch = Orchestrator(waiter)
+        vid = waiter.open_visit(5).visit_id
+        waiter.abandon_visit(vid)
+        orch.store_away(vid)
+        self.assertIsNone(self.g.node(vid))
+        ep = self.call("brain_open_episode", {"kind": "visit"})["id"]
+        self.assertNotEqual(ep, vid)  # the stored-away visit's id is not issued again
+        self.assertTrue(orch.recall(vid))
+        self.assertEqual(self.g.node(vid).type, "visit")
+        self.call("brain_close_episode", {"episode": ep, "outcome": "paid"})
+        with self.assertRaises(KeyError):
+            orch.forget_visit(ep)  # an API episode is not the waiter's to erase
+        self.assertEqual(self.g.node(ep).type, "episode")
+
+    def test_the_waiter_never_reissues_an_api_episode_id_even_once_the_episode_is_erased(self):
+        ep = self.call("brain_open_episode", {"kind": "visit"})["id"]
+        self.g.delete_node(ep, cascade=True)  # erased, e.g. by an admin
+        self.assertNotEqual(Waiter(self.g).open_visit(1).visit_id, ep)
+
+    def test_seed_reserves_the_ids_a_waiter_already_issued(self):
+        self.g.set_props(RESTAURANT_ID, visits_opened=7)  # a brain whose visits were issued before the shared counter
+        seed(self.g)
+        self.assertEqual(self.call("brain_open_episode", {"kind": "visit"})["id"], "visit:0008")
+        self.assertEqual(Waiter(self.g).open_visit(1).visit_id, "visit:0009")
+
+    # ------------------------------------------------------------------ the guard fails closed on slips
+
+    def test_an_allergy_mention_that_is_not_a_neuron_is_refused(self):
+        ep = self.episode()
+        for slip in (["allergen:milk"], ["nuts"], ["allergen:nuts", "allergen:peanut"]):
+            self.call("brain_record", {"episode": ep, "kind": "allergy", "mentions": slip}, error="bad_request")
+        self.assertEqual(self.call("brain_get_episode", {"episode": ep})["records"], [])
+        self.call("brain_commit", {"episode": ep, "item": "item:garlic-prawns"})  # nothing recorded, nothing vetoed
+
+    def test_a_constrained_kind_in_another_case_is_refused(self):
+        ep = self.episode()
+        self.call("brain_record", {"episode": ep, "kind": "Allergy", "mentions": ["allergen:dairy"]},
+                  error="bad_request")
+        self.call("brain_record", {"episode": ep, "kind": "said", "mentions": ["anything:at-all"]})  # unconstrained
+
+    def test_mcp_json_serves_the_seeded_waiter_brain(self):
+        server = json.loads((ROOT / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]["neurons"]
+        self.assertEqual(server["args"][:2], ["-m", "waiter_brain.mcp"])
+        self.assertIn("--brain", server["args"])
 
 
 class WaiterMcpProcessTest(unittest.TestCase):

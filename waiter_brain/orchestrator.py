@@ -141,6 +141,8 @@ class Orchestrator:
         What was learned from it (anonymous weights) is kept."""
         with self.g.lock:
             v = self.g.node(vid)
+            if v is not None and v.type != "visit":  # an episode opened through the API is not the waiter's to erase
+                raise KeyError(vid)
             if v is not None:
                 if v.props["status"] != "closed":
                     raise ValueError(f"{vid} is still in service")
