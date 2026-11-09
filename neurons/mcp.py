@@ -257,6 +257,10 @@ class LocalBackend:
             relation=args.get("relation"),
             delta=args.get("delta"),
             src=args.get("src"),
+            src_where=args.get("src_where"),
+            dst_where=args.get("dst_where"),
+            record=args.get("record"),
+            where=args.get("where"),
         )
         return next(s for s in signals(self.graph) if s["id"] == nid)
 
@@ -815,10 +819,14 @@ ADMIN_TOOLS = [
             "type": "object",
             "properties": {
                 "id": {"type": "string"},
-                "on": {"type": "string", "enum": ["accepted", "rejected", "committed"]},
+                "on": {"type": "string", "enum": ["accepted", "rejected", "committed", "co_committed", "recorded"]},
                 "relation": {"type": "string"},
                 "delta": {"type": "number"},
-                "src": {"type": "string"},
+                "src": {"type": "string", "description": "Required by committed and recorded; refused otherwise."},
+                "src_where": {"type": "object", "description": "co_committed: prop -> allowed values for a."},
+                "dst_where": {"type": "object", "description": "co_committed: prop -> allowed values for b."},
+                "record": {"type": "string", "description": "recorded: the record kind (required)."},
+                "where": {"type": "object", "description": "recorded: data field -> allowed values."},
             },
             "required": ["id", "on", "relation", "delta"],
             "additionalProperties": False,
@@ -929,17 +937,28 @@ class McpServer:
 
 
 def main(argv=None, prepare=None, prog="python -m neurons.mcp", description=None):
-    """Run the stdio server. ``prepare(graph)``, when given, runs on a ``--brain`` directory after it is opened and
-    before the first message is read: a use case seeds its curated knowledge, constraints and signals there, so an
-    agent without admin tools still gets a brain it can suggest from and learn in. It never runs with ``--url``,
-    whose brain lives in the server."""
+    """Run the stdio server. ``--pack FILE`` (repeatable, with ``--brain`` only) loads packs into the brain after it
+    is opened, through the admin routes' validation (see ``neurons.pack.apply``), before ``prepare`` and before the
+    first message; a refusal prints one JSON line to stderr and exits 1 (refused) or 2. ``prepare(graph)``, when
+    given, runs on a ``--brain`` directory after it is opened and before the first message is read: a use case seeds
+    its curated knowledge, constraints and signals there, so an agent without admin tools still gets a brain it can
+    suggest from and learn in. It never runs with ``--url``, whose brain lives in the server."""
     parser = argparse.ArgumentParser(prog=prog, description=description or (__doc__ or "").split("\n\n")[0])
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--brain", help="local brain directory to open directly")
     group.add_argument("--url", help="base URL of a running neurons.server (e.g. http://127.0.0.1:8000)")
     parser.add_argument("--name", help="brain name (default: directory basename, or required with --url)")
     parser.add_argument("--enable-admin", action="store_true", help="expose admin declaration/deletion tools")
+    parser.add_argument("--pack", action="append", metavar="FILE",
+                        help="with --brain: a pack to load before serving (repeatable, loaded in the order given)")
+    parser.add_argument("--adopt", action="store_true", help="let --pack take over declarations no pack owns")
+    parser.add_argument("--allow-rule-changes", action="store_true",
+                        help="let --pack change or remove enforced constraints, catalogues or the learn policy")
     args = parser.parse_args(argv)
+    if args.pack and args.url:
+        parser.error("--pack needs --brain: a server's packs are loaded into the server")
+    if (args.adopt or args.allow_rule_changes) and not args.pack:
+        parser.error("--adopt and --allow-rule-changes apply to --pack")
 
     if args.brain:
         name = args.name or os.path.basename(os.path.normpath(args.brain))
@@ -949,6 +968,18 @@ def main(argv=None, prepare=None, prog="python -m neurons.mcp", description=None
             print(error, file=sys.stderr, flush=True)
             raise SystemExit(2) from None
         try:
+            if args.pack:
+                from .pack import PackError, apply_files, report
+
+                try:
+                    for result in apply_files(graph, args.pack, name, adopt=args.adopt,
+                                              allow_rule_changes=args.allow_rule_changes):
+                        print(json.dumps({"pack": result["pack"], "version": result["version"],
+                                          "steps": len(result["steps"]),
+                                          **({"warnings": result["warnings"]} if result.get("warnings") else {})},
+                                         ensure_ascii=False), file=sys.stderr, flush=True)
+                except PackError as exc:
+                    raise SystemExit(report(exc)) from None
             if prepare is not None:
                 prepare(graph)
             server = McpServer(LocalBackend(graph, name=name), enable_admin=args.enable_admin)

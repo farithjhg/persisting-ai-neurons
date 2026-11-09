@@ -46,6 +46,24 @@ class McpAndHttpQueryTest(unittest.TestCase):
         })
         self.assertIn("error", err)
 
+    def test_co_committed_and_recorded_signals_declare_through_both_backends(self):
+        from neurons.graph import FACT
+        self.srv.graph.add_node("store:main", "store", FACT)
+        then = {"on": "co_committed", "relation": "then", "delta": 0.2, "dst_where": {"kind": ["extra"]}}
+        asked = {"on": "recorded", "relation": "asked_about", "delta": 0.1, "src": "store:main", "record": "inquiry",
+                 "where": {"channel": ["phone"]}}
+        local = McpServer(LocalBackend(self.srv.graph, name=NAME), enable_admin=True)
+        http = McpServer(HttpBackend(self.url, NAME, token=TOKEN, admin_token=ADMIN), enable_admin=True)
+        schema = next(t for t in self.rpc(local, "tools/list")["tools"] if t["name"] == "brain_declare_signal")
+        self.assertIn("recorded", schema["inputSchema"]["properties"]["on"]["enum"])
+        for mcp, suffix in ((local, "local"), (http, "http")):
+            with self.subTest(backend=suffix):
+                self.assertEqual(self.tool(mcp, "brain_declare_signal", dict(then, id=f"then_{suffix}")),
+                                 dict(then, id=f"signal:then_{suffix}", src=None))
+                self.assertEqual(self.tool(mcp, "brain_declare_signal", dict(asked, id=f"asked_{suffix}")),
+                                 dict(asked, id=f"signal:asked_{suffix}"))
+                self.tool(mcp, "brain_declare_signal", dict(asked, id="bad", src=None), expect_error=True)
+
     def test_virtual_waiter_end_to_end_over_http_mcp(self):
         http_mcp = McpServer(
             HttpBackend(self.url, NAME, token=TOKEN, admin_token=ADMIN),

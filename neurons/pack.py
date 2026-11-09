@@ -6,22 +6,45 @@ the server has started, so every declaration passes the same validation as one m
 knows it learns from interactions.
 
 A pack is ``{"schema": "neurons.pack/1", "id", "version", "description"?, "facts"?, "synapses"?, "constraints"?,
-"signals"?, "catalogues"?, "learn_policy"?}``:
+"signals"?, "catalogues"?, "learn_policy"?, "protect"?, "checks"?}``:
 
-- ``facts``: ``[{"id", "type", "props"?}]``; ``synapses``: ``[{"src", "rel", "dst", "weight"?, "props"?}]`` between
-  facts of the pack;
+- ``facts``: ``[{"id", "type", "props"?, "keep"?, "mint"?}]``; ``keep`` names props the running application owns
+  (counters, state: a load never sets, changes or unsets them), ``mint`` names secrets the brain makes once (a random
+  token when absent, never changed after); neither is written in the pack, compared or exported;
+- ``synapses``: ``[{"src", "rel", "dst", "weight"?, "props"?}]`` between facts of the pack;
 - ``constraints``: ``[{"id", "shape", "owner"?, ...}]`` in the constraint/v1 form (``owner`` defaults to
-  ``usecase:<pack id>``); ``signals``: ``[{"id", "on", "relation", "delta", "src"?}]``;
+  ``usecase:<pack id>``), each one this engine enforces (one it would store unenforced is refused);
+  ``signals``: ``[{"id", "on", "relation", "delta", "src"?, "src_where"?, "dst_where"?, "record"?, "where"?}]``
+  (``on`` one of accepted, rejected, committed, co_committed, recorded; see ``neurons.episodes``);
 - ``catalogues``: ``{name: {"items", "links"?, "rules"?, "names"?}}`` for consult ``check``;
-- ``learn_policy``: what consult may learn and serve (see ``neurons.consult``).
+- ``learn_policy``: what consult may learn and serve (see ``neurons.consult``);
+- ``protect``: ``{"types"?, "relations"?}``: a fact of a protected type can't be deleted while a protected relation
+  links it. The brain protects the union over every loaded pack (and what its owner protects itself), after each load
+  and whenever a brain directory is opened.
+- ``checks``: ``[{"id", "type", "any": [{"path": [rel, ...]} | {"prop": {name: value}}], "level"?}]``: coverage
+  before go-live, read from the pack alone: every fact of ``type`` must satisfy one entry of ``any`` (a ``path``: the
+  pack's synapses, followed from the fact through those relations in order, reach a fact; a ``prop``: its declared
+  props hold exactly those values). ``level`` ``refuse`` (the default) makes :func:`validate` refuse the pack, naming
+  the failing facts; ``warn`` lists them under ``warnings`` in what :func:`plan`, :func:`load`, :func:`apply` and
+  :func:`check` return. Checks are part of the content and are kept in the manifest, so :func:`export` writes them.
 
 Ownership. A brain keeps one manifest per loaded pack: the FACT neuron ``pack:<id>`` naming everything the pack
 declared. A pack may not declare what another pack owns, and may only take over a declaration nobody owns with
-``adopt``. Loading again with identical content writes nothing. :func:`plan` lists what :func:`load` would do and
-writes nothing; :func:`load` refuses the whole plan when it holds a refusal. Changing or removing a rule (an
-enforced constraint, a catalogue, a catalogue rule, the learn policy) needs ``allow_rule_changes``, so a new version
-can't weaken one silently. :func:`export` writes a pack's declarations back out, never what was learned.
-:func:`check` loads a pack into a throwaway in-memory brain.
+``adopt``. A fact a new version no longer declares is removed, or retired when it has history (learned or episodic
+synapses touch it): it stays, as it was plus ``retired: true``, owned by the pack, until a version declares it again.
+Loading again with identical content writes nothing. :func:`plan` lists what :func:`load` would do and writes
+nothing; :func:`load` refuses the whole plan when it holds a refusal. Changing or removing a rule (an enforced
+constraint, a catalogue, a catalogue rule, the learn policy, a protected type or relation) needs
+``allow_rule_changes``, so a new version can't weaken one silently. :func:`export` writes a pack's declarations
+back out, never what was learned. :func:`check` loads a pack into a throwaway in-memory brain, holding every body to
+a server's size limit as a load over HTTP would.
+
+In this process. :class:`LocalAdmin` is :class:`Admin` for a brain held in this process: it dispatches through the
+server's own routes and ``op_*`` handlers, so :func:`apply` (``load`` through it) validates every declaration exactly
+as over HTTP, with no socket and no token. The command line's ``--dir PATH`` opens a brain directory that way instead
+of ``--url``/``--brain`` (``plan`` and ``export`` refuse a directory that doesn't exist; only ``load`` starts a
+brain), and ``python -m neurons.server`` and ``python -m neurons.mcp`` take ``--pack FILE``
+(repeatable), ``--adopt`` and ``--allow-rule-changes`` to load packs after the brain opens and before serving.
 
 Exit codes of the command line: 0 done, 1 the plan holds refusals (nothing was written), 2 the pack, the brain or the
 connection refused (``PackError``), 3 anything unexpected.
@@ -32,8 +55,10 @@ Run::
     python -m neurons.pack plan my-domain.json --url http://localhost:8000 --brain demo
     python -m neurons.pack load my-domain.json --url http://localhost:8000 --brain demo
     python -m neurons.pack export my-domain --url http://localhost:8000 --brain demo > my-domain.json
+    python -m neurons.pack load my-domain.json --dir ./brain
+    python -m neurons.server --brain ./brain --pack my-domain.json
 
-The admin token comes from ``NEURONS_ADMIN_TOKEN``. Standard library only.
+With ``--url`` the admin token comes from ``NEURONS_ADMIN_TOKEN``. Standard library only.
 """
 
 import argparse
@@ -42,19 +67,19 @@ import hashlib
 import json
 import os
 import re
-import secrets
 import sys
-import threading
 import urllib.error
 import urllib.parse
 import urllib.request
 
 SCHEMA = "neurons.pack/1"
-MANIFEST_TYPE = "neurons_pack"
+MANIFEST_TYPE = "neurons_pack"  # neurons.episodes.PACK_MANIFEST: a recorded signal never teaches it
 ADMIN_ENV = "NEURONS_ADMIN_TOKEN"
-SECTIONS = ("facts", "synapses", "constraints", "signals", "catalogues", "learn_policy")
+SECTIONS = ("facts", "synapses", "constraints", "signals", "catalogues", "learn_policy", "protect", "checks")
 PACK_ID = re.compile(r"[a-z0-9][a-z0-9_.-]{0,63}")
-KINDS = ("fact", "synapse", "constraint", "signal", "catalogue", "learn_policy")
+KINDS = ("fact", "synapse", "constraint", "signal", "catalogue", "learn_policy", "protect", "checks")
+CHECK_LEVELS = ("refuse", "warn")
+MAX_LISTED = 10  # failing fact ids a check's message names before it only counts the rest
 
 
 class PackError(ValueError):
@@ -117,8 +142,8 @@ def validate(pack):
 
     facts, seen = [], set()
     for f in _list(pack, "facts"):
-        if set(f) - {"id", "type", "props"}:
-            raise PackError("invalid", "a fact is {id, type, props?}")
+        if set(f) - {"id", "type", "props", "keep", "mint"}:
+            raise PackError("invalid", "a fact is {id, type, props?, keep?, mint?}")
         fid = _text(f.get("id"), "a fact's id")
         if fid.startswith("pack:"):
             raise PackError("invalid", f"{fid!r}: ids starting with 'pack:' are the manifests'")
@@ -133,7 +158,19 @@ def validate(pack):
         kind = _text(f.get("type"), f"fact {fid!r}'s type")
         if kind == MANIFEST_TYPE:
             raise PackError("invalid", f"fact {fid!r}: the type {MANIFEST_TYPE!r} is the manifests'")
-        facts.append({"id": fid, "type": kind, "props": props})
+        entry = {"id": fid, "type": kind, "props": props}
+        for key in ("keep", "mint"):
+            names = f.get(key, [])
+            if not isinstance(names, list) or not all(isinstance(n, str) and n for n in names) \
+                    or len(set(names)) != len(names):
+                raise PackError("invalid", f"fact {fid!r}: {key!r} must be a list of distinct non-empty prop names")
+            if set(names) & set(props):
+                raise PackError("invalid", f"fact {fid!r}: {key!r} can't name a prop the pack declares")
+            if names:
+                entry[key] = list(names)
+        if set(entry.get("keep", [])) & set(entry.get("mint", [])):
+            raise PackError("invalid", f"fact {fid!r}: 'keep' and 'mint' can't name the same prop")
+        facts.append(entry)
     out["facts"] = facts
 
     synapses, keys = [], set()
@@ -186,7 +223,109 @@ def validate(pack):
         if not isinstance(pack["learn_policy"], dict):
             raise PackError("invalid", "'learn_policy' must be an object")
         out["learn_policy"] = pack["learn_policy"]
+
+    if "protect" in pack:
+        protect = pack["protect"]
+        if not isinstance(protect, dict) or set(protect) - {"types", "relations"}:
+            raise PackError("invalid", "'protect' is {types?, relations?}")
+        out["protect"] = {}
+        for key in ("types", "relations"):
+            values = protect.get(key, [])
+            if not isinstance(values, list) or not all(isinstance(v, str) and v for v in values):
+                raise PackError("invalid", f"'protect.{key}' must be a list of non-empty strings")
+            out["protect"][key] = sorted(set(values))
+
+    if "checks" in pack:
+        out["checks"] = _checks(pack["checks"])
+    refused = [message for level, message in coverage(out) if level == "refuse"]
+    if refused:
+        raise PackError("invalid", f"{len(refused)} check(s) failed: {'; '.join(refused)}", refused)
     return out
+
+
+def _scalar(value):
+    return value is None or isinstance(value, (str, bool, int, float))
+
+
+def _checks(value):
+    """The ``checks`` section, normalised (``level`` filled in): structure only, see :func:`coverage`."""
+    if not isinstance(value, list):
+        raise PackError("invalid", "'checks' must be a list")
+    out, ids = [], set()
+    for c in value:
+        if not isinstance(c, dict) or set(c) - {"id", "type", "any", "level"}:
+            raise PackError("invalid", "a check is {id, type, any, level?}")
+        cid = _text(c.get("id"), "a check's id")
+        if cid in ids:
+            raise PackError("invalid", f"check {cid!r} is declared twice")
+        ids.add(cid)
+        kind = _text(c.get("type"), f"check {cid!r}'s type")
+        level = c.get("level", "refuse")
+        if level not in CHECK_LEVELS:
+            raise PackError("invalid", f"check {cid!r}: 'level' must be one of {', '.join(CHECK_LEVELS)}")
+        entries = c.get("any")
+        if not isinstance(entries, list) or not entries:
+            raise PackError("invalid", f"check {cid!r}: 'any' must be a non-empty list")
+        normal = []
+        for e in entries:
+            if isinstance(e, dict) and set(e) == {"path"}:
+                path = e["path"]
+                if not isinstance(path, list) or not path:
+                    raise PackError("invalid", f"check {cid!r}: a 'path' is a non-empty list of relations")
+                normal.append({"path": [_text(rel, f"check {cid!r}: a path's relation") for rel in path]})
+            elif isinstance(e, dict) and set(e) == {"prop"}:
+                props = e["prop"]
+                if not isinstance(props, dict) or not props or not all(
+                        isinstance(k, str) and k and _scalar(v) for k, v in props.items()):
+                    raise PackError("invalid", f"check {cid!r}: a 'prop' is a non-empty object of prop name: "
+                                    "JSON scalar")
+                normal.append({"prop": dict(props)})
+            else:
+                raise PackError("invalid", f"check {cid!r}: every entry of 'any' is {{path}} or {{prop}}")
+        out.append({"id": cid, "type": kind, "any": normal, "level": level})
+    return out
+
+
+def coverage(pack):
+    """The checks a normalised pack fails, as ``[(level, message)]``: for each check, the facts of its type that
+    satisfy none of its ``any`` entries. A ``path`` entry is satisfied when the pack's own synapses, followed from the
+    fact through its relations in order, reach at least one fact; a ``prop`` entry when the fact's declared props
+    hold exactly those values. Nothing but the pack is read."""
+    out_edges = {}
+    for s in pack.get("synapses", []):
+        out_edges.setdefault((s["src"], s["rel"]), []).append(s["dst"])
+    props = {f["id"]: f["props"] for f in pack.get("facts", [])}
+
+    def reaches(fid, path):
+        here = {fid}
+        for rel in path:
+            here = {dst for src in here for dst in out_edges.get((src, rel), [])}
+            if not here:
+                return False
+        return True
+
+    def satisfies(fid, entry):
+        if "path" in entry:
+            return reaches(fid, entry["path"])
+        held = props[fid]
+        return all(k in held and isinstance(held[k], bool) == isinstance(v, bool) and held[k] == v
+                   for k, v in entry["prop"].items())
+
+    failures = []
+    for c in pack.get("checks", []):
+        failing = [f["id"] for f in pack.get("facts", []) if f["type"] == c["type"]
+                   and not any(satisfies(f["id"], e) for e in c["any"])]
+        if failing:
+            listed = ", ".join(failing[:MAX_LISTED])
+            more = f" and {len(failing) - MAX_LISTED} more" if len(failing) > MAX_LISTED else ""
+            failures.append((c["level"], f"check {c['id']!r}: {len(failing)} fact(s) of type {c['type']!r} satisfy "
+                                         f"none of its entries: {listed}{more}"))
+    return failures
+
+
+def check_warnings(pack):
+    """The messages of the checks at level ``warn`` a normalised pack fails (see :func:`coverage`)."""
+    return [message for level, message in coverage(pack) if level == "warn"]
 
 
 def content_hash(pack):
@@ -239,6 +378,47 @@ class Admin:
             raise PackError("unreachable", f"the brain is unreachable: {getattr(exc, 'reason', exc)}") from None
 
 
+class LocalAdmin:
+    """The admin routes of a brain held in this process (``graph``, served as ``name``), with :class:`Admin`'s
+    interface: every call goes through the server's own routes and ``op_*`` handler, so a declaration passes
+    exactly the validation it would over HTTP, without a socket or a token. Each call waits up to ``lock_timeout``
+    seconds for the brain's lock. Replies are copies: the caller never holds the graph's own objects. With
+    ``max_body`` (bytes), a body longer than that is refused with 413 as a server refuses it (``neurons.server``'s
+    ``MAX_BODY``); without, any size goes through."""
+
+    def __init__(self, graph, name="local", lock_timeout=30.0, max_body=None):
+        from .server import Api
+
+        if not isinstance(name, str) or not name:
+            raise PackError("invalid", "the brain's name must be non-empty text")
+        self.api = Api(graph, name, lock_timeout)
+        self.max_body = max_body
+        self.base = f"/v1/brains/{urllib.parse.quote(name, safe='')}/admin"
+
+    def call(self, method, path, body=None, missing_ok=False):
+        """The JSON reply, or None for a 404 when ``missing_ok``; any other refusal raises ``PackError``."""
+        from .server import ApiError, Request
+
+        raw = json.dumps(body, ensure_ascii=False).encode("utf-8") if body is not None else b""
+        route, _, query = path.partition("?")
+        full = self.base + route
+        line = {"brain": self.api.name, "episode": None, "op": None, "replayed": False}
+        try:
+            if self.max_body is not None and len(raw) > self.max_body:
+                raise ApiError(413, "too_large", f"the body is {len(raw)} bytes; at most {self.max_body} are accepted")
+            op, args = self.api.route(method, full)
+            line["op"] = op
+            handler = getattr(self.api, "op_" + op.replace(".", "_"))
+            _status, payload = handler(Request(raw, query, {}, line, method, full), *args)
+        except ApiError as exc:
+            if exc.status == 404 and missing_ok:
+                return None
+            detail = {"error": str(exc), "code": exc.code, **exc.extra}
+            raise PackError("failed", f"{method} {path}: {exc.status} {detail.get('error') or detail.get('code') or ''}"
+                            .rstrip(), [detail]) from None
+        return json.loads(json.dumps(payload, ensure_ascii=False))
+
+
 def _q(value):
     return urllib.parse.quote(value, safe="")
 
@@ -254,6 +434,31 @@ def _manifests(admin):
         if f["id"] == f"pack:{pid}" and isinstance(props.get("owns"), dict):
             out[pid] = props
     return out
+
+
+def _protected(props):
+    """The types and relations a manifest's ``protect`` names (empty sets for anything malformed)."""
+    protect = props.get("protect")
+    if not isinstance(protect, dict):
+        return set(), set()
+    return tuple({v for v in (protect.get(key) if isinstance(protect.get(key), list) else [])
+                  if isinstance(v, str) and v} for key in ("types", "relations"))
+
+
+def apply_protection(graph):
+    """Make ``graph.protected_types`` and ``graph.protected_relations`` the union of what every loaded pack's
+    manifest protects and what the graph's owner protects itself (given to the ``Graph``, or set on it before or
+    since: an owner's assignment replaces only its own part, see ``Graph.set_pack_protection``). The brain calls it
+    whenever a manifest is written or deleted, and ``neurons.store.open_brain`` after its replay."""
+    with graph.lock:
+        types, relations = set(), set()
+        for n in graph.find(type=MANIFEST_TYPE, layer="fact"):
+            pid = n.props.get("pack")
+            if n.id == f"pack:{pid}" and isinstance(n.props.get("owns"), dict):
+                t, r = _protected(n.props)
+                types |= t
+                relations |= r
+        graph.set_pack_protection(types, relations)
 
 
 def _owner_of(manifests, kind, nid):
@@ -276,16 +481,23 @@ def _same(wanted, existing, added=()):
 def plan(pack, admin, adopt=False, allow_rule_changes=False):
     """What :func:`load` would do: ``{"pack", "version", "hash", "steps", "refusals"}``. Nothing is written.
 
-    A step is ``{"do": create|replace|remove|keep, "kind", "id"}``. A refusal names a declaration the pack may not
-    make: one another pack owns, one nobody owns (without ``adopt``), a fact it would remove that something else
-    still links to, or (without ``allow_rule_changes``) a change to the rules: an enforced constraint replaced or
-    removed, a catalogue rule changed or dropped, a catalogue or the learn policy changed or removed. Loading the
-    same content again is answered from the manifest's hash: changes made to the brain by hand are not looked for."""
+    A step is ``{"do": create|replace|remove|retire|keep, "kind", "id"}``. A fact the new version no longer declares
+    is retired rather than removed when it has history (learned or episodic synapses touch it): it stays, marked
+    ``retired``, still owned by the pack. A refusal names a declaration the pack may not make: one another pack owns,
+    one nobody owns (without ``adopt``), a fact it would remove that something else still links to, a constraint
+    this engine would store without enforcing it, or (without ``allow_rule_changes``) a change to the rules: an
+    enforced constraint replaced or removed, a catalogue rule changed or dropped, a catalogue or the learn policy
+    changed or removed, a type or relation no longer protected. Loading the same content again is answered from the
+    manifest's hash: changes made to the brain by hand are not looked for. A fact's ``keep`` and ``mint`` props are
+    not compared."""
+    from .episodes import _enforced_by, _rule
+
     pack = validate(pack)
     pid, digest = pack["id"], content_hash(pack)
     manifests = _manifests(admin)
     previous = manifests.get(pid)
-    result = {"pack": pid, "version": pack["version"], "hash": digest, "steps": [], "refusals": []}
+    result = {"pack": pid, "version": pack["version"], "hash": digest, "steps": [], "refusals": [],
+              "warnings": check_warnings(pack)}
     if previous is not None and previous.get("hash") == digest:
         return result
     owned = dict(previous["owns"]) if previous else {}
@@ -305,7 +517,10 @@ def plan(pack, admin, adopt=False, allow_rule_changes=False):
     for f in pack["facts"]:
         existing = admin.call("GET", f"/facts/{_q(f['id'])}", missing_ok=True)
         claim("fact", f["id"], existing is not None)
-        same = existing is not None and existing["type"] == f["type"] and existing["props"] == f["props"]
+        spare = set(f.get("keep", [])) | set(f.get("mint", []))
+        same = existing is not None and existing["type"] == f["type"] \
+            and {k: v for k, v in existing["props"].items() if k not in spare} == f["props"] \
+            and all(m in existing["props"] for m in f.get("mint", []))
         steps.append({"do": "keep" if same else ("replace" if existing else "create"), "kind": "fact", "id": f["id"]})
     out_edges = {}
     for s in pack["synapses"]:
@@ -321,6 +536,13 @@ def plan(pack, admin, adopt=False, allow_rule_changes=False):
     for c in pack["constraints"]:
         existing = rules.get(c["id"])
         claim("constraint", c["id"], existing is not None)
+        try:  # the props the brain would store, and whether it would evaluate them
+            stored = _rule(c.get("shape"), c.get("paths"), c.get("record"),
+                           {k: v for k, v in c.items() if k not in ("id", "shape", "paths", "record")})
+        except (TypeError, ValueError):
+            stored = None  # the brain refuses it when it is loaded
+        if stored is not None and not _enforced_by(stored):
+            refusals.append(f"constraint {c['id']!r} would not be enforced: this engine does not evaluate it")
         same = existing is not None and _same(c, existing, added=("enforced",))
         steps.append({"do": "keep" if same else ("replace" if existing else "create"), "kind": "constraint",
                       "id": c["id"]})
@@ -376,6 +598,19 @@ def plan(pack, admin, adopt=False, allow_rule_changes=False):
                       "id": "learn_policy"})
         if existing is not None and not same and not allow_rule_changes:
             refusals.append("learn_policy would change: load with allow_rule_changes")
+    before, after = (previous or {}).get("protect"), pack.get("protect")
+    if before is not None or after is not None:
+        steps.append({"do": "keep" if before == after else "create" if before is None else
+                      "remove" if after is None else "replace", "kind": "protect", "id": "protect"})
+        old, new = _protected(previous or {}), _protected(pack)
+        dropped = [f"type {t!r}" for t in sorted(old[0] - new[0])] + \
+                  [f"relation {r!r}" for r in sorted(old[1] - new[1])]
+        if dropped and not allow_rule_changes:
+            refusals.append(f"protect would stop protecting {', '.join(dropped)}: load with allow_rule_changes")
+    before, after = (previous or {}).get("checks"), pack.get("checks")
+    if before is not None or after is not None:
+        steps.append({"do": "keep" if before == after else "create" if before is None else
+                      "remove" if after is None else "replace", "kind": "checks", "id": "checks"})
 
     wanted = {"fact": {f["id"] for f in pack["facts"]},
               "synapse": {f"{s['src']}|{s['rel']}|{s['dst']}" for s in pack["synapses"]},
@@ -398,24 +633,44 @@ def plan(pack, admin, adopt=False, allow_rule_changes=False):
         return any((e["rel"], e["dst"]) == (rel, dst) for e in read["out"])
 
     # What the previous version (or a load that stopped halfway) declared, this one doesn't, and the brain holds.
-    leaving = {k: [n for n in owned.get(k, []) if n not in wanted[k] and present(k, n)] for k in wanted}
-    for kind in ("synapse", "signal", "constraint", "catalogue", "learn_policy", "fact"):
+    # A fact an earlier version already retired stays retired: nothing to do.
+    retired = set((previous or {}).get("retired") or [])
+    leaving = {k: [n for n in owned.get(k, []) if n not in wanted[k] and (k != "fact" or n not in retired)
+                   and present(k, n)] for k in wanted}
+    for kind in ("synapse", "signal", "constraint", "catalogue", "learn_policy"):
         for nid in leaving[kind]:
             steps.append({"do": "remove", "kind": kind, "id": nid})
             enforced = kind == "constraint" and rules.get(nid, {}).get("enforced", True) and nid in rules
             if (enforced or kind in ("catalogue", "learn_policy")) and not allow_rule_changes:
                 refusals.append(f"{kind} {nid!r} would be removed: load with allow_rule_changes")
-    # A fact is removed only when nothing but the synapses this pack owns still links to it.
+    # A fact with history is retired. One without is removed, and only when nothing but the synapses this pack owns
+    # still links to it.
     ours = set(owned.get("synapse", [])) | wanted["synapse"]
     for nid in leaving["fact"]:
-        read = admin.call("GET", f"/facts/{_q(nid)}", missing_ok=True)
+        read = _read_with_history(admin, nid)
         if read is None:
             continue
+        if read.get("history"):
+            steps.append({"do": "retire", "kind": "fact", "id": nid})
+            continue
+        steps.append({"do": "remove", "kind": "fact", "id": nid})
         links = [f"{nid}|{e['rel']}|{e['dst']}" for e in read.get("out", [])] + \
                 [f"{e['src']}|{e['rel']}|{nid}" for e in read.get("in", [])]
         if any(link not in ours for link in links):
             refusals.append(f"fact {nid!r} would be removed but other declarations still link to it")
     return result
+
+
+def _read_with_history(admin, nid):
+    """A fact's read with ``history``, or None when it is gone. A server older than ``history`` refuses the parameter
+    (400): its plain read has none, so the fact is removed as such a server always did."""
+    try:
+        return admin.call("GET", f"/facts/{_q(nid)}?history=true", missing_ok=True)
+    except PackError as exc:
+        detail = exc.details[0] if exc.details and isinstance(exc.details[0], dict) else {}
+        if exc.code != "failed" or ": 400 " not in str(exc) or "history" not in str(detail.get("error", "")):
+            raise
+    return admin.call("GET", f"/facts/{_q(nid)}", missing_ok=True)
 
 
 def _owns(pack):
@@ -425,11 +680,20 @@ def _owns(pack):
             "catalogue": sorted(pack["catalogues"]), "learn_policy": ["learn_policy"] if "learn_policy" in pack else []}
 
 
+def _fact_body(f):
+    """A fact's declaration as the facts route takes it."""
+    return {"type": f["type"], "props": f["props"], **{k: f[k] for k in ("keep", "mint") if f.get(k)}}
+
+
 def load(pack, admin, adopt=False, allow_rule_changes=False):
     """Apply :func:`plan`, or refuse it whole (``PackError`` ``refused``) when it holds a refusal. Before the first
-    write the manifest records what the load is about to declare (``pending``); declarations go first, removals next,
-    the final manifest last. A load the brain stops halfway can therefore be loaded again, fixed, without ``adopt``.
-    Returns the plan it applied."""
+    write the manifest records what the load is about to declare (``pending``); declarations go first, removals and
+    retirements next, the final manifest last. A load the brain stops halfway can therefore be loaded again, fixed,
+    without ``adopt``. Returns the plan it applied.
+
+    The manifest names what the pack owns (``owns``, retired facts included), the facts it retired (``retired``),
+    each fact's ``keep`` and ``mint`` lists (``facts``) and what it protects (``protect``); the brain protects the
+    union of every manifest's ``protect``."""
     pack = validate(pack)
     steps = plan(pack, admin, adopt=adopt, allow_rule_changes=allow_rule_changes)
     if steps["refusals"]:
@@ -442,13 +706,27 @@ def load(pack, admin, adopt=False, allow_rule_changes=False):
     pending = dict(previous.get("pending") or {})
     for kind, ids in _owns(pack).items():
         pending[kind] = sorted(set(pending.get(kind, [])) | set(ids))
+    # Until the load ends, the keep and mint props of both versions are spared (an export never shows them): a load
+    # stopped halfway may already have minted a secret or let the application keep a prop.
+    spare = {}
+    old = previous.get("facts") if isinstance(previous.get("facts"), dict) else {}
+    for fid in set(old) | {f["id"] for f in pack["facts"]}:
+        new = next((f for f in pack["facts"] if f["id"] == fid), {})
+        was = old.get(fid) if isinstance(old.get(fid), dict) else {}
+        mint = {n for o in (was, new) for n in (o.get("mint") if isinstance(o.get("mint"), list) else [])}
+        keep = {n for o in (was, new) for n in (o.get("keep") if isinstance(o.get("keep"), list) else [])} - mint
+        entry = {k: sorted(v) for k, v in (("keep", keep), ("mint", mint)) if v}
+        if entry:
+            spare[fid] = entry
     admin.call("PUT", manifest, {"type": MANIFEST_TYPE, "props": {
+        **{k: previous[k] for k in ("protect", "retired", "checks") if k in previous},  # still in force
+        **({"facts": spare} if spare else {}),
         "pack": pack["id"], "version": previous.get("version"), "hash": None, "owns": previous.get("owns", {}),
         "pending": pending}})
     todo = {(s["kind"], s["id"]) for s in steps["steps"] if s["do"] in ("create", "replace")}
     for f in pack["facts"]:
         if ("fact", f["id"]) in todo:
-            admin.call("PUT", f"/facts/{_q(f['id'])}", {"type": f["type"], "props": f["props"]})
+            admin.call("PUT", f"/facts/{_q(f['id'])}", _fact_body(f))
     for s in pack["synapses"]:
         if ("synapse", f"{s['src']}|{s['rel']}|{s['dst']}") in todo:
             admin.call("PUT", f"/facts/{_q(s['src'])}/synapses/{_q(s['rel'])}/{_q(s['dst'])}",
@@ -465,7 +743,7 @@ def load(pack, admin, adopt=False, allow_rule_changes=False):
                                                                      version=catalogue_version(pack, name)))
     if ("learn_policy", "learn_policy") in todo:
         admin.call("PUT", "/consult/policy", {"policy": pack["learn_policy"], "owner": f"pack:{pack['id']}"})
-    removals = [s for s in steps["steps"] if s["do"] == "remove"]
+    removals = [s for s in steps["steps"] if s["do"] in ("remove", "retire")]
     owners = {}
     if any(s["kind"] == "constraint" for s in removals):
         owners = {c["id"]: c.get("owner") or f"usecase:{pack['id']}"
@@ -475,6 +753,13 @@ def load(pack, admin, adopt=False, allow_rule_changes=False):
         if kind == "synapse":
             src, rel, dst = nid.split("|")
             admin.call("DELETE", f"/facts/{_q(src)}/synapses/{_q(rel)}/{_q(dst)}")
+        elif kind == "fact" and step["do"] == "retire":
+            # Its synapses this pack declared are gone already; the fact stays, as it is, marked retired: a merge,
+            # so nothing the application writes meanwhile is reverted or unset.
+            read = admin.call("GET", f"/facts/{_q(nid)}", missing_ok=True)
+            if read is not None:
+                admin.call("PUT", f"/facts/{_q(nid)}", {"type": read["type"], "props": {"retired": True},
+                                                        "merge": True})
         elif kind == "fact":
             admin.call("DELETE", f"/facts/{_q(nid)}")
         elif kind == "constraint":
@@ -486,8 +771,23 @@ def load(pack, admin, adopt=False, allow_rule_changes=False):
             admin.call("DELETE", f"/consult/catalogues/{_q(nid)}")
         elif kind == "learn_policy":
             admin.call("DELETE", "/consult/policy")
-    admin.call("PUT", manifest, {"type": MANIFEST_TYPE, "props": {"pack": pack["id"], "version": pack["version"],
-                                                                  "hash": steps["hash"], "owns": _owns(pack)}})
+    declared = {f["id"] for f in pack["facts"]}
+    retired = [s["id"] for s in removals if s["do"] == "retire"] + sorted(
+        nid for nid in previous.get("retired") or [] if nid not in declared
+        and admin.call("GET", f"/facts/{_q(nid)}", missing_ok=True) is not None)
+    owns = _owns(pack)
+    owns["fact"] = owns["fact"] + sorted(set(retired) - set(owns["fact"]))
+    final = {"pack": pack["id"], "version": pack["version"], "hash": steps["hash"], "owns": owns}
+    if retired:
+        final["retired"] = sorted(set(retired))
+    options = {f["id"]: {k: f[k] for k in ("keep", "mint") if f.get(k)} for f in pack["facts"]
+               if f.get("keep") or f.get("mint")}
+    if options:
+        final["facts"] = options
+    for key in ("protect", "checks"):
+        if key in pack:
+            final[key] = pack[key]
+    admin.call("PUT", manifest, {"type": MANIFEST_TYPE, "props": final})
     return steps
 
 
@@ -500,10 +800,18 @@ def export(pack_id, admin):
     owns = m["owns"]
     out = {"schema": SCHEMA, "id": pack_id, "version": m["version"], "facts": [], "synapses": [], "constraints": [],
            "signals": [], "catalogues": {}}
+    retired = set(m.get("retired") or [])
+    options = m.get("facts") if isinstance(m.get("facts"), dict) else {}
     for fid in owns.get("fact", []):
+        if fid in retired:
+            continue  # no longer declared
         f = admin.call("GET", f"/facts/{_q(fid)}", missing_ok=True)
         if f is not None:
-            out["facts"].append({"id": f["id"], "type": f["type"], "props": f["props"]})
+            spare = options.get(fid) if isinstance(options.get(fid), dict) else {}
+            names = {k: list(spare[k]) for k in ("keep", "mint") if isinstance(spare.get(k), list) and spare[k]}
+            hidden = {n for v in names.values() for n in v}  # the application's and the brain's, never exported
+            out["facts"].append({"id": f["id"], "type": f["type"],
+                                 "props": {k: v for k, v in f["props"].items() if k not in hidden}, **names})
     reads = {}
     for key in owns.get("synapse", []):
         src, rel, dst = key.split("|")
@@ -513,7 +821,7 @@ def export(pack_id, admin):
             if (e["rel"], e["dst"]) == (rel, dst):
                 out["synapses"].append({"src": src, "rel": rel, "dst": dst, "weight": e["weight"], "props": e["props"]})
     rules = {c["id"]: c for c in admin.call("GET", "/constraints")["constraints"]}
-    out["constraints"] = [{k: v for k, v in rules[c].items() if k != "enforced" or v is False}
+    out["constraints"] = [{k: v for k, v in rules[c].items() if k != "enforced"}  # the brain adds it
                           for c in owns.get("constraint", []) if c in rules]
     signals = {s["id"]: s for s in admin.call("GET", "/signals")["signals"]}
     out["signals"] = [{k: v for k, v in signals[s].items() if v is not None} for s in owns.get("signal", [])
@@ -529,25 +837,34 @@ def export(pack_id, admin):
         policy = admin.call("GET", "/consult/policy", missing_ok=True)
         if policy is not None:
             out["learn_policy"] = policy["policy"]
+    if isinstance(m.get("protect"), dict):
+        out["protect"] = m["protect"]
+    if isinstance(m.get("checks"), list):
+        out["checks"] = m["checks"]
     return out
 
 
-def check(pack):
-    """Load ``pack`` into a throwaway in-memory brain through a local server: every declaration is validated by
-    the brain itself, nothing outside this process is touched. Returns the plan that was applied."""
-    from .graph import Graph
-    from .server import make_server
+def apply(pack, graph, adopt=False, allow_rule_changes=False):
+    """Load ``pack`` into ``graph``, a brain held in this process, through :class:`LocalAdmin`: the same plan, the
+    same refusals (``PackError`` ``refused``, nothing written) and the same validation as :func:`load` over HTTP.
+    Returns the plan that was applied."""
+    return load(pack, LocalAdmin(graph), adopt=adopt, allow_rule_changes=allow_rule_changes)
 
-    pack = validate(pack)
-    token, admin_token = secrets.token_urlsafe(16), secrets.token_urlsafe(16)
-    server = make_server(Graph(), token, "check", admin_token=admin_token)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
-        return load(pack, Admin(f"http://127.0.0.1:{server.server_address[1]}", "check", admin_token))
-    finally:
-        server.shutdown()
-        server.server_close()
+
+def apply_files(graph, paths, name="local", adopt=False, allow_rule_changes=False):
+    """Read and :func:`apply` each pack file in ``paths``, in order, to ``graph`` served as ``name``: what a server
+    started with ``--pack`` does before it serves. Returns the plans; the first refusal raises ``PackError``."""
+    admin = LocalAdmin(graph, name)
+    return [load(_read(path), admin, adopt=adopt, allow_rule_changes=allow_rule_changes) for path in paths]
+
+
+def check(pack):
+    """Load ``pack`` into a throwaway in-memory brain: every declaration is validated by the brain itself, bodies
+    are held to a server's size limit, nothing outside this process is touched. Returns the plan that was applied."""
+    from .graph import Graph
+    from .server import MAX_BODY
+
+    return load(validate(pack), LocalAdmin(Graph(), max_body=MAX_BODY))
 
 
 # ---------------------------------------------------------------------- command line
@@ -561,12 +878,28 @@ def _read(path):
         raise PackError("invalid", f"can't read {path}: {exc}") from None
 
 
+def report(exc, stream=None):
+    """Print ``exc`` (a ``PackError``) as the command line's one JSON error line; returns its exit code: 1 for a
+    refused plan, 2 otherwise."""
+    print(json.dumps({"ok": False, "code": exc.code, "error": str(exc), "details": exc.details}, ensure_ascii=False),
+          file=stream or sys.stderr, flush=True)
+    return 1 if exc.code == "refused" else 2
+
+
+def close_brain(graph):
+    """Flush and close a brain directory opened with ``neurons.store.open_brain``."""
+    with graph.lock:
+        graph.flush_activity()
+        if graph.log is not None:
+            graph.log.close()
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m neurons.pack", description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("check", help="validate a pack in a throwaway brain").add_argument("file")
     for name in ("plan", "load"):
-        p = sub.add_parser(name, help=f"{name} a pack against a running brain")
+        p = sub.add_parser(name, help=f"{name} a pack against a brain")
         p.add_argument("file")
         p.add_argument("--adopt", action="store_true", help="take over declarations no pack owns")
         p.add_argument("--allow-rule-changes", action="store_true",
@@ -575,15 +908,36 @@ def main(argv=None):
     p.add_argument("pack")
     for p in sub.choices.values():
         if p.prog.split()[-1] != "check":
-            p.add_argument("--url", required=True, help="the brain server's origin, e.g. http://localhost:8000")
-            p.add_argument("--brain", required=True, help="the brain's name")
+            p.add_argument("--url", help="the brain server's origin, e.g. http://localhost:8000 (with --brain)")
+            p.add_argument("--brain", help="the brain's name on that server (with --url)")
+            p.add_argument("--dir", help="a local brain directory, opened in this process (instead of --url/--brain)")
     args = parser.parse_args(argv)
+    if args.command != "check":
+        if args.dir is not None and (args.url is not None or args.brain is not None):
+            sub.choices[args.command].error("give either --dir or --url with --brain, not both")
+        if args.dir is None and (args.url is None or args.brain is None):
+            sub.choices[args.command].error("give --url with --brain (a running server) or --dir (a brain directory)")
+    graph = None
     try:
         if args.command == "check":
             result = check(_read(args.file))
-            print(json.dumps({"ok": True, "pack": result["pack"], "declarations": len(result["steps"])}))
+            print(json.dumps({"ok": True, "pack": result["pack"], "declarations": len(result["steps"]),
+                              "warnings": result["warnings"]}, ensure_ascii=False))
             return 0
-        admin = Admin(args.url, args.brain, os.environ.get(ADMIN_ENV, ""))
+        if args.dir is not None:
+            from .store import BrainLockedError, open_brain
+
+            if args.command != "load" and not os.path.isdir(args.dir):  # plan and export only read
+                raise PackError("invalid", f"no brain directory at {args.dir}")
+
+            try:
+                graph = open_brain(args.dir)
+            except BrainLockedError as error:
+                print(error, file=sys.stderr, flush=True)
+                return 2
+            admin = LocalAdmin(graph)
+        else:
+            admin = Admin(args.url, args.brain, os.environ.get(ADMIN_ENV, ""))
         if args.command == "export":
             print(json.dumps(export(args.pack, admin), indent=2, ensure_ascii=False))
             return 0
@@ -594,13 +948,14 @@ def main(argv=None):
         print(json.dumps(result, indent=2, ensure_ascii=False))
         return 1 if result["refusals"] else 0
     except PackError as exc:
-        print(json.dumps({"ok": False, "code": exc.code, "error": str(exc), "details": exc.details},
-                         ensure_ascii=False), file=sys.stderr)
-        return 1 if exc.code == "refused" else 2
+        return report(exc)
     except Exception as exc:  # a bug, not a refusal: say so distinctly
         print(json.dumps({"ok": False, "code": "unexpected", "error": f"{type(exc).__name__}: {exc}"},
                          ensure_ascii=False), file=sys.stderr)
         return 3
+    finally:
+        if graph is not None:
+            close_brain(graph)
 
 
 if __name__ == "__main__":

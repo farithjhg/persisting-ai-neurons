@@ -284,7 +284,8 @@ def open_brain(directory, clock=time.time, durable=True, half_life_days=30.0):
 
     The directory is locked first (``BrainLockedError`` if another open brain holds it). A torn tail of the log is
     kept in ``events.jsonl.torn.<n>`` and cut off before anything is written; a corrupt committed line raises
-    ``CorruptLogError`` and leaves every file as it was. A refused open releases the lock."""
+    ``CorruptLogError`` and leaves every file as it was. A refused open releases the lock. Once replayed, the brain
+    protects what its loaded packs' manifests protect (see ``neurons.pack.apply_protection``)."""
     os.makedirs(directory, exist_ok=True)
     lock = _DirectoryLock(directory)
     path = os.path.join(directory, EVENTS)
@@ -314,4 +315,7 @@ def open_brain(directory, clock=time.time, durable=True, half_life_days=30.0):
         raise
     graph.log = log
     graph.directory = directory
+    from .pack import apply_protection  # here: neurons.pack runs as a script too (python -m neurons.pack)
+
+    apply_protection(graph)  # what the loaded packs protect
     return graph

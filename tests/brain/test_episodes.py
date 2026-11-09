@@ -948,5 +948,264 @@ class OnFailPropagationTest(unittest.TestCase):
                 self.assertEqual(out["conflicts"][0]["on_fail"], value)
 
 
+# ------------------------------------------------------- co_committed and recorded signals
+
+def graded(clock=None):
+    """The workshop with graded materials and no signals yet: oak is hard, resin and pine are soft."""
+    clock = clock or Clock()
+    g = seed(Graph(clock=clock))
+    g.add_node("material:pine", "material", FACT, name="Pine")
+    g.set_props("material:oak", grade="hard")
+    g.set_props("material:resin", grade="soft")
+    g.set_props("material:pine", grade="soft")
+    return g, EpisodeBrain(g), clock
+
+
+def taught(out):
+    return [(x["signal"], x["src"], x["relation"], x["dst"]) for x in out["learned"]]
+
+
+class DeclareCoCommittedAndRecordedTest(unittest.TestCase):
+    def test_they_are_listed_with_their_filters_and_old_signals_keep_their_shape(self):
+        g, _, _ = graded()
+        declare_signal(g, "pairs", on="accepted", relation="goes_with", delta=0.3)
+        declare_signal(g, "then", on="co_committed", relation="then", delta=0.2,
+                       src_where={"grade": ["hard"]}, dst_where={"grade": ["soft", None]})
+        declare_signal(g, "asked", on="recorded", relation="asked_about", delta=0.1, src="shop:main",
+                       record="inquiry", where={"channel": ["phone"]})
+        self.assertEqual(signals(g), [
+            {"id": "signal:asked", "on": "recorded", "relation": "asked_about", "delta": 0.1, "src": "shop:main",
+             "record": "inquiry", "where": {"channel": ["phone"]}},
+            {"id": "signal:pairs", "on": "accepted", "relation": "goes_with", "delta": 0.3, "src": None},
+            {"id": "signal:then", "on": "co_committed", "relation": "then", "delta": 0.2, "src": None,
+             "src_where": {"grade": ["hard"]}, "dst_where": {"grade": ["soft", None]}},
+        ])
+        self.assertEqual([s["id"] for s in signals(g, on="co_committed")], ["signal:then"])
+
+    def test_redeclaring_without_filters_drops_them(self):
+        g, _, _ = graded()
+        declare_signal(g, "then", on="co_committed", relation="then", delta=0.2, src_where={"grade": ["hard"]})
+        declare_signal(g, "then", on="co_committed", relation="then", delta=0.2)
+        self.assertEqual(signals(g), [{"id": "signal:then", "on": "co_committed", "relation": "then", "delta": 0.2,
+                                       "src": None}])
+        declare_signal(g, "asked", on="recorded", relation="asked_about", delta=0.1, src="shop:main",
+                       record="inquiry", where={"channel": ["phone"]})
+        declare_signal(g, "asked", on="committed", relation="asked_about", delta=0.1, src="shop:main")
+        self.assertNotIn("record", g.node("signal:asked").props)
+        self.assertNotIn("where", g.node("signal:asked").props)
+
+    def test_bad_declarations_are_refused_and_write_nothing(self):
+        g, _, _ = graded()
+        seq = g.seq
+        co = dict(on="co_committed", relation="then", delta=0.2)
+        rec = dict(on="recorded", relation="asked_about", delta=0.1, src="shop:main", record="inquiry")
+        bad = [
+            dict(co, src="shop:main"),                          # learns from the suggestion's `for`
+            dict(co, record="inquiry"), dict(co, where={"a": [1]}),
+            dict(co, src_where={}), dict(co, src_where=[]), dict(co, src_where={"grade": "hard"}),
+            dict(co, src_where={"grade": []}), dict(co, dst_where={"grade": [["hard"]]}),
+            dict(co, dst_where={"grade": [{"x": 1}]}), dict(co, dst_where={"grade": [float("nan")]}),
+            dict(co, dst_where={"": ["hard"]}),
+            dict(rec, src=None), dict(rec, src="shop:ghost"), dict(rec, record=None), dict(rec, record=""),
+            dict(rec, src_where={"grade": ["hard"]}), dict(rec, where={"channel": "phone"}),
+            dict(on="accepted", relation="goes_with", delta=0.3, src_where={"grade": ["hard"]}),
+            dict(on="committed", relation="uses", delta=0.1, src="shop:main", record="inquiry"),
+            dict(on="committed", relation="uses", delta=0.1, src="shop:main", where={"a": [1]}),
+        ]
+        for kw in bad:
+            with self.subTest(**{k: repr(v) for k, v in kw.items()}), self.assertRaises(ValueError):
+                declare_signal(g, "bad", **kw)
+        self.assertEqual(g.seq, seq)
+        self.assertEqual(signals(g), [])
+
+    def test_they_survive_a_restart(self):
+        b = BrainDir()
+        self.addCleanup(b.close)
+        g = b.wake()
+        g.add_node("shop:main", "shop", FACT)
+        declare_signal(g, "then", on="co_committed", relation="then", delta=0.2, dst_where={"grade": ["soft"]})
+        declare_signal(g, "asked", on="recorded", relation="asked_about", delta=0.1, src="shop:main",
+                       record="inquiry", where={"channel": ["phone"]})
+        before = signals(g)
+        self.assertEqual(signals(b.wake()), before)
+
+
+class CoCommittedTest(unittest.TestCase):
+    def test_it_teaches_each_pair_in_commit_order(self):
+        g, b, clock = graded()
+        declare_signal(g, "then", on="co_committed", relation="then", delta=0.2)
+        ep = b.open_episode("job")
+        b.commit(ep, "material:oak")
+        clock.now += 10
+        b.commit(ep, "material:pine")
+        clock.now += 10
+        b.commit(ep, "material:resin")
+        self.assertEqual(sorted(taught(b.close_episode(ep, "done"))), [
+            ("signal:then", "material:oak", "then", "material:pine"),
+            ("signal:then", "material:oak", "then", "material:resin"),
+            ("signal:then", "material:pine", "then", "material:resin"),
+        ])
+        self.assertAlmostEqual(g.effective_weight("material:oak", "then", "material:pine"), 0.2)
+        self.assertIsNone(g.edge("material:pine", "then", "material:oak", LEARNED))
+
+    def test_commitments_at_the_same_moment_teach_both_ways_and_an_item_never_itself(self):
+        g, b, _ = graded()
+        declare_signal(g, "then", on="co_committed", relation="then", delta=0.2)
+        ep = b.open_episode("job")
+        b.commit(ep, "material:oak")
+        b.commit(ep, "material:oak")
+        b.commit(ep, "material:pine")
+        self.assertEqual(sorted(taught(b.close_episode(ep, "done"))), [
+            ("signal:then", "material:oak", "then", "material:pine"),
+            ("signal:then", "material:pine", "then", "material:oak"),
+        ])
+        self.assertIsNone(g.edge("material:oak", "then", "material:oak", LEARNED))
+
+    def test_withdrawn_and_deleted_commitments_teach_nothing(self):
+        g, b, clock = graded()
+        declare_signal(g, "then", on="co_committed", relation="then", delta=0.2)
+        g.add_node("material:ash", "material", FACT)
+        ep = b.open_episode("job")
+        b.commit(ep, "material:oak")
+        clock.now += 1
+        b.withdraw(ep, b.commit(ep, "material:resin")["commitment"]["id"])
+        b.commit(ep, "material:ash")
+        b.commit(ep, "material:pine")
+        g.delete_node("material:ash")
+        self.assertEqual(taught(b.close_episode(ep, "done")),
+                         [("signal:then", "material:oak", "then", "material:pine")])
+
+    def test_src_where_and_dst_where_filter_on_the_fact_props(self):
+        g, b, clock = graded()
+        declare_signal(g, "hard_then_soft", on="co_committed", relation="then", delta=0.2,
+                       src_where={"grade": ["hard"]}, dst_where={"grade": ["soft"]})
+        declare_signal(g, "unnamed", on="co_committed", relation="after", delta=0.1, dst_where={"label": [None]})
+        ep = b.open_episode("job")
+        b.commit(ep, "material:pine")
+        clock.now += 1
+        b.commit(ep, "material:oak")
+        clock.now += 1
+        b.commit(ep, "material:resin")
+        out = taught(b.close_episode(ep, "done"))
+        self.assertEqual([x for x in out if x[0] == "signal:hard_then_soft"],
+                         [("signal:hard_then_soft", "material:oak", "then", "material:resin")])
+        # a prop the neuron lacks counts as null: every material lacks `label`
+        self.assertEqual(sorted(x for x in out if x[0] == "signal:unnamed"), [
+            ("signal:unnamed", "material:oak", "after", "material:resin"),
+            ("signal:unnamed", "material:pine", "after", "material:oak"),
+            ("signal:unnamed", "material:pine", "after", "material:resin"),
+        ])
+
+    def test_a_boolean_never_matches_a_number(self):
+        g, b, _ = graded()
+        g.set_props("material:oak", stock=1)
+        g.set_props("material:pine", stock=True)
+        declare_signal(g, "then", on="co_committed", relation="then", delta=0.2, dst_where={"stock": [True]})
+        ep = b.open_episode("job")
+        b.commit(ep, "material:oak")
+        b.commit(ep, "material:pine")
+        self.assertEqual(taught(b.close_episode(ep, "done")), [("signal:then", "material:oak", "then", "material:pine")])
+
+    def test_a_pair_a_verdict_taught_on_the_same_relation_is_skipped(self):
+        g, b, clock = graded()
+        declare_signal(g, "fits", on="accepted", relation="goes_with", delta=0.5)
+        declare_signal(g, "pairs", on="co_committed", relation="goes_with", delta=0.2)
+        declare_signal(g, "then", on="co_committed", relation="then", delta=0.1)
+        ep = b.open_episode("job")
+        b.commit(ep, "material:oak")
+        clock.now += 1
+        s = b.suggest(ep, "material", MATERIALS, for_item="material:oak")
+        self.assertEqual(winner(s), "material:resin")
+        b.commit(ep, "material:resin")  # accepts the suggestion: the verdict teaches oak -goes_with-> resin
+        out = taught(b.close_episode(ep, "done"))
+        self.assertEqual(sorted(out), [
+            ("signal:fits", "material:oak", "goes_with", "material:resin"),
+            ("signal:then", "material:oak", "then", "material:resin"),
+        ])
+        self.assertAlmostEqual(g.effective_weight("material:oak", "goes_with", "material:resin"), 0.5)
+
+    def test_it_ranks_from_the_suggestions_for(self):
+        g, b, _ = graded()
+        declare_signal(g, "then", on="co_committed", relation="then", delta=0.2)
+        g.reinforce("material:oak", "then", "material:pine", 0.9)
+        s = b.suggest(b.open_episode("job"), "material", MATERIALS, for_item="material:oak")
+        self.assertEqual(winner(s), "material:pine")
+        pine = next(r for r in s["ranked"] if r["item"] == "material:pine")
+        self.assertAlmostEqual(pine["learned"], 0.9)
+        self.assertEqual(winner(b.suggest(b.open_episode("job"), "material", MATERIALS)), "material:resin")
+
+
+class RecordedTest(unittest.TestCase):
+    def setUp(self):
+        self.g, self.b, _ = graded()
+        declare_signal(self.g, "asked", on="recorded", relation="asked_about", delta=0.1, src="shop:main",
+                       record="inquiry", where={"channel": ["phone"]})
+
+    def test_records_whose_data_matches_teach_src_to_their_mentions(self):
+        ep = self.b.open_episode("job")
+        self.b.record(ep, "inquiry", {"channel": "phone"}, mentions=["material:oak", "material:pine"])
+        self.b.record(ep, "inquiry", {"channel": "web"}, mentions=["material:resin"])
+        self.b.record(ep, "inquiry", mentions=["material:resin"])          # no channel: null is not allowed
+        self.b.record(ep, "note", {"channel": "phone"}, mentions=["material:resin"])  # another kind
+        self.assertEqual(taught(self.b.close_episode(ep, "done")), [
+            ("signal:asked", "shop:main", "asked_about", "material:oak"),
+            ("signal:asked", "shop:main", "asked_about", "material:pine"),
+        ])
+        self.assertIsNone(self.g.edge("shop:main", "asked_about", "material:resin", LEARNED))
+
+    def test_without_where_every_record_of_the_kind_teaches(self):
+        declare_signal(self.g, "asked", on="recorded", relation="asked_about", delta=0.1, src="shop:main",
+                       record="inquiry")
+        ep = self.b.open_episode("job")
+        self.b.record(ep, "inquiry", mentions=["material:resin"])
+        self.assertEqual(taught(self.b.close_episode(ep, "done")),
+                         [("signal:asked", "shop:main", "asked_about", "material:resin")])
+
+    def test_mentions_that_are_not_neurons_teach_nothing(self):
+        self.g.add_node("material:ash", "material", FACT)
+        ep = self.b.open_episode("job")
+        self.b.record(ep, "inquiry", {"channel": "phone"}, mentions=["walnut", "material:ash", "material:oak"])
+        self.g.delete_node("material:ash")
+        self.assertEqual(taught(self.b.close_episode(ep, "done")),
+                         [("signal:asked", "shop:main", "asked_about", "material:oak")])
+        self.assertIsNone(self.g.node("walnut"))
+
+    def test_it_teaches_once_per_episode_and_a_replayed_close_learns_nothing(self):
+        ep = self.b.open_episode("job")
+        for _ in range(3):
+            self.b.record(ep, "inquiry", {"channel": "phone"}, mentions=["material:oak", "material:oak"])
+        first = self.b.close_episode(ep, "done", idempotency_key="c")
+        self.assertEqual(len(first["learned"]), 1)
+        seq = self.g.seq
+        self.assertEqual(self.b.close_episode(ep, "done"), dict(first, replayed=True))
+        self.assertEqual(self.b.close_episode(ep, "done", idempotency_key="c"), dict(first, replayed=True))
+        self.assertEqual(self.g.seq, seq)
+        self.assertEqual(self.g.evidence("shop:main", "asked_about", "material:oak"), {"+": 1, "-": 0})
+        self.assertAlmostEqual(self.g.effective_weight("shop:main", "asked_about", "material:oak"), 0.1)
+
+    def test_it_ranks_from_its_src_with_or_without_for(self):
+        self.g.reinforce("shop:main", "asked_about", "material:pine", 0.9)
+        for for_item in (None, "tool:saw"):
+            with self.subTest(for_item=for_item):
+                s = self.b.suggest(self.b.open_episode("job"), "material", MATERIALS, for_item=for_item)
+                self.assertEqual(winner(s), "material:pine")
+                self.assertAlmostEqual(s["ranked"][0]["learned"], 0.9)
+
+
+class CoCommittedEpisodesTest(unittest.TestCase):
+    def test_a_replayed_close_teaches_pairs_exactly_once(self):
+        g, b, clock = graded()
+        declare_signal(g, "then", on="co_committed", relation="then", delta=0.2)
+        ep = b.open_episode("job")
+        b.commit(ep, "material:oak")
+        clock.now += 1
+        b.commit(ep, "material:pine")
+        first = b.close_episode(ep, "done")
+        seq = g.seq
+        self.assertEqual(b.close_episode(ep, "done"), dict(first, replayed=True))
+        self.assertEqual(g.seq, seq)
+        self.assertEqual(g.evidence("material:oak", "then", "material:pine"), {"+": 1, "-": 0})
+
+
 if __name__ == "__main__":
     unittest.main()

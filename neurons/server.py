@@ -56,8 +56,10 @@ from . import __version__
 from .consult import ConsultBrain, ConsultError
 from .episodes import (CONSTRAINT, COUNTER, EPISODE, OUTCOMES, OWNER, SIGNAL, SIGNAL_ON, AlreadySettled,
                        EpisodeBrain, EpisodeClosed, Vetoed, constraints, declare_constraint, declare_signal, signals)
-from .graph import EPISODIC, FACT, ProtectedError, ReferencedError, edge_key
+from .episodes import _where as _signal_where
+from .graph import EPISODIC, FACT, LEARNED, ProtectedError, ReferencedError, edge_key
 from .knowledge import KnowledgeBrain, KnowledgeError, _dispatch
+from .pack import MANIFEST_TYPE, apply_protection
 from .store import BrainLockedError, open_brain
 from .trust import TrustBrain, TrustError
 from .trust import dispatch as trust_dispatch
@@ -636,7 +638,12 @@ class Api:
             return 200, {"facts": [self._fact(n) for n in found[:int(limit)]], "total": len(found)}
 
     def op_admin_facts_read(self, request, nid):
-        self._query(request, ())
+        """The fact and its FACT synapses; with ``history=true`` also ``history``, how many learned and episodic
+        synapses touch it (a fact with history is retired, not deleted, by a pack that drops it). Opt-in: a plain read
+        answers exactly what it always did, so a client comparing reads sees no change when the brain learns."""
+        q = self._query(request, ("history",))
+        if q.get("history", "false") not in ("true", "false"):
+            raise _bad("'history' must be true or false")
         request.key("admin.facts.read")
         with self._locked():
             n = self._fact_node(nid)
@@ -646,12 +653,36 @@ class Api:
                    for e in self.graph.out(nid, layer=FACT)]
             inn = [{"src": e.src, "rel": e.rel, "weight": e.weight, "props": copy.deepcopy(e.props)}
                    for e in self.graph.inn(nid, layer=FACT)]
-            return 200, {**self._fact(n), "out": out, "in": inn}
+            read = {**self._fact(n), "out": out, "in": inn}
+            if q.get("history") == "true":  # what was learned or lived with this fact
+                touching = self.graph.out(nid) + self.graph.inn(nid)
+                read["history"] = len({(e.src, e.rel, e.dst, e.layer) for e in touching
+                                       if e.layer in (LEARNED, EPISODIC)})
+            return 200, read
+
+    @staticmethod
+    def _prop_names(body, key, props):
+        """The optional ``keep`` or ``mint`` list of a fact's declaration: distinct prop names, none declared in
+        ``props`` and none a reserved name."""
+        names = body.get(key, [])
+        if not isinstance(names, list) or not all(isinstance(n, str) and n for n in names) \
+                or len(set(names)) != len(names):
+            raise _bad(f"{key!r} must be a list of distinct non-empty prop names")
+        taken = sorted(set(names) & (set(props) | set(NODE_RESERVED)))
+        if taken:
+            raise _bad(f"{key!r} can't name {', '.join(taken)}: a declared prop or a reserved name")
+        return names
 
     def op_admin_facts_declare(self, request, nid):
-        """Declare a FACT neuron, or replace its props: 201 when created, 200 when it existed."""
+        """Declare a FACT neuron, or replace its props: 201 when created, 200 when it existed. The props named in
+        ``keep`` are the application's: the replace never unsets them. Those named in ``mint`` are secrets the brain
+        makes: one absent is set to a fresh random token, one present is never changed. With ``merge: true`` the
+        props are set over the ones held and nothing is unset (an existing fact only)."""
         _id(nid, "the fact's id")
-        body = request.body(required=("type",), optional=("props",))
+        body = request.body(required=("type",), optional=("props", "keep", "mint", "merge"))
+        merge = body.get("merge", False)
+        if not isinstance(merge, bool):
+            raise _bad("'merge' must be true or false")
         kind = _id(body.get("type"), "'type'")
         if kind in RULES:
             raise ApiError(409, "conflict", f"a {kind} is declared through the {kind}s routes, not as a fact")
@@ -660,15 +691,25 @@ class Api:
         if nid == COUNTER:
             raise ApiError(409, "conflict", f"{nid!r} is the episode counter's id: the library's, not a fact's")
         props = _props(body, NODE_RESERVED)
+        keep = self._prop_names(body, "keep", props)
+        mint = self._prop_names(body, "mint", props)
+        if set(keep) & set(mint):
+            raise _bad("'keep' and 'mint' can't name the same prop")
         request.key("admin.facts.declare")
         with self._locked():
             existing = self.graph.node(nid)
             if existing is not None and (existing.layer != FACT or existing.type != kind):
                 raise ApiError(409, "conflict", f"{nid!r} exists as a {existing.layer} {existing.type!r} neuron")
-            stale = sorted(set(existing.props) - set(props)) if existing is not None else []
+            if merge and existing is None:
+                raise _not_found(f"no fact {nid!r} to merge props into")
+            held = existing.props if existing is not None else {}
+            stale = [] if merge else sorted(set(held) - set(props) - set(keep) - set(mint))
+            props = dict(props, **{m: secrets.token_urlsafe(12) for m in mint if m not in held})
             self.graph.add_node(nid, kind, FACT, **props)  # merges props: the stale ones go next
             if stale:
                 self.graph.unset_props(nid, *stale)
+            if kind == MANIFEST_TYPE:
+                apply_protection(self.graph)
             return (200 if existing is not None else 201), self._fact(self.graph.node(nid))
 
     def op_admin_facts_delete(self, request, nid):
@@ -693,6 +734,8 @@ class Api:
                 raise ApiError(409, "referenced", str(exc)) from None
             except ProtectedError as exc:
                 raise ApiError(409, "protected", str(exc)) from None
+            if n.type == MANIFEST_TYPE:
+                apply_protection(self.graph)
             return 200, {"deleted": nid, "existed": True}
 
     def op_admin_synapses_declare(self, request, src, rel, dst):
@@ -851,7 +894,8 @@ class Api:
 
     def op_admin_signals_declare(self, request, sid):
         nid = self._rule_id(sid, SIGNAL)
-        body = request.body(required=("on", "relation", "delta"), optional=("src",))
+        body = request.body(required=("on", "relation", "delta"),
+                            optional=("src", "src_where", "dst_where", "record", "where"))
         if body["on"] not in SIGNAL_ON:
             raise _bad(f"'on' must be one of {', '.join(SIGNAL_ON)}")
         _id(body["relation"], "'relation'")
@@ -865,14 +909,30 @@ class Api:
         src = body.get("src")
         if src is not None and (not isinstance(src, str) or not src):
             raise _bad("'src' must be a non-empty neuron id")
-        if (body["on"] == "committed") != (src is not None):
-            raise _bad("a committed signal needs a 'src'; an accepted or rejected one takes none")
+        if (body["on"] in ("committed", "recorded")) != (src is not None):
+            raise _bad("a committed or recorded signal needs a 'src'; the other outcomes take none")
+        filters = {k: body[k] for k in ("src_where", "dst_where", "record", "where") if k in body}
+        allowed = {"co_committed": ("src_where", "dst_where"), "recorded": ("record", "where")}.get(body["on"], ())
+        extra = sorted(set(filters) - set(allowed))
+        if extra:
+            raise _bad(f"a {body['on']} signal takes no {', '.join(repr(k) for k in extra)}")
+        if body["on"] == "recorded":
+            if "record" not in filters:
+                raise _bad("a recorded signal needs a 'record' kind")
+            _id(filters["record"], "'record'")
+        for k in ("src_where", "dst_where", "where"):
+            if k in filters:
+                try:
+                    _signal_where(filters[k], f"'{k}'")
+                except ValueError as exc:
+                    raise _bad(str(exc)) from None
         request.key("admin.signals.declare")
         with self._locked():
             existing = self._rule_node(nid, SIGNAL)
             if src is not None and (self.graph.node(src) is None or self.graph.node(src).type in RULES):
                 raise ApiError(422, "unknown_neuron", f"'src' {src!r} is not a neuron of this brain, or is a rule")
-            self._library(declare_signal, self.graph, nid, on=body["on"], relation=body["relation"], delta=delta, src=src)
+            self._library(declare_signal, self.graph, nid, on=body["on"], relation=body["relation"], delta=delta, src=src,
+                          **filters)
             return (200 if existing is not None else 201), next(s for s in signals(self.graph) if s["id"] == nid)
 
     def op_admin_signals_delete(self, request, sid):
@@ -1266,7 +1326,14 @@ def main(argv=None):
                         help="seconds to wait for the brain before answering 503")
     parser.add_argument("--request-timeout", type=float, default=5.0,
                         help="seconds a connection may stay silent before it is closed (408 mid-body)")
+    parser.add_argument("--pack", action="append", metavar="FILE",
+                        help="a pack to load into the brain before serving (repeatable, loaded in the order given)")
+    parser.add_argument("--adopt", action="store_true", help="let --pack take over declarations no pack owns")
+    parser.add_argument("--allow-rule-changes", action="store_true",
+                        help="let --pack change or remove enforced constraints, catalogues or the learn policy")
     args = parser.parse_args(argv)
+    if (args.adopt or args.allow_rule_changes) and not args.pack:
+        parser.error("--adopt and --allow-rule-changes apply to --pack")
     name = args.name or os.path.basename(os.path.normpath(args.brain))
     if not re.fullmatch(r"[A-Za-z0-9._-]+", name):
         parser.error(f"brain name {name!r}: use letters, digits, '.', '_' or '-' (pass --name)")
@@ -1306,6 +1373,22 @@ def main(argv=None):
     except BrainLockedError as error:
         print(error, file=sys.stderr, flush=True)
         return 2
+    if args.pack:
+        from .pack import PackError, apply_files, close_brain, report
+
+        try:
+            for result in apply_files(graph, args.pack, name, adopt=args.adopt,
+                                      allow_rule_changes=args.allow_rule_changes):
+                print(json.dumps({"pack": result["pack"], "version": result["version"],
+                                  "steps": len(result["steps"]),
+                                  **({"warnings": result["warnings"]} if result.get("warnings") else {})},
+                                 ensure_ascii=False), file=sys.stderr, flush=True)
+        except PackError as exc:
+            close_brain(graph)
+            return report(exc)
+        except BaseException:
+            close_brain(graph)
+            raise
     try:
         server = make_server(graph, token, name, host=args.host, port=args.port, lock_timeout=args.lock_timeout,
                              request_timeout=args.request_timeout, admin_token=admin_token,

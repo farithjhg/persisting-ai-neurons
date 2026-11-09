@@ -106,8 +106,33 @@ class Graph:
         self.seq = 0          # sequence number of the last applied event
         self.activity = {}    # neuron key -> [last_used, uses]
         self._dirty = set()   # activity not yet persisted
-        self.protected_types = frozenset(protected_types)
-        self.protected_relations = frozenset(protected_relations)
+        # What the owner protects, and what loaded packs protect (neurons.pack); the protected_* sets are the union.
+        self._own_types, self._own_relations = frozenset(protected_types), frozenset(protected_relations)
+        self._pack_types, self._pack_relations = frozenset(), frozenset()
+
+    @property
+    def protected_types(self):
+        return self._own_types | self._pack_types
+
+    @protected_types.setter
+    def protected_types(self, value):
+        # The owner's part: what it kept of its own, plus what it adds beyond what the packs protect.
+        value = frozenset(value)
+        self._own_types = (self._own_types & value) | (value - self._pack_types)
+
+    @property
+    def protected_relations(self):
+        return self._own_relations | self._pack_relations
+
+    @protected_relations.setter
+    def protected_relations(self, value):
+        value = frozenset(value)
+        self._own_relations = (self._own_relations & value) | (value - self._pack_relations)
+
+    def set_pack_protection(self, types, relations):
+        """What the loaded packs protect, on top of the owner's own: an owner assigning ``protected_types`` or
+        ``protected_relations`` later replaces only its own part, never the packs'."""
+        self._pack_types, self._pack_relations = frozenset(types), frozenset(relations)
 
     # ------------------------------------------------------------------ writes
 

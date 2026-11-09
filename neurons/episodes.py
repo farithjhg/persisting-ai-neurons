@@ -12,7 +12,10 @@ A constraint and a signal are FACT neurons, so they are curated data, logged, sn
 - Both are named by their neuron id: ``"constraint:<name>"`` / ``"signal:<name>"``; the prefix is added when the id
   given lacks it. Declaring again under the same id replaces the rule.
 - A signal says what an outcome teaches. ``accepted`` and ``rejected`` reinforce ``suggestion.for -relation->
-  suggestion.item``; ``committed`` reinforces ``src -relation-> item`` for every commitment kept.
+  suggestion.item``; ``committed`` reinforces ``src -relation-> item`` for every commitment kept; ``co_committed``
+  reinforces ``a -relation-> b`` for every ordered pair of kept commitments (b committed at or after a), optionally
+  filtered by ``src_where``/``dst_where`` on the neurons' props; ``recorded`` reinforces ``src -relation-> m`` for
+  every existing neuron ``m`` mentioned by a record of kind ``record`` whose data matches ``where``.
 
 Standard library only; the brain knows nothing about the use case.
 """
@@ -28,6 +31,7 @@ from .privacy import mask
 
 CONSTRAINT = "constraint"
 SIGNAL = "signal"
+PACK_MANIFEST = "neurons_pack"  # neurons.pack's manifests (its MANIFEST_TYPE)
 PATH_HITS_RECORD = "path_hits_record"
 PATH = "path"
 SHAPES = (PATH_HITS_RECORD, PATH, "membership", "compare", "count", "required", "scope")  # constraint/v1's kinds
@@ -36,7 +40,8 @@ MOMENTS = ("suggest", "act", "recheck")
 ON_FAIL = ("handover", "refuse", "refuse_with_alternative", "cancel", "confirm", "drop", "flag")
 OWNER = re.compile(r"(usecase|tenant):\S+")  # usecase:<name> or tenant:<id>
 RESERVED = ("enforced", "type", "layer", "self", "")  # the listing's key, the graph call's own names, the empty name
-SIGNAL_ON = ("accepted", "rejected", "committed")
+SIGNAL_ON = ("accepted", "rejected", "committed", "co_committed", "recorded")
+SIGNAL_FILTERS = ("src_where", "dst_where", "record", "where")  # optional signal fields, listed only when declared
 EPISODE = "episode"
 COUNTER = "episodes:counter"  # an EPISODIC neuron holding the next number per kind, so ids are never reused
 OUTCOMES = ("accepted", "rejected", "lapsed")
@@ -175,20 +180,71 @@ def declare_constraint(graph, id, paths=None, record=None, *, shape=None, **fiel
     return nid
 
 
-def declare_signal(graph, id, on, relation, delta, src=None):
-    """Declare (or redeclare) a learning signal; returns its neuron id."""
+def _where(value, what):
+    """A filter map ``{name: [allowed JSON scalar, ...]}``, checked and copied; None stays None."""
+    if value is None:
+        return None
+    if not isinstance(value, dict) or not value:
+        raise ValueError(f"{what} must be a non-empty object of name -> list of allowed values (omit it to match any)")
+    out = {}
+    for key, allowed in value.items():
+        _name(key, f"{what} key")
+        if not isinstance(allowed, list) or not allowed:
+            raise ValueError(f"{what}[{key!r}] must be a non-empty list of allowed values")
+        for v in allowed:
+            if not (v is None or isinstance(v, (str, bool, int))
+                    or (isinstance(v, float) and math.isfinite(v))):
+                raise ValueError(f"{what}[{key!r}] may only hold JSON scalars (string, number, boolean, null)")
+        out[key] = list(allowed)
+    return out
+
+
+def _same_scalar(a, b):
+    """JSON equality: a boolean never equals a number, 1 equals 1.0."""
+    return isinstance(a, bool) == isinstance(b, bool) and (a is None) == (b is None) and a == b
+
+
+def _matches(where, values):
+    """True when ``where`` is absent or every named value (missing counts as null) is one of its allowed values."""
+    if not where:
+        return True
+    if not isinstance(values, dict):
+        return False
+    return all(any(_same_scalar(values.get(k), v) for v in allowed) for k, allowed in where.items())
+
+
+def declare_signal(graph, id, on, relation, delta, src=None, *, src_where=None, dst_where=None, record=None,
+                   where=None):
+    """Declare (or redeclare) a learning signal; returns its neuron id.
+
+    ``src`` is required by ``committed`` and ``recorded`` and refused by the others; ``src_where``/``dst_where`` only
+    by ``co_committed``; ``record`` (required) and ``where`` only by ``recorded``. A where map is ``{name: [allowed
+    JSON scalar, ...]}``; a name the neuron's props (or the record's data) lack counts as null."""
     nid = _neuron(graph, id, SIGNAL)
     _name(relation, "relation")
     if on not in SIGNAL_ON:
         raise ValueError(f"on must be one of {SIGNAL_ON}, got {on!r}")
     if isinstance(delta, bool) or not isinstance(delta, Real) or not math.isfinite(delta) or delta == 0:
         raise ValueError(f"delta must be a non-zero number, got {delta!r}")
-    if on == "committed":
-        if src is None or graph.node(src) is None:
-            raise ValueError(f"a committed signal needs a src neuron that exists, got {src!r}")
+    if on in ("committed", "recorded"):
+        if not isinstance(src, str) or not src or graph.node(src) is None:
+            raise ValueError(f"a {on} signal needs a src neuron that exists, got {src!r}")
     elif src is not None:
         raise ValueError(f"an {on} signal learns from the suggestion's `for`; it takes no src")
-    graph.add_node(nid, SIGNAL, FACT, on=on, relation=relation, delta=float(delta), src=src)
+    filters = {"src_where": _where(src_where, "src_where"), "dst_where": _where(dst_where, "dst_where"),
+               "record": record, "where": _where(where, "where")}
+    if on == "recorded":
+        _name(record, "record kind")
+    allowed = {"co_committed": ("src_where", "dst_where"), "recorded": ("record", "where")}.get(on, ())
+    extra = [k for k, v in filters.items() if v is not None and k not in allowed]
+    if extra:
+        raise ValueError(f"an {on} signal takes no {', '.join(extra)}")
+    declared = {k: v for k, v in filters.items() if v is not None}
+    with graph.lock:
+        graph.add_node(nid, SIGNAL, FACT, on=on, relation=relation, delta=float(delta), src=src, **declared)
+        stale = [k for k in SIGNAL_FILTERS if k not in declared and k in graph.node(nid).props]
+        if stale:
+            graph.unset_props(nid, *stale)
     return nid
 
 
@@ -231,7 +287,8 @@ def _enforced(graph):
 def signals(graph, on=None):
     """The declared signals, in id order; only those for outcome ``on`` when given."""
     return [{"id": n.id, "on": n.props["on"], "relation": n.props["relation"],
-             "delta": n.props["delta"], "src": n.props.get("src")}
+             "delta": n.props["delta"], "src": n.props.get("src"),
+             **{k: copy.deepcopy(n.props[k]) for k in SIGNAL_FILTERS if n.props.get(k) is not None}}
             for n in _declared(graph, SIGNAL, "on", "relation", "delta") if on is None or n.props["on"] == on]
 
 
@@ -625,7 +682,7 @@ class EpisodeBrain:
         (source, relation) once."""
         sources = set()
         for sig in signals(self.graph):
-            src = for_item if sig["on"] in ("accepted", "rejected") else sig["src"]
+            src = for_item if sig["on"] in ("accepted", "rejected", "co_committed") else sig["src"]
             if src is not None:
                 sources.add((src, sig["relation"]))
         return sum(self.graph.effective_weight(src, rel, candidate, LEARNED) for src, rel in sorted(sources))
@@ -892,6 +949,11 @@ class EpisodeBrain:
           item is committed (not withdrawn) counts as accepted; lapsed ones and those without ``for`` teach nothing.
           When one episode settles the same (for, item) both ways, its last settled suggestion decides.
         - ``committed``: ``src -relation-> item`` for every commitment not withdrawn.
+        - ``co_committed``: ``a -relation-> b`` for every ordered pair of distinct items of commitments not withdrawn
+          where a's FACT props match ``src_where``, b's match ``dst_where`` and b was committed at or after a; a pair
+          an accepted/rejected verdict of this episode already taught on the same relation is skipped.
+        - ``recorded``: ``src -relation-> m`` for every existing neuron ``m`` a record of kind ``record`` mentions,
+          when the record's data matches ``where``.
 
         A neuron deleted since it was suggested or committed teaches nothing, so ``learned`` is exactly what is applied.
 
@@ -912,7 +974,8 @@ class EpisodeBrain:
             if p["pending_suggestion"] is not None:
                 changes.update(self._settled(p, p["pending_suggestion"], "lapsed"))
             suggestions = changes.get("suggestions", p["suggestions"])
-            kept = [c["item"] for c in p["commitments"] if c["status"] == "committed"]
+            kept_commitments = [c for c in p["commitments"] if c["status"] == "committed"]
+            kept = [c["item"] for c in kept_commitments]
             plan, seen = [], set()
 
             def teach(sig, src, dst):
@@ -939,6 +1002,45 @@ class EpisodeBrain:
                 for sig in declared:
                     if sig["on"] == "committed":
                         teach(sig, sig["src"], item)
+            by_verdict = {}  # accepted/rejected -> the relations its signals teach
+            for sig in declared:
+                if sig["on"] in ("accepted", "rejected"):
+                    by_verdict.setdefault(sig["on"], set()).add(sig["relation"])
+
+            def fact_matches(where, item):
+                if not where:
+                    return True
+                node = self.graph.node(item)
+                return node is not None and node.layer == FACT and _matches(where, node.props)
+
+            for sig in declared:
+                if sig["on"] != "co_committed":
+                    continue
+                for a in kept_commitments:
+                    if not fact_matches(sig.get("src_where"), a["item"]):
+                        continue
+                    for b in kept_commitments:
+                        if a is b or a["item"] == b["item"] or b.get("at", 0) < a.get("at", 0):
+                            continue
+                        if sig["relation"] in by_verdict.get(verdicts.get((a["item"], b["item"])), ()):
+                            continue
+                        if fact_matches(sig.get("dst_where"), b["item"]):
+                            teach(sig, a["item"], b["item"])
+            def learnable(nid):
+                # A record mentions what its caller likes: only plain facts learn from it, never a rule, a consult
+                # neuron or a pack's manifest (a learned synapse there would block its owner from removing it).
+                node = self.graph.node(nid)
+                return node is not None and node.layer == FACT \
+                    and node.type not in (CONSTRAINT, SIGNAL, PACK_MANIFEST) and not node.type.startswith("consult_")
+
+            for sig in declared:
+                if sig["on"] != "recorded" or not learnable(sig["src"]):
+                    continue
+                for rec in p["records"]:
+                    if rec["kind"] == sig["record"] and _matches(sig.get("where"), rec.get("data")):
+                        for m in rec.get("mentions", ()):
+                            if learnable(m):
+                                teach(sig, sig["src"], m)
             result = {"episode": ep, "learned": plan}
             changes.update(status="closed", outcome=outcome, closed_at=self.graph.clock(), closed=result)
             self._write(n, idempotency_key, "close", result, **changes)

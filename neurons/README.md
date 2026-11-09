@@ -192,11 +192,40 @@ running brain:
 ```bash
 python -m neurons.pack check my-domain.json
 python -m neurons.pack load my-domain.json --url http://localhost:8000 --brain demo   # NEURONS_ADMIN_TOKEN
+python -m neurons.pack load my-domain.json --dir ./brain       # a brain directory, opened in this process
+python -m neurons.server --brain ./brain --pack my-domain.json  # load before serving (neurons.mcp too)
 ```
 
-A pack holds facts, synapses, constraints, signals, consult catalogues and the consult learn policy. Loading the same
-pack again writes nothing, and `plan` shows the difference without writing. Changing or removing a rule needs
-`--allow-rule-changes`, and one pack can't take over what another owns. Examples are in `examples/packs`.
+A pack holds facts, synapses, constraints, signals, consult catalogues, the consult learn policy, the types and
+relations it protects, and coverage checks. Loading the same pack again writes nothing, and `plan` shows the
+difference without writing. Changing or removing a rule needs `--allow-rule-changes`, and one pack can't take over
+what another owns. Examples are in `examples/packs`. What a pack can say, beyond plain facts and rules:
+- **`keep` and `mint` on a fact.** `keep` names props the running application owns (counters, state): a load never
+  sets, changes or unsets them. `mint` names secrets the brain makes once: a random token when the prop is absent,
+  never changed after. Neither is written in the pack, compared by `plan` or exported.
+- **Retire instead of fail.** A fact a new version no longer declares is removed, unless learned or episodic synapses
+  touch it: then it is retired, kept as it was plus `retired: true`, still owned by the pack, until a version declares
+  it again. The synapses the pack declared for it are removed either way. The retirement merges `retired: true` into
+  the props, so nothing the application writes meanwhile is reverted.
+- **`protect`**: `{"types": [...], "relations": [...]}`. A fact of a protected type can't be deleted while a protected
+  relation links it. The brain protects the union over every loaded pack, after each load and whenever a brain
+  directory is opened. Dropping a protected type or relation needs `--allow-rule-changes`. An owner (a `prepare`,
+  say) assigning `graph.protected_types` or `protected_relations` replaces only its own part, never the packs'.
+- **Only enforced constraints.** A constraint this engine would store with `enforced: false` is refused by `plan`
+  (it would veto nothing), and `export` never writes the brain-added `enforced` field.
+- **`checks`**: `[{"id", "type", "any": [{"path": [rel, ...]} | {"prop": {name: value}}], "level"?}]`, coverage
+  before go-live, read from the pack alone: every fact of `type` must reach a fact through the pack's synapses along
+  one `path`, or hold exactly one `prop`'s values. At `level` `refuse` (the default) the pack is invalid and the error
+  names the failing facts (the first ten, then a count); at `warn` they are listed under `warnings` in the result of
+  `plan`, `load`, `apply` and `check` (and the command line prints them). Checks are part of the pack's content hash
+  and are kept in its manifest, so `export` writes them back.
+
+From Python, `neurons.pack.apply(pack, graph, adopt=False, allow_rule_changes=False)` loads a pack into a brain held in
+this process through `LocalAdmin`, the server's own admin routes without a socket or token, so every declaration is
+validated exactly as over HTTP; a plan with refusals raises `PackError("refused")` and writes nothing.
+`python -m neurons.server` and `python -m neurons.mcp` (with `--brain`) take `--pack FILE` (repeatable, loaded in
+order), `--adopt` and `--allow-rule-changes`, after the brain opens and before serving; a refusal prints one JSON line
+on stderr and exits 1 (2 for any other pack error), closing the brain.
 
 The host asks the brain before its own model with `POST /v1/brains/<b>/consult/recall`:
 - **HIT:** a learned answer comes back, with no model call.
@@ -227,7 +256,11 @@ the rate and its bound. The brain never calls a model.
   shapes are enforced by the engine and every fully-specified constraint carries `enforced: true`.
 - **A signal** (`declare_signal`) is a FACT neuron that says what an outcome teaches. An `accepted` or `rejected`
   signal reinforces `suggestion.for -relation-> suggestion.item`. A `committed` signal reinforces
-  `src -relation-> item` for every commitment that was not withdrawn.
+  `src -relation-> item` for every commitment that was not withdrawn. A `co_committed` signal reinforces `a -relation->
+  b` for every ordered pair of kept commitments where `b` was committed at or after `a` (optionally filtered by
+  `src_where`/`dst_where` on the neurons' props), skipping a pair a verdict in the same episode already taught. A
+  `recorded` signal reinforces `src -relation-> m` for every plain fact `m` (never a rule, a consult neuron or a
+  pack manifest) mentioned by a record of kind `record` whose data matches `where`.
 - **An episode** is one EPISODIC neuron holding its context, records, suggestions, commitments and idempotency keys.
   Every operation is one logged write to it.
 
@@ -239,8 +272,8 @@ Everything below is importable from `neurons`.
 |---|---|---|
 | `declare_constraint(graph, id, paths=None, record=None, *, shape=None, **fields)` | the neuron id | Without `shape`, 0.2.0's call: `paths` is a list of relation lists, e.g. `[["contains", "has_allergen"]]`, and `record` the kind whose mentions end a forbidden path. With `shape`, the `constraint/v1` form (below). `id` is the neuron id; `constraint:` is prefixed when missing. Declaring again replaces the whole rule. |
 | `constraints(graph)` | list | Every declared constraint, in id order, with its id and stored fields. A rule in the `constraint/v1` form carries `enforced`; a rule declared as 0.2.0 declared it is listed as 0.2.0 listed it, without the key, and is enforced: read `c.get("enforced", True)`. |
-| `signals(graph, on=None)` | list | The declared signals, in id order (`id`, `on`, `relation`, `delta`, `src`); only those for outcome `on` when given. |
-| `declare_signal(graph, id, on, relation, delta, src=None)` | the neuron id | `on` is `accepted`, `rejected` or `committed`. `delta` is a finite non-zero number. A `committed` signal needs an existing `src`; an `accepted`/`rejected` one takes none (it learns from the suggestion's `for`). `signal:` is prefixed when missing. |
+| `signals(graph, on=None)` | list | The declared signals, in id order (`id`, `on`, `relation`, `delta`, `src`, and `src_where`, `dst_where`, `record`, `where` when declared); only those for outcome `on` when given. |
+| `declare_signal(graph, id, on, relation, delta, src=None, *, src_where=None, dst_where=None, record=None, where=None)` | the neuron id | `on` is `accepted`, `rejected`, `committed`, `co_committed` or `recorded`. `delta` is a finite non-zero number. A `committed` or `recorded` signal needs an existing `src`; the others take none (they learn from the suggestion's `for`). `src_where`/`dst_where` are `co_committed`'s only; `record` (required) and `where` are `recorded`'s only. A where map is `{name: [allowed JSON scalar, ...]}`; a name the props (or the record's data) lack counts as null. `signal:` is prefixed when missing. |
 | `EpisodeBrain(graph)` | | The episode API over a brain. |
 | `open_episode(kind, context=None, subject=None)` | `"<kind>:<nnnn>"` | Ids are never reused, even after restarts or archiving episodes, as long as the `episodes:counter` neuron that holds the numbers is never archived or deleted. String values in `context` are masked (card numbers, phone numbers, email addresses); keys are kept as given. |
 | `record(ep, kind, data=None, mentions=(), idempotency_key=None)` | `{"record", "conflicts"}` | String values in `data` are masked. When a constraint reads `kind`, every open commitment is re-checked, and each conflict is returned as `{"commitment", "item", "reason"}`. `kind="declined"` settles the pending suggestion as rejected. |
@@ -278,8 +311,8 @@ print([x["id"] for x in signals(g)])
 ```
 
 **Learned score.** For each candidate, learned is the sum of the effective LEARNED weights into it, for each distinct
-(source, relation) pair of the declared signals. The source is `for_item` for `accepted`/`rejected` signals and `src`
-for `committed` ones.
+(source, relation) pair of the declared signals. The source is `for_item` for `accepted`/`rejected`/`co_committed`
+signals and `src` for `committed`/`recorded` ones.
 
 **What a close teaches.**
 - Each declared signal teaches each synapse at most once per episode, passing the episode id, so a synapse counts the
@@ -347,6 +380,8 @@ NEURONS_BRAIN_TOKEN="$(openssl rand -hex 32)" NEURONS_ADMIN_TOKEN="$(openssl ran
 - It binds `127.0.0.1` by default and speaks plain HTTP: anything beyond one machine puts a TLS terminator in front.
 - `--name` is the brain's name in the URL (default: the directory's base name). `--port 0` picks a free port.
 - `--lock-timeout` (default 2 s): how long a request waits for the brain before the server answers 503.
+- `--pack FILE` (repeatable), `--adopt`, `--allow-rule-changes`: load domain packs into the brain after it opens and
+  before serving (see "Consult and domain packs"). Reloading an identical pack writes nothing.
 - `--request-timeout` (default 5 s): how long a connection may stay silent. A body that stops arriving gets 408, and
   an idle connection is closed. SIGTERM waits at most this long for an idle client, so keep it under your
   supervisor's grace period (Docker's is 10 s).
@@ -482,8 +517,8 @@ routes, and each request logs one line whose `op` is `admin.<resource>.<verb>` (
 | Route | Body | Answer |
 |---|---|---|
 | `GET .../admin/facts?type=&limit=` | | `200 {"facts": [...], "total"}`: FACT-layer neurons (constraints and signals are FACT neurons too), id order, at most `limit` (default 200, at most 1000) |
-| `GET .../admin/facts/{id}` | | `200 {"id", "type", "layer", "props", "out": [{"rel", "dst", "weight", "props"}], "in": [{"src", "rel", "weight", "props"}]}`, FACT synapses only; 404 unless `id` is a FACT neuron |
-| `PUT .../admin/facts/{id}` | `{"type", "props"?}` | `201`/`200 {"id", "type", "layer": "fact", "props"}`; the props replace the old ones |
+| `GET .../admin/facts/{id}?history=` | | `200 {"id", "type", "layer", "props", "out": [{"rel", "dst", "weight", "props"}], "in": [{"src", "rel", "weight", "props"}]}`, FACT synapses only; with `history=true` also `history`, the number of LEARNED and EPISODIC synapses touching it (opt-in, so a plain read is unchanged); 404 unless `id` is a FACT neuron |
+| `PUT .../admin/facts/{id}` | `{"type", "props"?, "keep"?, "mint"?, "merge"?}` | `201`/`200 {"id", "type", "layer": "fact", "props"}`; the props replace the old ones, except those named in `keep` (never unset) and `mint` (set to a random token when absent, never changed); with `merge: true` they are set over the held ones and nothing is unset (404 when the fact doesn't exist) |
 | `DELETE .../admin/facts/{id}?cascade=true` | | `200 {"deleted", "existed"}`; 409 `referenced` while synapses remain and `cascade` isn't set, 409 `protected` when the library refuses |
 | `PUT .../admin/facts/{src}/synapses/{rel}/{dst}` | `{"weight"?, "props"?}` | `201`/`200 {"src", "rel", "dst", "layer": "fact", "weight", "props"}`; weight (default 1) and props replace the old ones |
 | `DELETE .../admin/facts/{src}/synapses/{rel}/{dst}` | | `200 {"deleted", "existed"}` |
@@ -492,7 +527,7 @@ routes, and each request logs one line whose `op` is `admin.<resource>.<verb>` (
 | `PUT .../admin/constraints/{id}` | `{"shape", "owner", "engine"?, "on_fail"?, ...the shape's fields}` | `201`/`200` the constraint, with `enforced` |
 | `DELETE .../admin/constraints/{id}?owner=` | | `200 {"deleted", "existed"}`; `owner` (required) says who deletes |
 | `GET .../admin/signals` | | `200 {"signals": [...]}`, id order |
-| `PUT .../admin/signals/{id}` | `{"on", "relation", "delta", "src"?}` | `201`/`200 {"id", "on", "relation", "delta", "src"}` |
+| `PUT .../admin/signals/{id}` | `{"on", "relation", "delta", "src"?, "src_where"?, "dst_where"?, "record"?, "where"?}` | `201`/`200 {"id", "on", "relation", "delta", "src", ...}`, with the same rules as `declare_signal` |
 | `DELETE .../admin/signals/{id}` | | `200 {"deleted", "existed"}` |
 
 - Ids and relations declared over HTTP are 1 to 200 printable characters without whitespace; `constraint:` and

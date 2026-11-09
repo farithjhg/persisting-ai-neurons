@@ -1,6 +1,7 @@
 """The constraints and signals routes: the constraint/v1 form over HTTP, `enforced`, ownership, and a visit run on
 rules declared over HTTP. Every error row they produce, and nothing refused reaching the library."""
 
+import itertools
 import json
 import threading
 import unittest
@@ -253,6 +254,86 @@ class SignalsTest(RulesTest):
         self.refused(409, "conflict", "PUT", f"{A}/signals/{q('signal:taken')}", good)
         self.refused(409, "conflict", "DELETE", f"{A}/signals/{q('signal:taken')}")
         self.assertEqual(self.ok("GET", f"{A}/signals"), {"signals": []})
+
+
+THEN = {"on": "co_committed", "relation": "then", "delta": 0.2, "src_where": {"kind": ["base"]},
+        "dst_where": {"kind": ["extra", None]}}
+ASKED = {"on": "recorded", "relation": "asked_about", "delta": 0.1, "src": "store:main", "record": "inquiry",
+         "where": {"channel": ["phone"]}}
+
+
+def store(g):
+    """A neutral store: two base products and one extra."""
+    g.add_node("store:main", "store", FACT)
+    g.add_node("product:desk", "product", FACT, kind="base")
+    g.add_node("product:shelf", "product", FACT, kind="base")
+    g.add_node("product:lamp", "product", FACT, kind="extra")
+
+
+class CoCommittedAndRecordedSignalsTest(RulesTest):
+    def setUp(self):
+        super().setUp()
+        store(self.g)
+
+    def test_they_are_declared_listed_and_learned_from(self):
+        p = self.ok("PUT", f"{A}/signals/then", THEN, status=201)
+        self.assertEqual(p, dict(THEN, id="signal:then", src=None))
+        p = self.ok("PUT", f"{A}/signals/asked", ASKED, status=201)
+        self.assertEqual(p, dict(ASKED, id="signal:asked"))
+        listed = self.ok("GET", f"{A}/signals")["signals"]
+        self.assertEqual(listed, neurons.signals(self.g))
+        self.assertEqual([x["id"] for x in listed], ["signal:asked", "signal:then"])
+        # null filters count as absent, and a redeclaration without them drops them
+        p = self.ok("PUT", f"{A}/signals/then", dict(THEN, src_where=None, dst_where=None))
+        self.assertEqual(p, {"id": "signal:then", "on": "co_committed", "relation": "then", "delta": 0.2, "src": None})
+        self.ok("PUT", f"{A}/signals/then", THEN)
+        brain = EpisodeBrain(self.g)
+        ep = brain.open_episode("order")
+        base, step = self.g.clock, itertools.count(0, 10)
+        self.g.clock = lambda: base() + next(step)  # each commit strictly after the one before
+        brain.commit(ep, "product:desk")
+        brain.commit(ep, "product:lamp")
+        brain.commit(ep, "product:shelf")           # committed after the lamp: shelf -then-> lamp is not taught
+        brain.record(ep, "inquiry", {"channel": "phone"}, mentions=["product:lamp", "product:none"])
+        brain.record(ep, "inquiry", {"channel": "web"}, mentions=["product:shelf"])
+        learned = {(x["signal"], x["src"], x["relation"], x["dst"]) for x in brain.close_episode(ep, "paid")["learned"]}
+        self.assertEqual(learned, {("signal:then", "product:desk", "then", "product:lamp"),
+                                   ("signal:asked", "store:main", "asked_about", "product:lamp")})
+
+    def test_bad_bodies_are_refused_and_write_nothing(self):
+        path = f"{A}/signals/{q('signal:x')}"
+        for body in (dict(THEN, src="store:main"), dict(THEN, record="inquiry"), dict(THEN, where={"a": [1]}),
+                     dict(THEN, src_where={}), dict(THEN, src_where={"kind": "base"}), dict(THEN, src_where={"kind": []}),
+                     dict(THEN, dst_where={"kind": [["base"]]}), dict(THEN, dst_where=[1]),
+                     {k: v for k, v in ASKED.items() if k != "src"}, {k: v for k, v in ASKED.items() if k != "record"},
+                     dict(ASKED, record=""), dict(ASKED, record="a b"), dict(ASKED, record=3),
+                     dict(ASKED, src_where={"kind": ["base"]}), dict(ASKED, where={"channel": "phone"}),
+                     dict(SIGNALS["signal:pairs"], src_where={"kind": ["base"]}),
+                     dict(SIGNALS["signal:ordered"], record="inquiry", src="store:main")):
+            with self.subTest(body=body):
+                self.refused(400, "bad_request", "PUT", path, body)
+        self.refused(422, "unknown_neuron", "PUT", path, dict(ASKED, src="store:gone"))
+        self.assertEqual(self.ok("GET", f"{A}/signals"), {"signals": []})
+
+    def test_a_pack_declaring_both_loads_and_round_trips_through_export(self):
+        from neurons.graph import Graph
+        from neurons.pack import LocalAdmin, apply, export
+        pack = {"schema": "neurons.pack/1", "id": "store", "version": "1",
+                "facts": [{"id": "store:main", "type": "store", "props": {}},
+                          {"id": "product:desk", "type": "product", "props": {"kind": "base"}},
+                          {"id": "product:lamp", "type": "product", "props": {"kind": "extra"}}],
+                "signals": [dict(THEN, id="then"), dict(ASKED, id="asked")]}
+        graph = Graph()
+        apply(pack, graph)
+        self.assertEqual(neurons.signals(graph), [dict(ASKED, id="signal:asked"), dict(THEN, id="signal:then", src=None)])
+        self.assertEqual(apply(pack, graph)["steps"], [])
+        out = export("store", LocalAdmin(graph))
+        self.assertEqual(sorted(out["signals"], key=lambda s: s["id"]),
+                         [dict(ASKED, id="signal:asked"), dict(THEN, id="signal:then")])
+        other = Graph()
+        apply(out, other)
+        self.assertEqual(neurons.signals(other), neurons.signals(graph))
+        self.assertEqual(apply(out, other)["steps"], [])
 
 
 class VisitOnHttpRulesTest(RulesTest):

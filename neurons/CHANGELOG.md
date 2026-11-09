@@ -37,6 +37,32 @@ on-disk format changes.
 - Domain packs (`neurons.pack`, `python -m neurons.pack check|plan|load|export`): a domain's declarations as one
   JSON file, loaded through the admin API of a running brain. Ownership is recorded per pack. Changing or removing a
   rule needs `--allow-rule-changes`. Exports carry declarations only, never what was learned.
+- Packs set a brain up from the JSON alone (all optional, the schema stays `neurons.pack/1`, existing packs load
+  and hash as before):
+  - `neurons.pack.apply(pack, graph)` and `LocalAdmin`: load into a brain held in this process through the server's
+    own admin routes and validation, without a socket or token; `check` uses it on a throwaway in-memory brain,
+    holding bodies to the server's 64 KiB limit.
+  - `python -m neurons.pack plan|load|export --dir PATH` on a brain directory instead of `--url`/`--brain`;
+    `plan` and `export` refuse a `--dir` that doesn't exist (only `load` starts a brain);
+    `python -m neurons.server` and `python -m neurons.mcp` (`--brain`, and `main(prepare=...)` before `prepare`) take
+    `--pack FILE` (repeatable), `--adopt` and `--allow-rule-changes`, loaded before serving.
+  - `keep` and `mint` on a fact: props the application owns (never set, changed or unset by a load) and secrets the
+    brain makes once; never written, compared or exported. `PUT .../admin/facts/{id}` takes both lists.
+  - A fact a new version drops is retired (kept, `retired: true`, still owned) when learned or episodic synapses touch
+    it, instead of failing the load halfway after its synapses were removed. `GET .../admin/facts/{id}?history=true`
+    answers `history`, the number of those synapses (a plain read is unchanged; against a server that predates it,
+    the pack client falls back to removing the fact as before); `PUT .../admin/facts/{id}` takes `merge: true` (set props over the held
+    ones, unset nothing), which a retirement uses so nothing the application writes meanwhile is lost.
+  - `protect: {types, relations}`: the brain protects the union over every pack manifest, after each load and when a
+    brain directory opens; dropping one needs `--allow-rule-changes`. An owner assigning `Graph.protected_types` or
+    `protected_relations` replaces only its own part, never the packs' (`Graph.set_pack_protection`).
+  - `checks`: coverage rules over the pack's own facts and synapses (`path` or `prop` entries, `level` `refuse` or
+    `warn`); refusing ones make the pack invalid, warning ones are returned under `warnings` by `plan`, `load`,
+    `apply` and `check` and printed by the command line. Part of the content hash, kept in the manifest, exported.
+- Signals `co_committed` (`a -relation-> b` for ordered pairs of kept commitments, filtered by `src_where`/`dst_where`)
+  and `recorded` (`src -relation-> m` for each plain fact a matching record mentions, never a rule, a consult neuron or
+  a pack manifest, filtered by `where`), in
+  `declare_signal`, `signals()`, the admin signal route, packs and the learned score. Teaching stays exactly-once.
 - Storage integrity: the errors `CorruptLogError` (a `json.JSONDecodeError` naming the log and `line N`) and
   `BrainLockedError` (a `RuntimeError` naming the directory). `open_brain` takes an exclusive, non-blocking lock on the
   sidecar `brain.lock`, held until `graph.log.close()`; the server and MCP CLIs exit 2 with one line on a held brain.
@@ -88,6 +114,9 @@ on-disk format changes.
   café over HTTP.
 
 ### Changed
+- `neurons.pack.plan` refuses a constraint the engine would store with `enforced: false` (it would veto nothing), so
+  a pack holding one no longer loads; `export` no longer writes the brain-added `enforced` field, so an export loads
+  back.
 - `EpisodeBrain.record` (and its HTTP and MCP calls) refuses, with a `ValueError` / `bad_request`, a record of a kind
   an enforced constraint reads whose `mentions` name a neuron that does not exist, and a kind that differs from such a
   kind only in case. Either one used to be stored and veto nothing, so a typo silently turned a constraint off.
