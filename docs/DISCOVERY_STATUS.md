@@ -6,8 +6,9 @@ documents it points to.
 ## Where we are
 
 The project was challenged, a problem statement was accepted, and it is being tested on
-real service desk data before any solution is designed. Discovery is one query result
-away from closing.
+real service desk data before any solution is designed. **Discovery closed on 2026-11-12**
+with the verdict in `PROBLEM.md` section 14. One owner decision is open (below) before
+solutions are compared.
 
 | Document | What it holds |
 |---|---|
@@ -32,7 +33,7 @@ away from closing.
 | Rule | Result | Verdict |
 |---|---|---|
 | A1. Reusable-answer share at least 20 percent on some signal | 41.7 percent of tickets are type "question" (70,774 of 169,585); 10.8 percent carry the knowledge-cause tag | Passes, on one signal |
-| A2. Repeat signals at least 10 percent | Merged 2.7 percent; related-ticket tag 2.3 percent of all tickets, 19.2 percent where the lookup ran (meaning unconfirmed) | **Undecided. One check outstanding (below).** |
+| A2. Repeat signals at least 10 percent | 10.9 percent of question tickets (7,738 of 70,720) share a subject with another customer's ticket. Merged 2.7 percent; related-ticket tag 2.3 percent | **Threshold reached**, narrowly, on one signal; generic subjects could account for the margin |
 | A4. Agent-resolved tickets fail clearly more often than human-resolved | Deciding row (reopened or same-subject follow-up): 18.0 percent (72 of 400) against about 21.4 percent | **Not met** |
 
 Signals recorded but not allowed to overturn A4: same-subject follow-ups alone, 18.0
@@ -43,12 +44,17 @@ writes again with the same subject within 14 days), whoever closed it, and neith
 agent's "resolved" nor a person's "solved" records it. The agent marks only 7 percent of
 the tickets it touches as resolved; in 8,115 conversations it found no article.
 
-As it stands the problem statement is **partially supported** on this desk: the agent is
-not the weak point, and "resolved" is unreliable for everyone.
+Under the fixed rules, A4 not met means the row "the agent's own verdict is good enough
+here; the problem statement is not supported in this domain" applies. An earlier version
+of this page said "partially supported"; the rule's own wording is the verdict. What the
+data shows beside it: the agent is not the weak point, and "resolved" is unreliable for
+everyone.
 
-## The one outstanding check
+## The repeat check (run 2026-11-12)
 
-Paste into the QuickSight assistant. It uses no id list.
+Part A came back and is recorded in the worksheet's fifth pass. Part B (b) to (e) failed
+(the query layer could not parse `knowledge_sources`) and is not measured. The query, for
+the record:
 
 ```text
 Return counts only; no subjects, names, emails or organisation names. If a step fails, say so and continue.
@@ -67,9 +73,8 @@ Part B, on gold_support_zendesk_ai_agent_summary, non-test conversations where k
  e) conversations covered by the 200 most-used articles
 ```
 
-Part A (c) over (a) is the number for rule A2: a floor on the same question arriving from
-different customers. If it does not come back in one round, close discovery with A2
-recorded as "not measured".
+Part A (c) over (a) is the number for rule A2: the same subject arriving from different
+customers.
 
 Also still unanswered, for whoever administers the desk's triggers: what adds the tags
 `api_relatedtickets_success` and `api_relatedtickets_noresult`, what "related" means, and
@@ -77,10 +82,9 @@ which tickets the lookup runs on.
 
 ## To close discovery
 
-1. Record the repeat check in `VALIDATION_WORKSHEET.md` and apply rule A2.
-2. Add a short "Discovery verdict" section to `PROBLEM.md`: the three rule results, the
-   unplanned finding, and the assumptions below marked as still open.
-3. Decide with the owner whether the problem statement is reworded around the finding
+1. Done: the repeat check is in `VALIDATION_WORKSHEET.md` and rule A2 is applied.
+2. Done: `PROBLEM.md` section 14 holds the discovery verdict.
+3. **Open.** Decide with the owner whether the problem statement is reworded around the finding
    (unreliable "resolved" for everyone, and human answers that are not reused) before
    solutions are compared.
 
@@ -95,6 +99,8 @@ which tickets the lookup runs on.
 - What a wrong answer costs on this desk. It is business-to-business support, so the cost
   is operational, not the legal exposure in the research.
 - Whether the desk's own tools already keep a per-answer status.
+- Whether a shared subject is a shared question, and whether the agent's knowledge is a
+  few articles or many (the article-concentration check failed).
 
 ## Cautions
 

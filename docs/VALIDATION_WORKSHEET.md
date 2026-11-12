@@ -245,6 +245,52 @@ Reading under the fixed rules:
   is by subtraction with slightly different filters; a follow-up is not proof the answer
   was wrong.
 
+Fifth pass, 2026-11-12: the repeat check for rule A2. One round through the QuickSight
+assistant, no id list, not independently checked. The check and its deciding number
+(part A, c over a) were written down in `DISCOVERY_STATUS.md` before the result came back.
+
+Part A. Tickets created in the last 12 months, type "question", not merged, latest
+snapshot. Subject normalised: lower case, trimmed, leading reply and forward prefixes
+removed.
+
+| | Tickets | Share of (a) |
+|---|---|---|
+| (a) Distinct question tickets | 70,720 | |
+| (b) Normalised subject shared with at least one other ticket | 23,631 | 33.4% |
+| (c) Normalised subject shared by tickets from at least 2 organisations | 7,738 | 10.9% (95% interval about 10.7 to 11.2) |
+| (d) Distinct normalised subjects in (c) | 1,609 | about 4.8 tickets per subject |
+
+Part B. Non-test conversations with at least one knowledge article: 6,059 (12.5 percent
+of 48,623). **Parts (b) to (e) failed**: the query layer could not parse the
+`knowledge_sources` array, and the raw export was capped at 5,000 of the 6,059 rows. The
+number of distinct articles and how concentrated their use is are **not measured**.
+
+Reading under the fixed rules:
+- **A2: the threshold is reached.** The rule's condition for "questions do not repeat
+  enough" is that every repeat signal is below 10 percent of in-scope tickets. This one is
+  10.9 percent, so the condition is not met. It is reached on this one signal only: merged
+  is 2.7 percent and the related-ticket tag 2.3 percent of all tickets.
+- **The margin is thin.** 7,738 is 666 tickets above the 7,072 that make 10 percent. The
+  interval above covers sampling only, not the assistant's errors.
+- **A shared subject is not a shared question.** The signal was meant as a floor, because
+  the same question is usually worded differently. But it also counts generic or empty
+  subjects that different customers share by chance, which pushes it up. Which effect is
+  larger cannot be told without the text, and at 0.9 points above the threshold a handful
+  of generic subjects could decide it. The list of subjects was deliberately not brought
+  here. Whoever has warehouse access can settle it by looking at the ten most-shared
+  subjects in (c) and re-counting without the generic ones.
+- **This is not one of the signals the plan named.** The plan's A2 lists merged tickets,
+  shared engineering issues and a same-organisation proxy. The shared-issue floor was
+  never run (`jira_issue_key` is empty on this table) and the proxy was not built. The
+  cross-organisation subject match replaced them, and was named as the A2 number before
+  its result was seen. Recorded as a finding, as the plan requires.
+- The denominator is question tickets, not the plan's `in_scope` field (question or
+  knowledge cause, not sent to engineering), which could not be built. It is 54 tickets
+  below the 70,774 of the first pass; the difference is unexplained and too small to
+  matter.
+- Within one customer, repeats are much more common: a third of question tickets share a
+  subject with another ticket, most of them inside the same organisation.
+
 Open after the first pass:
 - The join, for A3 and A4 by group. Without it the central rule cannot be applied.
 - What a reopening means on this desk. If a customer's "thank you" on a solved ticket

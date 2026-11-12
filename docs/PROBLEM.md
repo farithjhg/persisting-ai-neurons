@@ -207,3 +207,63 @@ Supplied by the owner on 2026-11-10:
    levels) rather than the legal exposure in section 3.
 3. DECIDED 2026-11-11: the tickets are used first to test this problem statement, then
    to compare possible solutions. See `docs/VALIDATION_PLAN.md`.
+
+## 14. Discovery verdict (2026-11-12)
+
+The statement in section 1 was tested on one service desk's production data, under rules
+fixed before any result (`VALIDATION_PLAN.md` section 6). Counts and caveats are in
+`VALIDATION_WORKSHEET.md`. All figures came through an unreliable query assistant and
+have not been re-run on a properly joined dataset; they are good enough to steer by, not
+to publish.
+
+| Rule | Result | Under the rule |
+|---|---|---|
+| A1. Reusable-answer share at least 20 percent on some signal | 41.7 percent of tickets are type "question" (70,774 of 169,585). The knowledge-cause tag is on 10.8 percent. | Passes, on one signal. |
+| A2. Some repeat signal at least 10 percent | 10.9 percent of question tickets (7,738 of 70,720) share a subject with a ticket from another customer. Merged 2.7 percent, related-ticket tag 2.3 percent. | Threshold reached, narrowly and on one signal that the plan did not originally name. Generic subjects could account for the margin. |
+| A4. Agent-resolved tickets fail clearly more often than human-resolved | Reopened or same-subject follow-up: 18.0 percent (72 of 400, interval about 14.5 to 22) against about 21.4 percent. | Not met. The intervals overlap. |
+
+**Verdict under the fixed rules.** With A4 not met, the row of section 6 that applies is
+"the agent's own verdict is good enough here; the problem statement is not supported in
+this domain". The row that sends the project on to part B (A4 clearly worse, A1 and A2
+above their thresholds) is not reached. A1 and A2 say there is enough repeated,
+answerable traffic for reuse to matter; they do not rescue A4.
+
+What that verdict does and does not cover: the rule tested one claim, that the agent's
+"resolved" is less reliable than a person's. That claim failed. The rule did not test
+whether anyone keeps a standing warrant per answer, which is what section 1 says.
+
+Signals recorded but not allowed to overturn A4: on same-subject follow-ups alone the
+agent is worse (18.0 against 11.7 percent), and on bad ratings among rated tickets it is
+worse (28.5 against 10.9 percent). The rule did not say which signal decides; the
+deciding row was named before its result was seen.
+
+**The finding nobody planned for.** About one ticket in five comes back (reopened, or
+the same requester writes again with the same subject within 14 days), whoever closed
+it. Neither the agent's "resolved" nor a person's "solved" records that. The weak point
+on this desk is not the agent; it is that "resolved" is unreliable for everyone. The
+agent itself does little: it marks 7 percent of the tickets it touches as resolved, and
+in 8,115 conversations it found no article.
+
+**Still open.** These go into the solution phase unverified:
+
+- Whether the answers that came back were actually wrong. A follow-up is not proof.
+  Needs question and answer text and a person judging a sample.
+- Whether a shared subject is a shared question (A2). Needs text, or at least a look at
+  the most-shared subjects.
+- Whether the agent's knowledge is a few articles or many. The article-concentration
+  check failed and is not measured.
+- Whether knowledge goes stale. Needs the help-centre article edit history.
+- Whether people's answers are reusable and go unreused. Needs text.
+- Whether the person who runs the desk sees any of this as a problem. No conversation
+  is recorded.
+- What a wrong answer costs on this desk. It is business-to-business support, so the
+  cost is operational, not the legal exposure of section 3.
+- Whether the desk's own tools already keep a per-answer status.
+- What the related-ticket tags mean and which tickets the lookup runs on.
+
+Section 11's first assumption (enough questions repeat) now has one measured number in
+place of the council's estimate of 2.3 to 15.5 percent: 10.9 percent across customers,
+33.4 percent including repeats within one customer, both by exact subject.
+
+**Decision for the owner, not yet taken:** whether section 1 is reworded around the
+finding before solutions are compared. Section 1 stands as accepted until then.
