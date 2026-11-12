@@ -113,3 +113,44 @@ that it saves no work compared with B2.
 2. Confirm the join key between conversations and tickets, and the list of distinct tags.
 3. Build A1 to A5 in QuickSight; report counts and rates.
 4. Decide on section 5 and part B from the result.
+
+## 9. Final round (PROPOSED 2026-11-12; the owner fixes it before any query is run)
+
+The first round went through a query assistant that could not join the tables and made
+errors (worksheet, cautions). This round re-runs the measures as SQL in Athena, run by
+the owner, who pastes back counts only. The queries are in `docs/queries/final_round.sql`.
+
+It is the last round of queries. The stop rule is part of the plan:
+
+- Five queries (Q0 to Q4), run once. A query that fails on a column name, a type or the
+  shape of a field may be corrected and re-run. No query is added for a new question.
+- After the round, every open point is given one of two labels and nothing else:
+  **answered**, or **not answerable from these tables**. The second kind is not pursued
+  with more queries.
+- Two points are known in advance to be of the second kind: whether a ticket that came
+  back had a wrong answer (needs text and a person), and whether the person who runs the
+  desk sees a problem (needs a conversation). They are settled by one conversation with
+  that person and, only if that conversation says it is worth it, one judged sample of
+  about 50 tickets. Neither blocks the decision below.
+
+Rules for the round. Section 6 is unchanged and its first verdict stays on record.
+
+| Query | Rule | Meaning |
+|---|---|---|
+| Q0 | Fewer than 95 percent of conversation ids match a ticket | The round is void. Fix the join; do not read Q1 or Q4. |
+| Q1 | Same deciding row as before: reopened or same-subject follow-up, `agent_resolved` against `no_agent`, 95 percent intervals. | Intervals overlap, or the agent is better: the A4 verdict of section 14 of `PROBLEM.md` stands. The agent clearly worse: A4 is met on the full data and the verdict is revised, with both results kept. |
+| Q2 | Cross-customer tickets without the 10 most-shared subjects and without blank or very short ones, over all question tickets | At least 10 percent: A2 holds. Below: A2 is recorded as reached only with generic subjects, that is, not reached. |
+| Q3 | None. Descriptive. | How many articles the agent's answers rest on. |
+| Q4 | `held_and_cross_org` in the group where the agent found no article: at least 500 tickets in the five months | There is a list of missing articles worth building: questions that repeat across customers, that the agent could not answer, and that a person answered without the customer coming back. Below 500, there is not. |
+
+The 500 in Q4 is a proposal with no evidence behind it; the owner sets the number before
+the query is run.
+
+Decision after the round, taken once:
+
+1. **Go.** Q4 passes: take the narrow problem statement and the missing-articles finding
+   to the person who runs the desk.
+2. **Go, differently.** Q4 fails but Q1 turns against the agent: the original statement
+   of section 1 is supported after all; return to part B.
+3. **Stop in this domain.** Neither. The desk does not show the problem; record it and
+   choose another domain or close the line of work.
