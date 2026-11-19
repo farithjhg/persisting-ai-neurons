@@ -267,3 +267,36 @@ place of the council's estimate of 2.3 to 15.5 percent: 10.9 percent across cust
 
 **Decision for the owner, not yet taken:** whether section 1 is reworded around the
 finding before solutions are compared. Section 1 stands as accepted until then.
+
+## 15. Final round and decision (2026-11-19)
+
+The measures were re-run as SQL in Athena on the properly joined tables, by the owner,
+under the rules of `VALIDATION_PLAN.md` section 9. Counts are in `VALIDATION_WORKSHEET.md`
+section 7. These figures replace the first round's where they differ.
+
+| Query | Result | Under the rule |
+|---|---|---|
+| Q0. Join | 50,842 of 50,842 conversation ids match a ticket | Passes. The round is valid. |
+| Q1. A4 on the full data | Reopened or follow-up: agent-resolved 14.4 percent (13.2 to 15.7) against no agent 19.8 percent (19.3 to 20.3) | The agent is better. The A4 verdict of section 14 stands. |
+| Q2. A2 without generic subjects | 9.0 percent of question tickets (6,343 of 70,298) share a specific subject with another customer's ticket | Below 10 percent: A2 not reached. Section 14's "reached" relied on generic subjects. |
+| Q3. Article concentration | 200 of 2,105 articles cover 70 percent of conversations that cite one; only 12.7 percent of conversations cite any | Descriptive. |
+| Q4. Missing articles | 471 tickets where the agent found no article, a person answered, it held, and the subject repeats across customers | Below 500: no list worth building. |
+
+**Outcome under the rules: stop in this domain.** Neither Q4 (go) nor a reversal in Q1
+(go, differently) happened.
+
+What this means: on this desk, the problem as stated in section 1 is not where the pain
+is. The AI agent's own "resolved" is no less reliable than a person's "solved"; specific
+questions repeat across customers less than the bar set in advance; and the gap where
+the agent had nothing to say is too small and too scattered to justify building reuse
+for it. What remains true is the unplanned finding of section 14: about one ticket in
+five comes back whoever closed it, and nothing records that. That is a measurement and
+quality-of-closure problem for the desk, not a reuse problem.
+
+Signals recorded but not allowed to overturn the rules: on same-subject follow-ups alone
+the agent is worse (14.1 against 12.0 percent), and bad ratings among rated tickets are
+about two and a half times as frequent (28.2 against 10.5 percent).
+
+**Owner confirmation: pending.** Options the plan leaves open: choose another domain, or
+close this line of work. Section 1 stays as the accepted statement until the owner
+decides; it was not shown false, only absent from this desk.

@@ -408,3 +408,29 @@ months, not merged.
   is routing (incident detection) rather than answering from knowledge.
 - Shares are per conversation; a conversation citing several articles counts once in
   each cumulative row.
+
+**Q4, 2026-11-19.** Where the agent found no article. Same population as Q1.
+
+| Group | Tickets | Human replied | Came back | Cross-customer subject | Person answered and it held | **Held and cross-customer** | Distinct subjects |
+|---|---|---|---|---|---|---|---|
+| agent found no article | 6,736 | 6,545 | 1,408 (20.9%) | 672 | 5,157 | **471** | 312 |
+| other agent conversation | 33,207 | 27,962 | 7,177 (21.6%) | 4,193 | 22,640 | 2,950 | 1,117 |
+| no agent | 23,939 | 16,617 | 4,747 (19.8%) | 2,520 | 13,904 | 1,402 | 686 |
+
+- **Rule (section 9 of the plan): `held_and_cross_org` in the no-article group is 471,
+  below the threshold of 500. There is no list of missing articles worth building.**
+  The threshold was a proposal with no evidence behind it; the owner did not change it
+  before the query was run, so it stands. 471 is a five-month census, not a sample, so
+  it has no sampling interval: it is simply below.
+- Even taken at face value, the list would be thin: 471 tickets over 312 subjects is
+  about 1.5 tickets per subject in five months. And this count does not remove generic
+  subjects, which Q2 showed carry the margin, so the specific figure is lower still.
+- When the agent found no article, people answered 97 percent of those tickets, and
+  their answers came back at the same rate as everywhere else (about one in five).
+- The larger pools of held, cross-customer answers are in the other two groups (2,950
+  and 1,402). The rule did not ask about them.
+
+**Decision after the round (section 9): the outcome under the rules is 3, "stop in this
+domain".** Q4 does not pass, so option 1 (go) is out. Q1 did not turn against the agent,
+so option 2 (go, differently) is out. Confirmation by the owner is recorded in
+`PROBLEM.md` section 15.
