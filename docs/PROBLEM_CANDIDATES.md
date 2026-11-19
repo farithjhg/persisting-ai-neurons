@@ -174,3 +174,19 @@ shows the link is missing from the warehouse table. It does not show the link is
 from Zendesk itself, which can record a follow-up's source ticket. Whether the desk sees
 it there is a question for the support lead. R0 also lists `solved_at` and full-resolution
 times. Under the stop rule they are not added to R5.
+
+**R1, 2026-11-19.** 7,440 matched follow-ups (the old Q1 definition).
+
+| Of the matched | Count | Share |
+|---|---|---|
+| Generic subject (under 5 characters, or 20 or more requesters) | 369 | 5.0% |
+| ... of which under 5 characters | 49 | 0.7% |
+| Subject used by 5 or more requesters | 975 | 13.1% |
+| Next ticket within 24 hours (duplicate) | 3,496 | 47.0% |
+| Next ticket within 1 hour | 1,275 | 17.1% |
+
+S1 (generic at least 50 percent): no. Generic subjects are not what inflates the old
+figure. Same-day repeats are: nearly half of the matches are a second ticket within
+24 hours, and one in six within an hour. They are excluded from "clean" by the fixed
+definition. Some may be fast genuine come-backs (a ticket solved in hours, the customer
+writes again the same day). The definition is not changed; R4 reads only clean pairs.
