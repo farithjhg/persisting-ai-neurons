@@ -432,5 +432,5 @@ months, not merged.
 
 **Decision after the round (section 9): the outcome under the rules is 3, "stop in this
 domain".** Q4 does not pass, so option 1 (go) is out. Q1 did not turn against the agent,
-so option 2 (go, differently) is out. Confirmation by the owner is recorded in
-`PROBLEM.md` section 15.
+so option 2 (go, differently) is out. Confirmed by the owner on 2026-11-19
+(`PROBLEM.md` section 15). No further rounds are run on this data.

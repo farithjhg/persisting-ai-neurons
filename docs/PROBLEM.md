@@ -297,6 +297,8 @@ Signals recorded but not allowed to overturn the rules: on same-subject follow-u
 the agent is worse (14.1 against 12.0 percent), and bad ratings among rated tickets are
 about two and a half times as frequent (28.2 against 10.5 percent).
 
-**Owner confirmation: pending.** Options the plan leaves open: choose another domain, or
-close this line of work. Section 1 stays as the accepted statement until the owner
-decides; it was not shown false, only absent from this desk.
+**Owner confirmation: CONFIRMED on 2026-11-19. Work in this domain stops here.** No
+further queries are run on the service desk data and part B (solution comparison) is not
+started on it. Whether to choose another domain or close this line of work is a separate,
+later decision, not yet taken. Section 1 stays as the accepted statement; it was not
+shown false, only absent from this desk.
