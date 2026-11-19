@@ -6,7 +6,7 @@
 -- if they differ (they are guesses; everything else comes from the worksheet):
 --   created_at     ticket creation time               (ticket table)
 --   status         'solved' / 'closed' / ...          (ticket table)
---   requester_id   id of the person who wrote in      (ticket table)
+--   requester_email  the person who wrote in, used only inside the query (ticket table)
 -- Also select the right database in the Athena console, or prefix the table names.
 -- If a query fails on a column name or a type, paste the error text only.
 
@@ -48,6 +48,7 @@ WITH t AS (
 pool AS (  -- every non-merged ticket since the agent started; follow-ups are looked for here
   SELECT t.*,
          CAST(created_at AS timestamp) AS created_ts,
+         nullif(lower(trim(requester_email)), '') AS requester,
          regexp_replace(lower(trim(coalesce(subject, ''))), '^((re|tr|fw|fwd|aw):\s*)+', '') AS subj
   FROM t
   WHERE CAST(created_at AS timestamp) >= TIMESTAMP '2026-05-29 00:00:00'
@@ -55,7 +56,7 @@ pool AS (  -- every non-merged ticket since the agent started; follow-ups are lo
 ),
 f AS (
   SELECT p.*,
-         lead(created_ts) OVER (PARTITION BY requester_id, subj ORDER BY created_ts, ticket_id) AS next_same
+         lead(created_ts) OVER (PARTITION BY requester, subj ORDER BY created_ts, ticket_id) AS next_same
   FROM pool p
 ),
 conv AS (
@@ -73,7 +74,7 @@ x AS (
     CASE WHEN f.type = 'question' THEN 'question' ELSE 'other' END          AS kind,
     CASE WHEN f.reopens > 0 THEN 1 ELSE 0 END                               AS reopened,
     CASE WHEN f.replies > 0 THEN 1 ELSE 0 END                               AS human_replied,
-    CASE WHEN f.requester_id IS NOT NULL AND f.subj <> ''
+    CASE WHEN f.requester IS NOT NULL AND f.subj <> ''
               AND f.next_same <= f.created_ts + INTERVAL '14' DAY THEN 1 ELSE 0 END AS followup,
     CASE WHEN f.satisfaction_rating_score IN ('good', 'bad') THEN 1 ELSE 0 END AS rated,
     CASE WHEN f.satisfaction_rating_score = 'bad' THEN 1 ELSE 0 END         AS rated_bad
@@ -175,6 +176,7 @@ WITH t AS (
 pool AS (
   SELECT t.*,
          CAST(created_at AS timestamp) AS created_ts,
+         nullif(lower(trim(requester_email)), '') AS requester,
          regexp_replace(lower(trim(coalesce(subject, ''))), '^((re|tr|fw|fwd|aw):\s*)+', '') AS subj
   FROM t
   WHERE CAST(created_at AS timestamp) >= TIMESTAMP '2026-05-29 00:00:00'
@@ -182,7 +184,7 @@ pool AS (
 ),
 f AS (
   SELECT p.*,
-         lead(created_ts) OVER (PARTITION BY requester_id, subj ORDER BY created_ts, ticket_id) AS next_same,
+         lead(created_ts) OVER (PARTITION BY requester, subj ORDER BY created_ts, ticket_id) AS next_same,
          count(*) OVER (PARTITION BY subj)                                                     AS subj_tickets,
          min(organization_id) OVER (PARTITION BY subj) AS org_lo,
          max(organization_id) OVER (PARTITION BY subj) AS org_hi
@@ -202,7 +204,7 @@ x AS (
               ELSE '3 no_agent' END                                       AS grp,
          CASE WHEN f.replies > 0 THEN 1 ELSE 0 END                        AS human_replied,
          CASE WHEN f.reopens > 0
-                OR (f.requester_id IS NOT NULL AND f.subj <> ''
+                OR (f.requester IS NOT NULL AND f.subj <> ''
                     AND f.next_same <= f.created_ts + INTERVAL '14' DAY)
               THEN 1 ELSE 0 END                                           AS came_back,
          CASE WHEN length(f.subj) >= 5 AND f.org_lo <> f.org_hi THEN 1 ELSE 0 END AS cross_org_subject
