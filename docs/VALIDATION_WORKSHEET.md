@@ -390,3 +390,21 @@ months, not merged.
   practical sense: about 9 percent of question tickets, some 6,300 a year, share a
   specific subject with another customer's ticket.
 - A shared subject is still not proven to be a shared question; that needs text.
+
+**Q3, 2026-11-19.** How concentrated the agent's knowledge is. Descriptive; no rule.
+
+| Measure | Count | Share |
+|---|---|---|
+| Non-test conversations citing at least one article | 6,445 | 12.7% of 50,857 conversations |
+| Distinct articles cited | 2,105 | |
+| Conversations citing one of the 10 most-cited articles | 1,669 | 25.9% |
+| ... one of the 50 most-cited | 2,737 | 42.5% |
+| ... one of the 200 most-cited | 4,494 | 69.7% |
+
+- Concentrated at the top, long at the tail: 200 articles (under a tenth) cover about 70
+  percent of the conversations that cite one; the other 1,905 articles share the
+  remaining 30 percent, roughly one conversation each.
+- Only one conversation in eight cites any article at all. Most of the agent's traffic
+  is routing (incident detection) rather than answering from knowledge.
+- Shares are per conversation; a conversation citing several articles counts once in
+  each cumulative row.
