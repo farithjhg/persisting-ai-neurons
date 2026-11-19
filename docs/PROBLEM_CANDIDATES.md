@@ -164,3 +164,13 @@ Outcome:
 Stop rule, as in the final round: one run. After results are seen, no query is added and
 no threshold is changed. Only a failing column name or type may be fixed, with the error
 text recorded.
+
+### 5.1 Results
+
+**R0, 2026-11-19.** The ticket table has no column linking a follow-up to the ticket it
+came from. Of the matching names, only `via_channel` concerns the source, and it names the
+channel, not a ticket. So P1-B is measured as written, with no re-measurement. Limit: this
+shows the link is missing from the warehouse table. It does not show the link is missing
+from Zendesk itself, which can record a follow-up's source ticket. Whether the desk sees
+it there is a question for the support lead. R0 also lists `solved_at` and full-resolution
+times. Under the stop rule they are not added to R5.
