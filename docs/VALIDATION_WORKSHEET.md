@@ -306,3 +306,23 @@ Open after the first pass:
 
 The rules are in section 6 of the plan and are fixed. Intervals are computed from these
 counts when the table is filled; rates are not compared by eye.
+
+## 7. Final round (Athena, run by the owner)
+
+Queries in `docs/queries/final_round.sql`; rules in section 9 of the plan.
+
+**Q0, 2026-11-19.** Sanity and join.
+
+| Ticket rows | Distinct tickets | Non-test conversations | Conversation ticket ids | Ids matched to a ticket |
+|---|---|---|---|---|
+| 541,055 | 541,055 | 50,857 | 50,842 | 50,842 (100.0%) |
+
+- **Rule: passes.** 100 percent of conversation ids match a ticket, well above the 95
+  percent threshold. Q1 and Q4 may be read.
+- The Athena table holds **one row per ticket**. The several snapshot rows per ticket
+  reported in the first round were in the QuickSight dataset, or were the assistant's
+  error; either way they do not apply here, and the queries' latest-snapshot step is
+  harmless.
+- 50,842 tickets with a conversation, against 48,609 in the first round: the data now
+  runs about a week later. Counts in this round are not expected to equal the first
+  round's.
