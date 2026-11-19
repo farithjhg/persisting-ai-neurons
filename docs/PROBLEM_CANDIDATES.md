@@ -90,7 +90,7 @@ invisible rather than a separate pain.
 
 ## 2. Which one is real
 
-**P1 is the real problem.** It is measured on the full, properly joined data, it is
+**Superseded by section 5.2: P1 was dropped on 2026-11-19.** Original text: **P1 is the real problem.** It is measured on the full, properly joined data, it is
 large (about 32,000 come-backs a year), it applies to people and the agent alike, and it
 has a concrete mechanism (a closed ticket cannot reopen, so the customer's return is
 logged as new work). P2 and P3 are plausible and worth one check each; P4 explains why
@@ -208,3 +208,35 @@ the old figure. What they are (automated senders, a dealership's central mailbox
 very busy individuals) is not known from counts; the fixed definition excludes them
 either way. R1 and R2 overlap (heavy senders likely also send same-day repeats), so the
 clean count is not their difference: R3 gives it.
+
+**R3, 2026-11-19.** The clean rerun of Q1. The population is 63,908 tickets, 26 more
+than Q1's 63,882 (the table was refreshed in between).
+
+| Who | Tickets | Reopened | Came back (old Q1) | Clean follow-ups | Came back (clean) | Invisible (clean) |
+|---|---|---|---|---|---|---|
+| Agent resolved | 3,044 | 13 (0.4%) | 439 (14.4%) | 203 | 215 (7.1%) | 202 |
+| Agent handed over | 36,923 | 4,420 (12.0%) | 8,148 (22.1%) | 1,329 | 5,521 (15.0%) | 1,101 |
+| No agent | 23,941 | 1,938 (8.1%) | 4,749 (19.8%) | 631 | 2,529 (10.6%) | 591 |
+| **All** | **63,908** | **6,371 (10.0%)** | **13,336 (20.9%)** | **2,163** | **8,265 (12.9%)** | **1,894** |
+
+Within 7 days instead of 14: 7,539 (11.8%).
+
+- **P1-A (came back, clean, at least 15 percent): 12.9 percent. FAILS.**
+- **P1-B (invisible at least 33 percent of came back, clean): 1,894 of 8,265, 22.9
+  percent. FAILS.**
+- Only 2,163 of the 7,440 old matches (29 percent) survive the filters.
+
+### 5.2 Outcome
+
+**P1 is dropped, as section 5 fixed it.** The old 20.9 percent was mostly same-day
+repeats and a few very heavy senders. What is left is the reopen rate, about 10 percent,
+which the desk already sees, plus about 3 percent of tickets (about 380 a month) that
+come back as a new ticket the reporting tables do not link. That is real but small, and
+it is not "half the come-backs are invisible".
+
+R4 (the 50-pair reading) is not run: P1 has already failed two of its three rules, and
+reading pairs cannot change the outcome. R5 is information only and is not needed.
+
+Seen in passing, not a finding: the handed-over group still comes back more than the
+no-agent group on the clean measure (15.0 against 10.6 percent). That is P2, whose groups
+are not comparable (section 1), and it was not tested by this round.
