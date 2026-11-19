@@ -105,7 +105,8 @@ P1 has gone unnoticed.
 3. The support lead's view: whether "first-contact resolution" or come-backs are
    tracked today, and whether anyone owns the number.
 
-The third is a conversation, not a query, and should come first.
+The third is a conversation, not a query, and should come first. Steps 1 and 2 are now a
+fixed query round, section 5.
 
 ## 4. Where the brain fits, stated separately
 
@@ -118,3 +119,48 @@ The third is a conversation, not a query, and should come first.
   candidate. Choosing it because it suits the brain would repeat the project's earlier
   mistake; it should be confirmed first, by the same 50-pair reading as P1 restricted to
   same-customer repeats.
+
+## 5. P1 round: real number or smoke? (FIXED by the owner on 2026-11-19, before any query was run)
+
+Why: P1's headline (20.9 percent came back, half as new tickets) rests on a crude match,
+same requester email plus same subject within 14 days. Only blank subjects were removed.
+Four things could inflate it: generic or template subjects, shared mailboxes, same-day
+duplicates, and no pair has ever been read. The reopen rate (about 10 percent) is a
+Zendesk field and is not in doubt. This round tests the other half.
+
+Queries: `docs/queries/p1_round.sql`, R0 to R5. Counts only, except R4, whose ticket ids
+stay with the owner; only the tally comes back.
+
+Definitions, fixed now:
+
+| Term | Meaning |
+|---|---|
+| matched | the old Q1 follow-up |
+| generic | subject under 5 characters, or used by 20 or more distinct requesters |
+| shared | requester email with 60 or more tickets since 2026-05-29, or a role address (support@, info@, contact@, sav@ and similar) |
+| duplicate | next ticket created less than 24 hours after the first |
+| clean | matched, and not generic, not shared, not duplicate |
+| came back (clean) | reopened, or a clean follow-up |
+| invisible | a clean follow-up on a ticket that was not reopened |
+
+Rules, fixed before any result is seen:
+
+| Rule | Query | Pass line | If it fails |
+|---|---|---|---|
+| P1-A. Come-backs are more than the reopen rate | R3, row `all` | came back (clean) at least 15 percent of tickets | P1 reduces to the reopen rate, which the desk already sees: **P1 dropped** |
+| P1-B. A real share is invisible | R3, row `all` | invisible at least 33 percent of came back (clean) | The come-backs are mostly reopenings: **the "invisible" claim is dropped**, P1 becomes an ordinary reopen-rate question |
+| P1-C. A follow-up is usually the same issue | R4, 50 pairs read by the owner | 30 or more of 50 are "same" | 20 or fewer: **smoke, P1 dropped**. 21 to 29: **not shown**, recorded as such; no second sample |
+| S1, S2. Explain, do not decide | R1, R2 | | Generic or shared at 50 percent or more of matched says the old 20.9 percent was mostly smoke |
+| R0. Information | R0 | | If Zendesk has a column linking a follow-up to its source ticket, P1-B is re-measured against it before anything is said about invisibility |
+| R5. Information | R5 | | Replies on follow-ups give a first cost figure; no rule |
+
+Outcome:
+
+- P1-A, P1-B and P1-C all pass: P1 is a measured problem on the data side. It becomes a
+  real problem only after the support lead conversation (section 3, item 3) shows that
+  nobody already tracks and owns this number.
+- Any of P1-A, P1-B or P1-C fails: recorded as above, and P1 is closed or narrowed.
+
+Stop rule, as in the final round: one run. After results are seen, no query is added and
+no threshold is changed. Only a failing column name or type may be fixed, with the error
+text recorded.
