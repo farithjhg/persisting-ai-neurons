@@ -240,3 +240,9 @@ reading pairs cannot change the outcome. R5 is information only and is not neede
 Seen in passing, not a finding: the handed-over group still comes back more than the
 no-agent group on the clean measure (15.0 against 10.6 percent). That is P2, whose groups
 are not comparable (section 1), and it was not tested by this round.
+
+**R5, 2026-11-19 (information, run by the owner after the outcome).** Human replies on
+the follow-up ticket of the 2,163 clean pairs: 2,662 in total, 2.6 percent of the 100,979
+replies on all tickets. A follow-up averages 1.23 replies, its first ticket 1.24, and all
+tickets 1.58. Clean come-backs are lighter than an average ticket. This supports the
+outcome: the cost of what is left of P1 is small.
