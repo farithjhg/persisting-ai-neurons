@@ -190,3 +190,21 @@ figure. Same-day repeats are: nearly half of the matches are a second ticket wit
 24 hours, and one in six within an hour. They are excluded from "clean" by the fixed
 definition. Some may be fast genuine come-backs (a ticket solved in hours, the customer
 writes again the same day). The definition is not changed; R4 reads only clean pairs.
+
+**R2, 2026-11-19.** 7,440 matched follow-ups from 1,845 of 18,438 requesters (10 percent
+of requesters ever have one).
+
+| Of the matched | Count | Share |
+|---|---|---|
+| From requesters with 20 or more tickets | 4,764 | 64.0% |
+| From requesters with 60 or more tickets | 3,470 | 46.6% |
+| From requesters with 150 or more tickets | 2,786 | 37.4% |
+| From role addresses | 481 | 6.5% |
+| Shared (60 or more tickets, or a role address) | 3,838 | 51.6% |
+| From the top 1 percent of requesters with a match (18 addresses) | 3,195 | 42.9% |
+
+S2 (shared at least 50 percent): yes, narrowly. About 18 addresses produce 43 percent of
+the old figure. What they are (automated senders, a dealership's central mailbox, or
+very busy individuals) is not known from counts; the fixed definition excludes them
+either way. R1 and R2 overlap (heavy senders likely also send same-day repeats), so the
+clean count is not their difference: R3 gives it.
