@@ -370,3 +370,23 @@ Rates with 95 percent intervals (normal approximation):
 - 99 percent of agent-resolved tickets are questions (3,005 of 3,044).
 - 31 percent of no-agent solved tickets had no human reply (7,322 of 23,939). What
   solved them is still unknown.
+
+**Q2, 2026-11-19.** Rule A2 without generic subjects. Question tickets of the last 12
+months, not merged.
+
+| Measure | Tickets | Share of 70,298 question tickets |
+|---|---|---|
+| Subject shared with a ticket from another customer | 7,693 (1,599 subjects) | 10.9% |
+| of which blank or under 5 characters | 350 | 0.5% |
+| of which among the 10 most-shared subjects | 1,000 | 1.4% |
+| of which among the 50 most-shared subjects | 1,973 | 2.8% |
+| **Without the top 10 and without blank or short** | **6,343** | **9.0% (8.8 to 9.2)** |
+| Without the top 50 and without blank or short | 5,479 | 7.8% |
+
+- **Rule (section 9 of the plan): below 10 percent. A2 is recorded as reached only with
+  generic subjects, that is, not reached.** The first round's 10.9 percent is reproduced
+  exactly; it cleared the threshold only because of the ten most common subjects.
+- The decision is not close in the statistical sense (interval 8.8 to 9.2), only in the
+  practical sense: about 9 percent of question tickets, some 6,300 a year, share a
+  specific subject with another customer's ticket.
+- A shared subject is still not proven to be a shared question; that needs text.
