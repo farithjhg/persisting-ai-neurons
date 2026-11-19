@@ -326,3 +326,47 @@ Queries in `docs/queries/final_round.sql`; rules in section 9 of the plan.
 - 50,842 tickets with a conversation, against 48,609 in the first round: the data now
   runs about a week later. Counts in this round are not expected to equal the first
   round's.
+
+**Q1, 2026-11-19.** Rule A4 on the full population, properly joined. Tickets created
+2026-05-29 to 2026-10-28, solved or closed, not merged.
+
+| Group | Kind | Tickets | Reopened | Same-subject follow-up | Reopened or follow-up | Human replied | Rated | Rated bad |
+|---|---|---|---|---|---|---|---|---|
+| agent_resolved | other | 39 | 4 | 7 | 9 | 20 | 4 | 1 |
+| agent_resolved | question | 3,005 | 9 | 422 | 430 | 66 | 461 | 130 |
+| agent_resolved | all | 3,044 | 13 | 429 | 439 | 86 | 465 | 131 |
+| agent_handed_over | other | 22,519 | 1,883 | 2,770 | 4,573 | 20,598 | 3,535 | 426 |
+| agent_handed_over | question | 14,380 | 2,535 | 1,366 | 3,573 | 13,823 | 2,503 | 301 |
+| agent_handed_over | all | 36,899 | 4,418 | 4,136 | 8,146 | 34,421 | 6,038 | 727 |
+| no_agent | other | 13,258 | 935 | 1,651 | 2,558 | 9,177 | 1,196 | 118 |
+| no_agent | question | 10,681 | 1,003 | 1,222 | 2,189 | 7,440 | 1,129 | 127 |
+| no_agent | all | 23,939 | 1,938 | 2,873 | 4,747 | 16,617 | 2,325 | 245 |
+
+Rates with 95 percent intervals (normal approximation):
+
+| Measure | agent_resolved | no_agent | agent_handed_over |
+|---|---|---|---|
+| **Reopened or follow-up (deciding row)** | **14.4% (13.2 to 15.7)** | **19.8% (19.3 to 20.3)** | 22.1% |
+| Same, question tickets only | 14.3% | 20.5% | 24.8% |
+| Same-subject follow-up alone | 14.1% (12.9 to 15.3) | 12.0% (11.6 to 12.4) | 11.2% |
+| Reopened alone | 0.4% | 8.1% | 12.0% |
+| Rated bad, of rated | 28.2% (24.1 to 32.3) | 10.5% (9.3 to 11.8) | 12.0% |
+| Rating coverage | 15.3% | 9.7% | 16.4% |
+| Human replied | 2.8% | 69.4% | 93.3% |
+
+- **Rule (section 9 of the plan): the agent is better on the deciding row, and the
+  intervals do not overlap. The A4 verdict of section 14 of `PROBLEM.md` stands, now on
+  the full, properly joined population:** agent-resolved tickets are not clearly worse.
+- The first round's 400-id estimate (18.0 percent) was too high; the full figure is 14.4.
+- The two signals that went the other way in the first round still do, now with tight
+  intervals: same-subject follow-ups are about 2 points higher for the agent (14.1
+  against 12.0 percent), and bad ratings are about two and a half times as frequent
+  (28.2 against 10.5 percent). Recorded; they do not overturn the deciding row.
+- Why the signals disagree: the agent's tickets almost never reopen (0.4 percent,
+  against 8.1), so a dissatisfied customer shows up as a new ticket, which the follow-up
+  catches, while reopenings on people's tickets include thank-you replies. On follow-ups
+  alone, the only failure signal that applies the same way to both groups, the agent is
+  modestly worse; on the composite it is better. The rule named the composite in advance.
+- 99 percent of agent-resolved tickets are questions (3,005 of 3,044).
+- 31 percent of no-agent solved tickets had no human reply (7,322 of 23,939). What
+  solved them is still unknown.
