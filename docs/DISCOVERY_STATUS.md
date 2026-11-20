@@ -1,6 +1,6 @@
 # Discovery status and handoff
 
-Updated 2026-11-19. Read this first in any new session.
+Updated 2026-11-20. Read this first in any new session.
 
 ## Where we are
 
@@ -32,6 +32,7 @@ been approved.
    data; part B is not started on it.
 6. 2026-11-19: P1 was tested under rules fixed before the run and dropped. The owner
    closed the service desk line of work.
+7. 2026-11-20: the owner stopped the project as a product.
 
 ## What the data showed
 
@@ -50,10 +51,12 @@ been approved.
   figure by a factor of about two. Filter duplicates and heavy senders before believing
   a rate, and fix the pass lines before looking.
 
-## The open decision
+## Open decisions
 
-The service desk is closed. Whether to test the problem statement in another domain,
-or to stop the project's problem discovery altogether, is not yet decided. If another domain is chosen, the criteria in this conversation's notes still apply:
+None. On 2026-11-20 the owner stopped the project as a product: the service desk data did
+not show a need for Brain as a Service, and no other domain or interview round will be
+run. Any further work in this repository is personal or engineering work unless the
+owner reopens the product question. If another domain is chosen, the criteria in this conversation's notes still apply:
 most questions costly when wrong, a versioned source of truth, repetition, observable
 outcomes, an accountable owner with a budget, and real traffic available.
 
