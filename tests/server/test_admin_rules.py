@@ -363,5 +363,50 @@ class VisitOnHttpRulesTest(RulesTest):
                 self.assertNotIn(secret, r.getMessage())
 
 
+GUARD = {"shape": "path", "expect": "absent", "paths": [["guarded_as"]], "against": "guard:human-only",
+         "owner": "usecase:repo", "on_fail": "refuse"}
+FILES = [{"item": "file:approved", "prior": 1.0}, {"item": "file:readme", "prior": 0.5}]
+
+
+class AbsentAgainstOverHttpTest(RulesTest):
+    """An expect-absent ``path`` rule declared over HTTP with ``against`` and no ``record``."""
+
+    def setUp(self):
+        super().setUp()
+        self.g.add_node("guard:human-only", "guard", FACT)
+        self.g.add_node("file:approved", "file", FACT)
+        self.g.add_node("file:readme", "file", FACT)
+        self.g.add_edge("file:approved", "guarded_as", "guard:human-only", FACT)
+
+    def test_an_against_only_absent_rule_is_declared_and_enforced(self):
+        p = self.ok("PUT", f"{A}/constraints/{q('constraint:human-only')}", GUARD, status=201)
+        self.assertEqual(p, dict(GUARD, id="constraint:human-only", enforced=True))
+        self.assertEqual(self.ok("GET", f"{A}/constraints/{q('constraint:human-only')}"), p)
+        self.assertEqual(neurons.constraints(self.g), [p])
+
+    def test_the_veto_holds_in_an_episode_with_no_records(self):
+        self.ok("PUT", f"{A}/constraints/{q('constraint:human-only')}", GUARD, status=201)
+        ep = self.srv.call("POST", f"{B}/episodes", body={"kind": "session"})[1]["id"]
+        E = f"{B}/episodes/{ep}"
+        s = self.srv.call("POST", f"{E}/suggest", body={"need": "file", "candidates": FILES})[1]
+        self.assertEqual(s["winner"]["item"], "file:readme")
+        self.assertEqual([v["item"] for v in s["vetoed"]], ["file:approved"])
+        self.assertIn("constraint:human-only", s["vetoed"][0]["reason"])
+        st, p, _ = self.srv.call("POST", f"{E}/commit", body={"item": "file:approved"})
+        self.assertEqual((st, p["code"], p["item"]), (409, "vetoed", "file:approved"))
+        self.assertEqual(self.srv.call("POST", f"{E}/commit", body={"item": "file:readme"})[0], 200)
+
+    def test_an_absent_rule_with_neither_record_nor_against_is_refused(self):
+        path = f"{A}/constraints/{q('constraint:human-only')}"
+        for against in (None, "", [], [3], {"a": 1}):
+            body = {k: v for k, v in GUARD.items() if k != "against"}
+            if against is not None:
+                body["against"] = against
+            with self.subTest(against=against):
+                p = self.refused(400, "bad_request", "PUT", path, body)
+                self.assertIn("against", p["error"])
+        self.assertEqual(self.ok("GET", f"{A}/constraints"), {"constraints": []})
+
+
 if __name__ == "__main__":
     unittest.main()
