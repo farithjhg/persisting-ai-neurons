@@ -10,7 +10,7 @@ Last verify (plan):
     - The probe against a sketch of the step-2 fix, in a throwaway worktree (since removed) -> "DOD PASS"; brain.test_constraint_form + server.test_admin_rules stay OK there.
     - The dod's test modules on Base: Ran 150 tests in ~30 s, OK.
 Decisions for the owner before arming (the contract assumes these defaults):
-    1. "Exactly one of record or against" is relaxed to "at least one". Existing tests already declare absent rules with both (tests/brain/test_constraint_form.py `against="episode.records"`, tests/server/test_admin_rules.py `against="x"`), and existing tests may only gain lines. With both, `record` keeps winning in evaluation, as today. present/all_in accept both too.
+    1. (Owner accepted in chat, 2026-11-26.) "Exactly one of record or against" is relaxed to "at least one". Existing tests already declare absent rules with both (tests/brain/test_constraint_form.py `against="episode.records"`, tests/server/test_admin_rules.py `against="x"`), and existing tests may only gain lines. With both, `record` keeps winning in evaluation, as today. present/all_in accept both too.
     2. With no record, `against` must be a non-empty string or a non-empty list of non-empty strings. That is stricter than `_enforced_by` (any str or list), so an empty reference can't declare a rule that never vetoes.
     3. No check that `against` names an existing neuron or record kind (no rule kind does that today).
     4. `neurons/README.md` is added to the doc scope: its declare_constraint paragraph says "for `absent` the `record` kind".
