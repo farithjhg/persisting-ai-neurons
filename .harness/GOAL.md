@@ -1,75 +1,84 @@
-# Goal: outcome evidence on learned answers
+# Goal: a `path` rule with `expect: "absent"` can be declared with `against` instead of `record`
 
-Every learned consult answer records how often it was served and whether it was right. Wrong answers are withdrawn by fixed rules, and an optional audit occasionally checks a learned answer against a fresh one. The brain can then report a measured wrong rate for answers it gives without the LLM.
+`declare_constraint` (and so `PUT /admin/constraints/<id>` and `python -m neurons.pack check|load`) accepts an
+expect-absent `path` rule that names its targets with `against` and has no `record`. The evaluator and the
+`enforced` flag already handle that rule; only the declaration refuses it.
 
-Source: proposal 1 in `docs/LESSONS_FROM_MEMORY_PROJECTS.md`. It brings Hippo's right/wrong marking (`netWrong`) and vCache's per-answer audit sampling.
+Task type: bug fix.
+
+## The bug (reproduced on Base eaf438e)
+
+```python
+declare_constraint(g, "constraint:human-only", paths=[["guarded_as"]], shape="path", expect="absent",
+                   against="guard:human-only", owner="usecase:repo", on_fail="refuse")
+# ValueError: record kind must be a non-empty string, got None
+```
+
+- `_rule` in `neurons/episodes.py` (lines 109-111) calls `_name(record, "record kind")` for every expect-absent rule.
+- `_enforced_by` (line 134) already treats `record` **or** an `against` that is a string or a list as enforced.
+- `_evaluate_rule` (lines 407-413) already evaluates `against` through `_resolve_ref` when there is no `record`.
+- The admin route passes the body to the library, so the same rule is a 400 `bad_request` over HTTP and fails
+  `python -m neurons.pack check`.
+- The contract's own example in `docs/CONSTRAINT_CONTRACT.md` ("Ownership and versioning") is exactly such a rule,
+  and is refused today.
+
+Why now: the blocked task on `claude/session-recovery-071dc2` (the repo brain, `examples/repo_brain/`) fixes
+`constraint:human-only` as `{"shape":"path","expect":"absent","paths":[["guarded_as"]],"against":"guard:human-only",
+"on_fail":"refuse"}`. That task may not change `neurons/`, so this fix lands first and that task resumes unchanged.
 
 ## Scope
 
 **May change**
-- `waiter_brain/answer_memory.py`: entry counters, new log records, replay, withdrawal.
-- `waiter_brain/consult.py`: `outcome()`, the audit on learned-answer hits, metrics.
-- `waiter_brain/consult_api.py`, `waiter_brain/server.py` (`POST /consult/outcome`), `waiter_brain/mcp.py` (tool `waiter_consult_outcome`, local and `--url` backends).
-- New `waiter_brain/stats.py` (Clopper-Pearson upper bound).
-- New test file `tests/test_answer_outcomes.py`.
-- New tests appended to `tests/server/test_consult_learn.py` and `tests/server/test_waiter_mcp.py`. No existing test is edited or removed.
-- Docs: `docs/FUNCTIONAL-DOCUMENTATION.md` (learned answers section), `README.md` (consult section), and the status line of proposal 1 in `docs/LESSONS_FROM_MEMORY_PROJECTS.md`.
+- `neurons/episodes.py`: `_rule` (the expect-absent branch) and the `declare_constraint` docstring. Nothing else.
+- Tests, appended only: `tests/brain/test_constraint_form.py`, `tests/server/test_admin_rules.py`.
+- Docs: `docs/CONSTRAINT_CONTRACT.md`, `neurons/README.md` (the `declare_constraint` paragraph), and
+  `neurons/CHANGELOG.md` (one bullet under 0.3.0 → Fixed).
+- `.harness/` (this task's files).
 
 **Must not change**
-- `neurons/` (the generic brain, including `knowledge.py` and `trust.py`; its constants are imported, not edited).
-- `clients/`, `infra/`, `deploy/`, `apps/`, `examples/`.
-- Any existing test.
+- Every other file under `neurons/`, including `server.py`, `pack.py`, `mcp.py` and the rest of `episodes.py`
+  (`_enforced_by`, `_evaluate_rule`, `_resolve_ref`, `constraints`).
+- `examples/` (in particular `examples/repo_brain/`, which is not on this branch), `waiter_brain/`, `clients/`,
+  `infra/`, `deploy/`, `apps/`, `server/`.
+- Any existing test: existing test files may only gain lines.
+- The branch `claude/session-recovery-071dc2`.
 
 ## Non-goals
-- **`KnowledgeBrain.feedback`.** It stays as it is. `KNOWLEDGE_REUSE.md` defines feedback as "not factual authority" there, so letting it withdraw knowledge items is a separate design decision.
-- **Inferring outcomes from the waiter's `feedback` intent.** A guest's "that was wrong" can't be tied to one learned answer reliably. The host reports outcomes explicitly, with the `learn_key` it was given.
-- **A model-backed auditor wired into the server CLI.** The auditor is an injected callable, like the resolver. No live model is called or tested in this task.
-- **Matching reworded questions** (proposal 3), and any change to the learn key or to allergen handling.
+- Changing how any rule is evaluated, listed or replayed.
+- Refusing a rule that gives both `record` and `against`. Existing tests declare such rules
+  (`tests/brain/test_constraint_form.py` with `against="episode.records"`, `tests/server/test_admin_rules.py` with
+  `against="x"`); they keep working and `record` keeps winning in evaluation, as today.
+- Checking that an `against` reference names an existing neuron or record kind (no rule kind checks that today).
+- `present` / `all_in` validation, and the other five shapes.
 
 ## Rules this task fixes
-- **Outcome.** `outcome(key, event_id, verdict, source)` with `verdict` ∈ {`confirmed`, `wrong`} and `source` ∈ {`guest`, `staff`, `audit`}.
-  - It is idempotent on `(key, event_id)`. Sending the same `event_id` again with a different verdict is a conflict.
-  - It applies only to a live, non-withdrawn entry. Otherwise it raises `KeyError`.
-- **Withdrawal.** Checked after every `wrong`; the first matching rule gives the reason.
-  1. `staff` marks it wrong → `staff-correction`.
-  2. `wrong − confirmed ≥ 1` → `net-wrong` (Hippo's rule).
-  3. Two `wrong` outcomes less than `neurons.trust.NEGATIVE_WINDOW` apart → `two-wrong-in-window` (the trust ladder's rule, using the imported constant).
-- **After withdrawal.** The entry is never served again, and the same question becomes a learnable MISS that issues a new `learn_key`.
-  - Learning it again creates a new entry with zero counters.
-  - The withdrawn history stays in the log.
-- **Injection.** `ConsultSession(..., auditor=None, rng=None)` and `brunchit_consult(..., auditor=None, rng=None)`. A missing `rng` means `random.Random()`.
-- **Audit.** Only when an `auditor` is injected, and only on a learned-answer HIT.
-  - Probability is `max(AUDIT_FLOOR, 1 / (1 + confirmed))` with `AUDIT_FLOOR = 0.05`, drawn from an injectable `random.Random`.
-  - The auditor receives `{"question", "learned_answer", "context_slice"}` and returns `{"agree": bool, "answer": str}`.
-  - **Agree:** records `confirmed`. The turn stays a HIT with the learned answer, `llm_calls=1`, `audited=True`.
-  - **Disagree:** records `wrong` and applies the withdrawal rules. The turn is a MISS with reason `audit-disagreement` and the auditor's answer, `llm_calls=1`. The resolver is not called.
+- `shape="path", expect="absent"` needs **at least one** of:
+  - `record`: as today, a non-empty string. A `record` that is given but empty or not a string is still refused,
+    even when `against` is also given.
+  - `against` (when there is no `record`): a non-empty string, or a non-empty list of non-empty strings.
+- With neither (or with no `record` and an `against` that is `""`, `[]`, a list holding a non-string or `""`, a
+  number, or a map), the declaration raises `ValueError` naming both `record` and `against`, and writes nothing.
+  Over HTTP that is 400 `bad_request` with nothing logged.
+- An against-only rule is stored as given, with no `record` key: `{"shape": "path", "expect": "absent", "paths":
+  [...], "against": ..., ...}`. `constraints()` lists it with `enforced: True`.
+- `shape="path_hits_record"` (and no shape) keeps requiring `record`, `against` or not.
+- Every declaration accepted on Base is accepted with the same stored props, and the 0.2.0 listing form (no
+  `enforced` key for a plain `path_hits_record` call) is unchanged.
 
 ## Acceptance criteria
-1. **AC1 Counters.**
-   - Each learned answer carries `served`, `confirmed`, `wrong`, `last_served` and `state` (`live` | `withdrawn`), plus `withdrawn_reason` when withdrawn.
-   - Every learned-answer HIT increments `served`.
-   - All of it is rebuilt identically from the JSONL log after a restart.
-   - A log written before this change loads with zero counters, and a torn last line is still skipped.
-2. **AC2 Outcome API.**
-   - `ConsultSession.outcome` is reachable through `consult_api.consult_outcome`, `POST /consult/outcome` (consult token, 401 without it) and the MCP tool `waiter_consult_outcome` (local and `--url` backends).
-   - It returns the entry's counters and state.
-   - Error statuses: bad input → 400, unknown or withdrawn key → 404, conflicting replay of an `event_id` → 409.
-3. **AC3 Withdrawal.** Each of the three rules withdraws with its reason, and nothing else withdraws.
-   - A withdrawn answer is not served: the next identical question is a MISS with a `learn_key`.
-   - Re-learning serves the new answer with zero counters.
-   - `learned_answers()` lists withdrawn entries with their state and reason. `answers_learned` counts live entries only.
-4. **AC4 Audit.**
-   - With no auditor there are no extra calls, and existing behaviour is byte-for-byte unchanged (existing consult tests pass unedited).
-   - With an auditor and a seeded RNG, the audit rate follows the formula above.
-   - Both agree and disagree paths behave exactly as specified.
-   - Allergen-guard, menu-fact, service-flow and live-state turns are never audited.
-5. **AC5 Metrics.** `consult_metrics` adds the following, computed from the persisted counters so they survive a restart:
-   - `audits`, `audit_disagreements`, `answers_withdrawn`, `outcomes_confirmed`, `outcomes_wrong`
-   - `wrong_rate` = wrong / (confirmed + wrong), 0.0 when there are none
-   - `wrong_rate_upper_95`: one-sided Clopper-Pearson, equal to `examples.pilot.report.clopper_pearson_upper` within 1e-9
-
-   `total_llm_calls` includes audit calls. The existing metric keys are unchanged.
-6. **AC6 Scope and docs.**
-   - The guarded paths are unchanged and the existing consult, server and MCP tests pass.
-   - The docs describe the outcome endpoint, the withdrawal rules, the audit and the new metrics.
-   - Proposal 1 in `docs/LESSONS_FROM_MEMORY_PROJECTS.md` is marked as implemented.
+1. **Library.** The call above returns `"constraint:human-only"`. The neuron's props are exactly the given fields
+   with no `record` key, `constraints()` lists it with `enforced: True`, and an `against` list of neuron ids is
+   accepted the same way. Pinned by new tests in `tests/brain/test_constraint_form.py`, seen failing on Base.
+2. **Veto with no records.** In an `EpisodeBrain` episode with no records at all, an item with a FACT path
+   `guarded_as -> guard:human-only` is vetoed by `suggest` (its reason names the constraint) and `commit` raises
+   `Vetoed`. An item without that path is the winner and commits. The rule survives a replay of the log.
+3. **HTTP.** `PUT /v1/brains/<name>/admin/constraints/constraint%3Ahuman-only` with the against-only body answers 201
+   with the body plus `id` and `enforced: true`, and `GET` returns the same. An episode opened over HTTP with no
+   records gets the veto. The neither-given body is 400 `bad_request` and writes nothing. New tests in
+   `tests/server/test_admin_rules.py`, seen failing on Base (the 201 ones).
+4. **Refusal.** Neither `record` nor `against`, and each malformed `against` listed above, raise `ValueError` and
+   leave `g.seq` unchanged. `path_hits_record` with `against` only is still refused.
+5. **Nothing else moves.** Every existing test passes unchanged. The legacy call and a v1 call with both `record`
+   and `against` store the same props as on Base. Only the files under "May change" differ from Base.
+6. **Docs.** `docs/CONSTRAINT_CONTRACT.md` and `neurons/README.md` say an `absent` rule takes `record` or
+   `against`, and that one with neither is refused. `neurons/CHANGELOG.md` 0.3.0 → Fixed has a bullet for it.
