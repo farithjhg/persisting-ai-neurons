@@ -264,6 +264,8 @@ class AbsentAgainstTest(unittest.TestCase):
         self.assertIs(constraints(g)[0]["enforced"], True)
         self.assertEqual(len(violations(g, "file:approved", [])), 1)
         self.assertEqual(violations(g, "file:readme", []), [])
+        declare_guard(g, against=("guard:human-only",))  # a tuple is stored in its JSON form, as `paths` is
+        self.assertEqual(g.node("constraint:human-only").props["against"], ["guard:human-only"])
 
     def test_the_veto_holds_in_an_episode_with_no_records(self):
         g = guarded(memory_graph())

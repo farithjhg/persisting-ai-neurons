@@ -106,9 +106,15 @@ def _rule(shape, paths, record, fields):
                 raise ValueError(f"a path rule's expect must be one of {EXPECTS}, got {expect!r}")
         elif "expect" in fields:
             raise ValueError(f"{PATH_HITS_RECORD} takes no expect: it is {PATH} with expect 'absent'")
-        if record is not None or shape == PATH_HITS_RECORD or fields.get("expect") == "absent":
+        if record is not None or shape == PATH_HITS_RECORD:
             _name(record, "record kind")
             props["record"] = record
+        elif fields.get("expect") == "absent":  # no record: `against` names what no path may reach
+            against = fields.get("against")
+            if not (isinstance(against, str) and against) and not (
+                    isinstance(against, (list, tuple)) and against and all(isinstance(a, str) and a for a in against)):
+                raise ValueError("a path rule with expect 'absent' needs a record kind or an against reference "
+                                 f"(a non-empty string or list of them), got record=None and against={against!r}")
     elif paths is not None or record is not None:
         raise ValueError(f"a {shape} rule takes no paths or record")
     if "engine" in fields:
@@ -160,7 +166,8 @@ def declare_constraint(graph, id, paths=None, record=None, *, shape=None, **fiel
 
     Without ``shape``, or with ``shape="path_hits_record"``, this is 0.2.0's call: ``paths`` (a list of relation
     lists) and ``record`` (the kind whose mentions end a forbidden path). ``shape="path"`` takes ``expect`` (``absent``,
-    ``present`` or ``all_in``) and ``paths``, and ``record`` for ``absent``; the other kinds of ``constraint/v1`` take
+    ``present`` or ``all_in``) and ``paths``; ``absent`` also takes ``record`` or ``against`` (a reference or a list of
+    them; ``record`` decides when both are given) and is refused with neither. The other kinds of ``constraint/v1`` take
     their own fields. ``engine`` (a string), ``owner`` (``usecase:<name>`` or ``tenant:<id>``) and ``on_fail`` (one
     outcome, or a map from moment to outcome) are validated and stored; any other field is stored as given, as long as
     JSON can hold it. A field that is None counts as absent. Redeclaring replaces the whole rule."""

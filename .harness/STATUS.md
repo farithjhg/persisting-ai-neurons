@@ -1,5 +1,5 @@
 State: IN_PROGRESS
-Step: 1/4 — Base: claude/absent-against-fix@eaf438e
+Step: 2/4 — Base: claude/absent-against-fix@eaf438e
 Task: a `path` rule with `expect: "absent"` can be declared with `against` instead of `record` (bug fix in `neurons/episodes.py` `_rule`).
 Previous task: Outcome evidence on learned answers, COMPLETE, archived in .harness/archive/outcome-evidence/.
 Why: unblocks `claude/session-recovery-071dc2` (repo brain), whose GOAL fixes `constraint:human-only` as an against-only absent rule and may not change `neurons/`.
@@ -18,4 +18,6 @@ Decisions for the owner before arming (the contract assumes these defaults):
 Last verify (step 1): brain.test_constraint_form + server.test_admin_rules on Base -> Ran 45 tests, FAILED (failures=14, errors=4). All 18 are the new tests: the 4 brain declaration/veto/replay tests error with "record kind must be a non-empty string, got None"; the HTTP declare and veto tests get 400; both refusal tests (brain and HTTP) fail on Base on the message only (Base refuses, but its error does not name `against`). Passing on Base, as designed: test_path_hits_record_still_needs_a_record and test_a_rule_with_both_record_and_against_is_stored_as_before_and_record_decides (they pin existing behaviour). Every existing test passes. Test files only gained lines (+95, +45).
 Plan note (step 1): the refusal tests also assert the error names both `record` and `against`, so they are red on Base too (PLAN said they would pass there); this matches GOAL's refusal rule.
 Reviewer (step 1): APPROVE - rejections 0/3 - "Each test-covered part of AC1 to AC5 has a test. The tests that should fail on Base fail for the right reason, the two that pin existing behaviour pass, and every assertion can be met by the step-2 fix in PLAN.md." Minor applied: the HTTP refusal loop also covers [3] and {"a": 1}. Minors left as they are: `True` in the brain loop (consistent with GOAL), g.seq checked once after the subtests.
-Next action: reviewer on step 1, then step 2 (the fix in _rule).
+Last verify (step 2): brain.test_constraint_form + server.test_admin_rules -> Ran 45 tests / OK. bash .harness/dod.sh -> scope guard (incl. the episodes.py AST check), test counts, Ran 160 tests / OK, and the behavioural probe (incl. `python -m neurons.pack check`) pass; stops at "DOD FAIL: docs/CONSTRAINT_CONTRACT.md gains no line naming `against` for an absent rule" (step 3). The ResourceWarnings in the run come from existing pack tests' HTTPError objects, not this change.
+Reviewer (step 2): APPROVE - rejections 0/3 - "Step 2 works as planned. Step 1's tests now pass. The fix is at the root cause, and every declaration Base accepted stores exactly the same props." Minor applied: a tuple `against` is accepted and stored as a list (like `paths`), with one test line added. Minor left: the refusal message also says "(a non-empty string or list of them)".
+Next action: reviewer on step 2, then step 3 (docs).
