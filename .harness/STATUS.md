@@ -1,5 +1,5 @@
 State: IN_PROGRESS
-Step: 2/4 — Base: claude/absent-against-fix@eaf438e
+Step: 3/4 — Base: claude/absent-against-fix@eaf438e
 Task: a `path` rule with `expect: "absent"` can be declared with `against` instead of `record` (bug fix in `neurons/episodes.py` `_rule`).
 Previous task: Outcome evidence on learned answers, COMPLETE, archived in .harness/archive/outcome-evidence/.
 Why: unblocks `claude/session-recovery-071dc2` (repo brain), whose GOAL fixes `constraint:human-only` as an against-only absent rule and may not change `neurons/`.
@@ -20,4 +20,6 @@ Plan note (step 1): the refusal tests also assert the error names both `record` 
 Reviewer (step 1): APPROVE - rejections 0/3 - "Each test-covered part of AC1 to AC5 has a test. The tests that should fail on Base fail for the right reason, the two that pin existing behaviour pass, and every assertion can be met by the step-2 fix in PLAN.md." Minor applied: the HTTP refusal loop also covers [3] and {"a": 1}. Minors left as they are: `True` in the brain loop (consistent with GOAL), g.seq checked once after the subtests.
 Last verify (step 2): brain.test_constraint_form + server.test_admin_rules -> Ran 45 tests / OK. bash .harness/dod.sh -> scope guard (incl. the episodes.py AST check), test counts, Ran 160 tests / OK, and the behavioural probe (incl. `python -m neurons.pack check`) pass; stops at "DOD FAIL: docs/CONSTRAINT_CONTRACT.md gains no line naming `against` for an absent rule" (step 3). The ResourceWarnings in the run come from existing pack tests' HTTPError objects, not this change.
 Reviewer (step 2): APPROVE - rejections 0/3 - "Step 2 works as planned. Step 1's tests now pass. The fix is at the root cause, and every declaration Base accepted stores exactly the same props." Minor applied: a tuple `against` is accepted and stored as a list (like `paths`), with one test line added. Minor left: the refusal message also says "(a non-empty string or list of them)".
-Next action: reviewer on step 2, then step 3 (docs).
+Last verify (step 3): bash .harness/dod.sh -> Ran 160 tests / OK, DOD PASS (exit 0).
+Reviewer (step 3): APPROVE - rejections 0/3 - "Every claim in the three docs matches the code, AC6 is met, and `bash .harness/dod.sh` ends in DOD PASS." Minors applied: README line rewrapped; the contract points to "References below"; all three docs say an empty or malformed `against` (with no `record`) is refused too.
+Next action: reviewer on step 3, then step 4 (final review on the full diff).

@@ -44,6 +44,11 @@ From `docs/BRAIN_SERVER_DESIGN.md` ("Why a constraint still beats it") and `neur
 | `required` | `ref` | the ref resolves to a non-empty set; failing means the brain lacks grounds to proceed (default outcome `refuse`) | none |
 | `scope` | `a`, `b`, `keys: [...]` | `a` and `b` agree on every key: one customer's data never reaches another's episode | none |
 
+A `path` rule with `expect: absent` names what no path may reach in one of two ways: `record`, a record kind whose
+mentions in the episode are the targets (v0.1.0's form), or `against`, a reference or a list of them (see References below). With
+both, `record` decides. A rule with neither, or with no `record` and an empty or malformed `against`, is refused when it is declared (`ValueError`, 400 over HTTP), so it can't
+be stored as a rule that never vetoes. `present` and `all_in` take either too.
+
 The designed `reply_omits_fact` shape (tutor: never say the answer) stays a reply-moment rule, outside these kinds;
 neither product needs it.
 
