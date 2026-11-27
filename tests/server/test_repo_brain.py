@@ -2,6 +2,7 @@
 on open, whose constraints refuse out-of-scope areas and the human-only gate files, and whose harness episodes learn
 which checks catch problems in which area, across a restart, with no admin tools."""
 
+import copy
 import json
 import os
 import shutil
@@ -167,6 +168,65 @@ class RepoBrainMcpTest(unittest.TestCase):
         self.assertEqual(self.g.node(HUMAN_ONLY).layer, FACT)
         self.assertEqual(self.g.stats(), before)
         self.call("brain_commit", {"episode": self.episode(), "item": "area:harness-gate"}, error="vetoed")
+
+    def bumped(self, version="2"):
+        pack = copy.deepcopy(self.pack)
+        pack["version"] = version
+        return pack
+
+    def test_an_upgrade_removes_what_the_new_pack_drops(self):
+        self.g.reinforce("area:neurons", "verified_by", "check:brain-tests", 0.5)  # a lesson the upgrade must keep
+        v2 = self.bumped()
+        v2["constraints"] = [c for c in v2["constraints"] if c["id"] != TASK_SCOPE]
+        v2["signals"] = [s for s in v2["signals"] if s["id"] != MISSED]
+        v2["facts"] = [f for f in v2["facts"] if f["id"] != "check:dod"]
+        v2["synapses"] = [s for s in v2["synapses"] if s["dst"] != "check:dod"]
+        self.assertTrue(self.seed(self.g, v2))
+        status = self.call("brain_status")
+        self.assertEqual([c["id"] for c in status["constraints"]], [HUMAN_ONLY])
+        self.assertEqual([s["id"] for s in status["signals"]], [CAUGHT])
+        self.assertIsNone(self.g.node("check:dod"))
+        self.assertIsNone(self.g.edge("area:neurons", "verified_by", "check:dod", FACT))
+        self.assertEqual(round(self.g.effective_weight("area:neurons", "verified_by", "check:brain-tests", LEARNED), 6),
+                         0.5)
+        owns = self.g.node(MANIFEST).props["owns"]
+        self.assertEqual(owns["constraint"], [HUMAN_ONLY])
+        self.assertNotIn("check:dod", owns["fact"])
+        self.call("brain_commit", {"episode": self.episode("scope:neurons"), "item": "area:neurons"})  # rule is gone
+        self.assertFalse(self.seed(self.g, v2))
+
+    def test_an_edit_without_a_version_bump_is_applied(self):
+        edited = copy.deepcopy(self.pack)
+        next(s for s in edited["signals"] if s["id"] == CAUGHT)["delta"] = 0.4
+        next(f for f in edited["facts"] if f["id"] == "area:docs")["props"].pop("name", None)
+        self.assertTrue(self.seed(self.g, edited))
+        self.assertEqual(self.g.node(CAUGHT).props["delta"], 0.4)
+        self.assertNotIn("name", self.g.node("area:docs").props)
+        self.assertFalse(self.seed(self.g, edited))
+
+    def test_a_brain_seeded_by_a_newer_pack_is_left_alone(self):
+        self.g.set_props(MANIFEST, version="9", hash="from-a-newer-checkout")
+        before = self.g.stats()
+        self.assertFalse(self.seed(self.g))
+        self.assertEqual(self.g.node(MANIFEST).props["version"], "9")
+        self.assertEqual(self.g.stats(), before)
+
+    def test_a_version_that_is_not_dotted_numbers_is_refused(self):
+        for bad in ("1-beta", "v2", "1..2"):
+            with self.assertRaises(ValueError):
+                self.seed(self.g, self.bumped(bad))
+        self.assertEqual(self.g.node(MANIFEST).props["version"], self.pack["version"])
+
+    def test_a_pack_neuron_of_another_kind_refuses_the_whole_seed(self):
+        d = tempfile.mkdtemp(prefix="repo-brain-clash-")
+        self.addCleanup(shutil.rmtree, d, True)
+        g = open_brain(d, durable=False)
+        self.addCleanup(lambda: g.log.close())
+        g.add_node("area:harness-gate", "file", FACT)
+        with self.assertRaises(ValueError):
+            self.seed(g)
+        self.assertIsNone(g.node(MANIFEST))
+        self.assertIsNone(g.node(HUMAN_ONLY))
 
     # AC3
 
