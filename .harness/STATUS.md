@@ -1,28 +1,29 @@
-State: COMPLETE
-Step: 4/4 — Base: claude/absent-against-fix@eaf438e
-Task: a `path` rule with `expect: "absent"` can be declared with `against` instead of `record` (bug fix in `neurons/episodes.py` `_rule`).
-Previous task: Outcome evidence on learned answers, COMPLETE, archived in .harness/archive/outcome-evidence/.
-Why: unblocks `claude/session-recovery-071dc2` (repo brain), whose GOAL fixes `constraint:human-only` as an against-only absent rule and may not change `neurons/`.
+State: PLANNING
+Step: 0/4 — Base: claude/neurons-in-claude-code-9d8b41@6c10d3c
+Task: a record that a path constraint reads is refused when it mentions a neuron of a type the constraint's paths never end at, and a refused `open_episode` writes nothing (bug fix in `neurons/episodes.py`).
+Previous task: absent-against-fix, COMPLETE, archived in .harness/archive/absent-against-fix/.
+Why: found by using the brain from Claude Code. See docs/validation/NEURONS_IN_CLAUDE_CODE.md, findings 1 and 2.
+    - Finding 1: an agent wrote down the area it must not touch (`area:apps`) instead of the neuron the rule reads (`scope:apps`). The record was accepted, and `constraint:task-scope` then vetoed nothing.
+    - Finding 2: a refused open used up an id on the live `neurons-dev` brain.
 Last verify (plan):
-    - Repro on Base: declare_constraint(g, "constraint:human-only", paths=[["guarded_as"]], shape="path", expect="absent", against="guard:human-only", owner="usecase:repo", on_fail="refuse") -> "ValueError: record kind must be a non-empty string, got None".
-    - bash .harness/dod.sh on Base -> "DOD FAIL: brain.test_constraint_form.AbsentAgainstTest has 0 tests, needs at least 5" (exit 1). The scope guard passed first.
-    - The probe section alone on Base -> "DOD FAIL: the against-only absent rule is refused: record kind must be a non-empty string, got None".
-    - The probe against a sketch of the step-2 fix, in a throwaway worktree (since removed) -> "DOD PASS"; brain.test_constraint_form + server.test_admin_rules stay OK there.
-    - The dod's test modules on Base: Ran 150 tests in ~30 s, OK.
+    - Repro on Base, in-process, with a repo-like graph:
+        - "wrong-type mention ACCEPTED", then `commit(area:apps)` succeeds;
+        - "refused open wrote 1 event(s); next id t:0003" (t:0001 was opened before; the refused call took t:0002).
+    - The same over MCP stdio: docs/validation/evidence/mcp-run2.txt, G1 and G4.
+    - The same over HTTP: a refused `POST /episodes` is 400, and the next open returns `probe:0002`.
+    - `bash .harness/dod.sh` on Base -> "DOD FAIL: brain.test_record_reach has 0 tests, needs at least 8" (exit 1). The scope and AST guards passed first.
+    - The behavioural probe alone, on Base -> "DOD FAIL: a must_not_change record mentioning area:apps (an area, not a scope) was accepted" (exit 1).
+    - Against a sketch of the step-2 fix (a type-based `_expected_mention_types` plus the `context.task` check moved before the counter), in throwaway worktrees since removed:
+        - the probe passes (exit 0);
+        - dod.sh's scope and AST guards accept the sketch and stop at the missing tests;
+        - brain.test_episodes, brain.test_constraint_form, server.test_mcp, server.test_mcp_waiter and server.test_admin_rules -> Ran 148 tests, OK;
+        - the full suite under the repo venv with the type check -> Ran 1093 tests in 189 s, OK.
 Decisions for the owner before arming (the contract assumes these defaults):
-    1. (Owner accepted in chat, 2026-11-26.) "Exactly one of record or against" is relaxed to "at least one". Existing tests already declare absent rules with both (tests/brain/test_constraint_form.py `against="episode.records"`, tests/server/test_admin_rules.py `against="x"`), and existing tests may only gain lines. With both, `record` keeps winning in evaluation, as today. present/all_in accept both too.
-    2. With no record, `against` must be a non-empty string or a non-empty list of non-empty strings. That is stricter than `_enforced_by` (any str or list), so an empty reference can't declare a rule that never vetoes.
-    3. No check that `against` names an existing neuron or record kind (no rule kind does that today).
-    4. `neurons/README.md` is added to the doc scope: its declare_constraint paragraph says "for `absent` the `record` kind".
-    5. A new branch `claude/absent-against-fix` from eaf438e (main's tip) holds this task; the worktree's original branch is left alone.
-Last verify (step 1): brain.test_constraint_form + server.test_admin_rules on Base -> Ran 45 tests, FAILED (failures=14, errors=4). All 18 are the new tests: the 4 brain declaration/veto/replay tests error with "record kind must be a non-empty string, got None"; the HTTP declare and veto tests get 400; both refusal tests (brain and HTTP) fail on Base on the message only (Base refuses, but its error does not name `against`). Passing on Base, as designed: test_path_hits_record_still_needs_a_record and test_a_rule_with_both_record_and_against_is_stored_as_before_and_record_decides (they pin existing behaviour). Every existing test passes. Test files only gained lines (+95, +45).
-Plan note (step 1): the refusal tests also assert the error names both `record` and `against`, so they are red on Base too (PLAN said they would pass there); this matches GOAL's refusal rule.
-Reviewer (step 1): APPROVE - rejections 0/3 - "Each test-covered part of AC1 to AC5 has a test. The tests that should fail on Base fail for the right reason, the two that pin existing behaviour pass, and every assertion can be met by the step-2 fix in PLAN.md." Minor applied: the HTTP refusal loop also covers [3] and {"a": 1}. Minors left as they are: `True` in the brain loop (consistent with GOAL), g.seq checked once after the subtests.
-Last verify (step 2): brain.test_constraint_form + server.test_admin_rules -> Ran 45 tests / OK. bash .harness/dod.sh -> scope guard (incl. the episodes.py AST check), test counts, Ran 160 tests / OK, and the behavioural probe (incl. `python -m neurons.pack check`) pass; stops at "DOD FAIL: docs/CONSTRAINT_CONTRACT.md gains no line naming `against` for an absent rule" (step 3). The ResourceWarnings in the run come from existing pack tests' HTTPError objects, not this change.
-Reviewer (step 2): APPROVE - rejections 0/3 - "Step 2 works as planned. Step 1's tests now pass. The fix is at the root cause, and every declaration Base accepted stores exactly the same props." Minor applied: a tuple `against` is accepted and stored as a list (like `paths`), with one test line added. Minor left: the refusal message also says "(a non-empty string or list of them)".
-Last verify (step 3): bash .harness/dod.sh -> Ran 160 tests / OK, DOD PASS (exit 0).
-Reviewer (step 3): APPROVE - rejections 0/3 - "Every claim in the three docs matches the code, AC6 is met, and `bash .harness/dod.sh` ends in DOD PASS." Minors applied: README line rewrapped; the contract points to "References below"; all three docs say an empty or malformed `against` (with no `record`) is refused too.
-Step 4 (before review): README paragraph rewrapped after the step-3 commit (no wording change; one 17-character line from the minor fix). bash .harness/dod.sh -> DOD PASS (exit 0).
-Full suite (information, macOS, system python3 3.14): `python3 -m unittest discover -s tests -t tests` -> Ran 1088 tests, FAILED (errors=1, skipped=1). The one error is server.test_demo failing to import: demo-brain-server.py needs `dotenv` ("ModuleNotFoundError: No module named 'dotenv'"), which this interpreter lacks. Not touched by this task; every other test passes.
-Reviewer (final): APPROVE - rejections 0/3 - "Every acceptance criterion, AC1 to AC6, is met in the code and pinned by tests. The fix is at the root cause. `bash .harness/dod.sh` ends in DOD PASS, and the full suite passes under the repo venv." Evidence quoted: today's new tests against Base's episodes.py -> Ran 45, FAILED (failures=16, errors=4) (more subtests than step 1's 14/4 after the review minors, same reasons); full suite under the repo venv -> "Ran 1093 tests in 190.714s / OK"; the dotenv import error under system python3 also occurs on pristine Base. Minors not applied: the HTTP refusal test's log check is already done by the `refused()` helper (it asserts g.log.count unchanged); CONSTRAINT_CONTRACT.md long lines left, as the file already has them.
-Next action: none for this task. Merge it (PR from claude/absent-against-fix, not pushed yet); then claude/session-recovery-071dc2 can rebase onto it and its `constraint:human-only` declaration passes.
+    1. Check by type, not by reachability. A mention is valid when its type is the type of some FACT neuron that ends a path of a constraint reading that kind (the destination of a FACT synapse with the path's last relation). Exact reachability would refuse a guest's real allergy to `allergen:sesame` when no dish on today's menu contains sesame. That record must stay, so it vetoes a sesame dish added later.
+    2. No grounds, no refusal. When no such synapse exists yet (an empty brain, or a pack that declares its rules before its facts), mentions are accepted as today.
+    3. Path rules with `record` only (`path_hits_record`, 0.2.0 rules, and `path` with `record`). Kinds read only through `episode.records[...]` references in other shapes are compared as values, not path ends, so they are not checked.
+    4. Two reaching rules for one kind give the union of their end types. A mention that is valid for either rule is accepted.
+    5. Both bugs in one task. They share the rule "a refused write writes nothing, and a record can't silently veto nothing", and both are in `neurons/episodes.py`. Drop finding 2 from GOAL if you want them separate.
+    6. This is a behaviour change to 0.3.0 (still unreleased), so it goes in 0.3.0's CHANGELOG next to the typo guard, not in a new version.
+    7. Sibling task `claude/session-recovery-071dc2` (the repo brain, State PLANNING) is unaffected. Its `must_not_change` records mention `scope:` neurons, which is the expected type. Its AC3 (an unknown mention is `bad_request`) still holds.
+Next action: the owner reviews .harness/ and arms the gate. Step 1 starts after approval.
