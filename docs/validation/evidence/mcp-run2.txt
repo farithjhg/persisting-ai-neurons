@@ -1,0 +1,31 @@
+>>> brain_open_episode {"kind": "harness_task"}
+<<< {"id": "harness_task:0003", "kind": "harness_task", "status": "open", "outcome": null, "opened_at": 1795765631.659047, "closed_at": null, "subject": null, "props": {}, "pending_suggestion": null, "suggestions": [], "commitments": [], "records": []}
+
+## G1 record mentions an area, not a scope: does it guard area:apps?
+>>> brain_record {"episode": "harness_task:0003", "kind": "must_not_change", "mentions": ["area:apps"]}
+<<< {"record": "harness_task:0003:r001", "conflicts": []}
+
+>>> brain_commit {"episode": "harness_task:0003", "item": "area:apps"}
+<<< {"commitment": {"id": "harness_task:0003:c001", "item": "area:apps", "qty": 1, "status": "committed", "suggestion": null, "at": 1795765631.659432}}
+
+## G2 find the area owning a file path
+>>> brain_query {"select": "nodes", "start": {"type": "area", "where": {"paths": ".harness/.approved"}}}
+<<< {"select": "nodes", "items": [], "count": 0, "total": 0}
+
+>>> brain_query {"select": "nodes", "start": {"text": ".harness/.approved"}}
+<<< {"select": "nodes", "items": [], "count": 0, "total": 0}
+
+>>> brain_query {"select": "nodes", "start": {"type": "area"}, "limit": 3}
+<<< {"select": "nodes", "items": [{"id": "area:apps", "type": "area", "layer": "fact", "props": {"paths": ["apps/"]}}, {"id": "area:clients", "type": "area", "layer": "fact", "props": {"paths": ["clients/"]}}, {"id": "area:deploy", "type": "area", "layer": "fact", "props": {"paths": ["deploy/"]}}], "count": 3, "total": 10}
+
+## G3 commit a file path directly
+>>> brain_commit {"episode": "harness_task:0003", "item": ".harness/.approved"}
+<<< ERROR {"error": "item must be an existing neuron id, got '.harness/.approved'", "code": "bad_request"}
+
+## G4 open with context.task free text
+>>> brain_open_episode {"kind": "harness_task", "context": {"task": "absent-against-fix"}}
+<<< ERROR {"error": "task 'absent-against-fix' must be an existing FACT neuron", "code": "bad_request"}
+
+>>> brain_list_episodes {"status": "open"}
+<<< {"episodes": [{"id": "harness_task:0002", "kind": "harness_task", "status": "open", "outcome": null, "opened_at": 1795765614.3921988, "closed_at": null, "subject": null, "props": {}, "pending_suggestion": "harness_task:0002:s002", "suggestions": [{"at": 1795765614.392568, "for": "area:neurons", "id": "harness_task:0002:s001", "item": "check:all-tests", "need": "check", "outcome": "lapsed", "score": 0.5, "settled_at": 1795765614.39284}, {"at": 1795765614.392843, "for": "area:neurons", "id": "harness_task:0002:s002", "item": "check:all-tests", "need": "check", "outcome": null, "score": 1.0, "settled_at": null}], "commitments": [], "records": []}, {"id": "harness_task:0003", "kind": "harness_task", "status": "open", "outcome": null, "opened_at": 1795765631.659047, "closed_at": null, "subject": null, "props": {}, "pending_suggestion": null, "suggestions": [], "commitments": [{"id": "harness_
+
