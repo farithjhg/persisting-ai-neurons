@@ -69,6 +69,16 @@ def head(root):
                           check=True).stdout.strip()
 
 
+def link_installed(root, tree):
+    """Symlink the ``node_modules`` installed in ``root`` (ignored by Git, so absent from a new worktree) into
+    ``tree``."""
+    for pattern in ("node_modules", "*/node_modules", "*/*/node_modules"):
+        for installed in glob.glob(os.path.join(root, pattern)):
+            rel = os.path.relpath(installed, root)
+            if os.path.isdir(os.path.dirname(os.path.join(tree, rel))) and not os.path.exists(os.path.join(tree, rel)):
+                os.symlink(os.path.realpath(installed), os.path.join(tree, rel))
+
+
 def baseline(check, command, root, directory):
     """The failing tests of ``check`` on a clean checkout of HEAD, cached per commit."""
     sha = head(root)
@@ -83,11 +93,7 @@ def baseline(check, command, root, directory):
     try:
         subprocess.run(["git", "worktree", "add", "--detach", "-q", tree, sha], cwd=root, check=True,
                        capture_output=True)
-        for pattern in ("node_modules", "*/node_modules", "*/*/node_modules"):  # installed here, ignored by Git
-            for installed in glob.glob(os.path.join(root, pattern)):
-                rel = os.path.relpath(installed, root)
-                if os.path.isdir(os.path.dirname(os.path.join(tree, rel))) and not os.path.exists(os.path.join(tree, rel)):
-                    os.symlink(installed, os.path.join(tree, rel))
+        link_installed(root, tree)
         _, found = run(command, tree)
     finally:
         subprocess.run(["git", "worktree", "remove", "--force", tree], cwd=root, capture_output=True)
@@ -129,7 +135,7 @@ def judge(check, root, directory, suggestion=None, brain=None):
         return report
     episode = suggestion.rsplit(":", 1)[0]
     runs = _runs(directory, episode, check, bool(new))
-    brain = brain or Brain(directory)
+    brain = brain or Brain(directory, source="checks")
     ok, found = brain.call("brain_get_episode", {"episode": episode})
     entry = next((s for s in found.get("suggestions", []) if s.get("id") == suggestion), None) if ok else None
     if entry is None or entry.get("outcome") is not None or found.get("pending_suggestion") != suggestion:

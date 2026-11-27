@@ -75,6 +75,14 @@ class HygieneTest(unittest.TestCase):
             self.g.reinforce("area:a", "verified_by", "check:y", 0.05, episode=f"ep:{n}")
         self.assertNotIn("thin_evidence_flip", self.kinds())
 
+    def test_a_flip_that_survives_without_its_thin_evidence_is_sound(self):
+        for n in range(1, 6):  # check:y taught by five episodes: enough alone to put it first
+            self.g.reinforce("area:a", "verified_by", "check:y", 0.1, episode=f"ep:{n}")
+        self.g.reinforce("area:a", "verified_by", "check:x", -0.3, episode="ep:6")  # a thin demotion on top
+        self.assertNotIn("thin_evidence_flip", self.kinds())
+        self.g.reinforce("area:a", "verified_by", "check:y", -0.45, episode="ep:7")  # now y needs x's thin demotion
+        self.assertIn("thin_evidence_flip", self.kinds())
+
     def test_a_contested_lesson(self):
         for n, delta in ((1, 0.5), (2, 0.5), (3, -0.3), (4, -0.3)):
             self.g.reinforce("area:a", "verified_by", "check:x", delta, episode=f"ep:{n}")

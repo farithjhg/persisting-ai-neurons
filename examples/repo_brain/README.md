@@ -65,8 +65,9 @@ brain no longer depends on the agent remembering the ceremony:
   `area:neurons`). The first edit of a session opens one episode for it (kind `session`, context `{"session": <id>}`),
   and each area is committed there once. A vetoed commit blocks the edit with the brain's reason: the harness gate
   files always, and any area a `must_not_change` record in the episode names. A file in no area passes untouched.
-- **After the first edit** (`post`, `PostToolUse`) the agent is told its episode id once, so it can record `must_not_change` areas
-  and ask for checks on it.
+- **After the first edit** (`post`, `PostToolUse`) the agent is told its episode id once, so it can record `must_not_change` areas,
+  and the brain's ranking of the checks for that edit's area (pack priors plus what was learned, through
+  `brain_suggest`), with the exact check-runner command for the winner, so the suggestion can settle from a real run.
 - **After a shell command** (`bash`, `PostToolUse` on Bash) `git status` is compared with what the hook saw last (at
   session start, `start`, or the previous command): the areas of files the command changed are committed, and a change
   in a vetoed area is reported to the agent to revert. The command has run, so this catches rather than prevents.
@@ -74,8 +75,11 @@ brain no longer depends on the agent remembering the ceremony:
   lapses.
 - The hook never blocks an edit on its own failure (no Git, the brain busy for 5 s): it says so on stderr and lets the
   edit through. Its calls go through the MCP server code and the brain's journal, so they show in the Interactions view.
-- What is left to the agent: `brain_record` the areas that must not change, and `brain_suggest` a check before
-  verifying, then run it through the check runner (below), which settles it.
+- What is left to the agent: `brain_record` the areas that must not change, and run the suggested check through the
+  check runner (below), which settles it.
+- With `NEURONS_HOOK_TRACE=<file>` every hook run appends one line (mode, session, exit status, brain calls): the A/B
+  evaluation (`evals/ab/run.py`) uses it to prove the hooks fired. The hook's journal lines carry `"source": "hook"` and
+  the check runner's `"source": "checks"`, so the agent's own MCP calls can be told apart.
 
 ## Learning honestly: the check runner
 

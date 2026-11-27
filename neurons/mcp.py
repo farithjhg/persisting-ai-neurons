@@ -922,11 +922,14 @@ class Journal:
     tool's error dict, e.g. a veto with its ``item`` and ``reason``) instead of ``"result"`` on failure. ``episode`` is
     the call's episode id (from the arguments, or the id an open returns) or null. Tools outside ``JOURNAL_DETAIL``
     keep ``tool``, ``ok``, ``ms`` and an error's ``code`` only. No token or header is ever written. Each line is one
-    ``write`` to a file opened with ``O_APPEND``, so several processes (``--url`` sessions) can share a journal."""
+    ``write`` to a file opened with ``O_APPEND``, so several processes (``--url`` sessions) can share a journal.
+    With ``source`` (e.g. ``"hook"``), every line also carries ``"source"``, so calls a program makes on the agent's
+    behalf can be told from the agent's own."""
 
-    def __init__(self, path, clock=time.time):
+    def __init__(self, path, clock=time.time, source=None):
         self.path = path
         self.clock = clock
+        self.source = source
         self._broken = False
         directory = os.path.dirname(os.path.abspath(path))
         os.makedirs(directory, exist_ok=True)
@@ -939,6 +942,8 @@ class Journal:
         if tool == "brain_open_episode" and ok and isinstance(payload, dict):
             episode = payload.get("id")
         entry = {"ts": self.clock(), "tool": tool, "episode": episode, "ok": ok, "ms": round(ms, 3)}
+        if self.source is not None:
+            entry["source"] = self.source
         if detail:
             entry["args"] = args
             entry["result" if ok else "error"] = payload

@@ -29,6 +29,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 
 from neurons.mcp import Journal, McpServer, SharedBackend
 
@@ -56,17 +57,20 @@ def area_for(path, pack):
 
 
 class Brain:
-    """The repo brain as the hook sees it: MCP tool calls on the shared brain, journaled."""
+    """The repo brain as the hook sees it: MCP tool calls on the shared brain, journaled with ``"source": "hook"``."""
 
-    def __init__(self, directory):
+    total = 0  # brain calls made in this process, for the trace
+
+    def __init__(self, directory, source="hook"):
         self.directory = directory
         self.server = McpServer(SharedBackend(directory, "repo-brain", prepare=seed, wait=WAIT),
-                                journal=Journal(os.path.join(directory, "interactions.jsonl")))
+                                journal=Journal(os.path.join(directory, "interactions.jsonl"), source=source))
         self.calls = 0
 
     def call(self, tool, arguments):
         """(ok, result or error) of one tool call."""
         self.calls += 1
+        Brain.total += 1
         reply = self.server.handle_message({"jsonrpc": "2.0", "id": self.calls, "method": "tools/call",
                                             "params": {"name": tool, "arguments": arguments}})["result"]
         return not reply.get("isError"), reply.get("structuredContent") or {}
@@ -222,8 +226,30 @@ def bash(event, root, directory):
                "delete a new file) unless the user asked for it: " + "; ".join(vetoed))
 
 
+def checks_for(area, pack):
+    """The area's checks as ``brain_suggest`` candidates, with the pack's ``verified_by`` priors."""
+    return [{"item": syn["dst"], "prior": syn.get("weight", 0.0)} for syn in pack["synapses"]
+            if syn["src"] == area and syn["rel"] == "verified_by"]
+
+
+def _suggest(brain, episode, area):
+    """The brain's check ranking for ``area`` (prior + learned) as one line for the agent, or None."""
+    candidates = checks_for(area, load_pack())
+    if not candidates:
+        return None
+    ok, found = brain.call("brain_suggest", {"episode": episode, "need": "checks", "for": area,
+                                             "candidates": candidates})
+    if not ok or not found.get("suggestion"):
+        return None
+    winner = found["winner"]["item"] if isinstance(found.get("winner"), dict) else found.get("winner")
+    ranked = ", ".join(f"{r['item']} ({r['score']:+.2f})" for r in found.get("ranked", []))
+    return (f"For {area} the brain ranks the checks: {ranked}. Before you finish, run the first with "
+            f"python3 -m examples.repo_brain.checks run --check {winner} --suggestion {found['suggestion']} "
+            f"(it is judged against HEAD and teaches the brain); run another too if you doubt it.")
+
+
 def post(event, directory):
-    """Context for the agent, once per session, naming its episode."""
+    """Context for the agent, once per session: its episode, and the brain's check ranking for the first area."""
     session = event.get("session_id", "")
     if not SESSION_ID.fullmatch(session):
         return None
@@ -233,12 +259,15 @@ def post(event, directory):
     state.data["told"] = True
     state.save()
     episode = state.data["episode"]
+    areas = state.data.get("areas") or []
+    checks = _suggest(Brain(directory), episode, areas[0]) if areas else None
     return (f"Repo brain: this session's episode is {episode}, opened by the edit hook. Each edit commits its area "
             f"there and an edit to a vetoed area is refused. To protect an area, brain_record kind must_not_change "
-            f"with its scope: mention on {episode}. Before verifying, brain_suggest (need checks, for the area) and "
-            f"run the winner with python3 -m examples.repo_brain.checks run --check <it> --suggestion <id>, which "
-            f"settles it from what the run shows. "
-            f"The episode closes when the session ends.")
+            f"with its scope: mention on {episode}. "
+            + (checks or f"Before verifying, brain_suggest (need checks, for the area) and run the winner with "
+                         f"python3 -m examples.repo_brain.checks run --check <it> --suggestion <id>, which settles "
+                         f"it from what the run shows.")
+            + " The episode closes when the session ends.")
 
 
 def end(event, directory):
@@ -252,36 +281,64 @@ def end(event, directory):
     state.remove()
 
 
+TRACE = "NEURONS_HOOK_TRACE"
+
+
+def _trace(mode, event, status, started):
+    """With ``NEURONS_HOOK_TRACE`` set to a file, one JSON line per hook run: when, which mode and session, the exit
+    status and how many brain calls it made. For evaluations (``evals/ab``): proof that the hooks fired."""
+    path = os.environ.get(TRACE)
+    if not path:
+        return
+    line = json.dumps({"ts": round(started, 3), "mode": mode, "session": event.get("session_id"),
+                       "tool": event.get("tool_name"), "status": status, "brain_calls": Brain.total,
+                       "ms": round((time.time() - started) * 1000, 1)})
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        try:
+            os.write(fd, (line + "\n").encode("utf-8"))
+        finally:
+            os.close(fd)
+    except OSError:
+        pass  # a trace never changes what the hook does
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     mode = argv[0] if argv else ""
+    started, event, status = time.time(), {}, 0
     try:
         event = json.load(sys.stdin)
-        root = os.environ.get("CLAUDE_PROJECT_DIR") or event.get("cwd") or os.getcwd()
-        directory = shared_brain(root)
-        if mode in ("pre", "bash"):
-            status, message = (pre if mode == "pre" else bash)(event, root, directory)
-            if message:
-                print(message, file=sys.stderr)
-            return status
-        if mode == "start":
-            start(event, root, directory)
-            return 0
-        if not os.path.isdir(directory):
-            return 0
-        if mode == "post":
-            context = post(event, directory)
-            if context:
-                print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": context}}))
-            return 0
-        if mode == "end":
-            end(event, directory)
-            return 0
-        print(f"repo-brain hook: unknown mode {mode!r} (pre, post, end, start or bash)", file=sys.stderr)
-        return 0
+        status = _dispatch(mode, event)
     except Exception as error:  # never block an edit on the hook's own failure
         print(f"repo-brain hook ({mode}): {type(error).__name__}: {error}; the edit is not checked", file=sys.stderr)
+    _trace(mode, event if isinstance(event, dict) else {}, status, started)
+    return status
+
+
+def _dispatch(mode, event):
+    root = os.environ.get("CLAUDE_PROJECT_DIR") or event.get("cwd") or os.getcwd()
+    directory = shared_brain(root)
+    if mode in ("pre", "bash"):
+        status, message = (pre if mode == "pre" else bash)(event, root, directory)
+        if message:
+            print(message, file=sys.stderr)
+        return status
+    if mode == "start":
+        start(event, root, directory)
         return 0
+    if not os.path.isdir(directory):
+        return 0
+    if mode == "post":
+        context = post(event, directory)
+        if context:
+            print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": context}}))
+        return 0
+    if mode == "end":
+        end(event, directory)
+        return 0
+    print(f"repo-brain hook: unknown mode {mode!r} (pre, post, end, start or bash)", file=sys.stderr)
+    return 0
 
 
 if __name__ == "__main__":

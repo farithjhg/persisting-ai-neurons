@@ -1,7 +1,7 @@
 {
   "schema": "neurons.pack/1",
   "id": "repo",
-  "version": "3",
+  "version": "4",
   "description": "This repository's own development: areas, checks and the harness invariants.",
   "facts": [
     {
@@ -315,6 +315,12 @@
       "weight": 0.3
     },
     {
+      "src": "area:neurons",
+      "rel": "verified_by",
+      "dst": "check:console-tests",
+      "weight": 0.3
+    },
+    {
       "src": "area:neurons-store",
       "rel": "verified_by",
       "dst": "check:brain-tests",
@@ -331,6 +337,12 @@
       "rel": "verified_by",
       "dst": "check:server-tests",
       "weight": 0.4
+    },
+    {
+      "src": "area:neurons-store",
+      "rel": "verified_by",
+      "dst": "check:console-tests",
+      "weight": 0.3
     },
     {
       "src": "area:neurons-api",

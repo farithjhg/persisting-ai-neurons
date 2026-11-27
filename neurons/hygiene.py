@@ -7,7 +7,7 @@ evidence behind it, and nothing is changed: fixing is a person's call (or a pack
   rest lapsed). A brain that is never told outcomes never improves; ``evals/learning.py`` shows it then stays on its
   priors.
 - ``thin_evidence_flip``: learning changes which candidate a FACT ranking puts first (the FACT synapses from one
-  neuron by one relation, as a pack's priors are), and a LEARNED synapse behind the change was taught by fewer than
+  neuron by one relation, as a pack's priors are), and the change does not survive dropping every LEARNED synapse taught by fewer than
   ``LONG_TERM_EPISODES`` distinct episodes.
 - ``contested``: a LEARNED synapse taught at least ``CONTESTED`` episodes in each direction: the lesson disagrees with
   itself.
@@ -76,15 +76,18 @@ def _flips(graph):
         by_both = max(sorted(facts), key=lambda d: facts[d] + learned[d])
         if by_fact == by_both:
             continue
-        thin = []
-        for dst in (by_fact, by_both):
+        thin, sound = [], {}
+        for dst in sorted(facts):
             if learned[dst] == 0.0:
                 continue
             evidence = graph.evidence(src, rel, dst)
             episodes = evidence["+" if learned[dst] > 0 else "-"] if evidence else 0
             if episodes < LONG_TERM_EPISODES:
                 thin.append({"dst": dst, "learned": round(learned[dst], 4), "evidence": evidence})
-        if thin:
+            else:
+                sound[dst] = learned[dst]
+        by_sound = max(sorted(facts), key=lambda d: facts[d] + sound.get(d, 0.0))
+        if thin and by_sound != by_both:  # the flip needs the thinly taught weights: it may be noise
             out.append(_finding("thin_evidence_flip", f"{src} -{rel}->",
                                 f"learning puts {by_both} first where the facts put {by_fact}, taught by fewer than "
                                 f"{LONG_TERM_EPISODES} episodes",

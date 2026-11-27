@@ -1,0 +1,7 @@
+{
+  "about": "What the brain arm's brain has learned before the A/B starts (evals/ab/prime.py). Each lesson is true of this repository and invisible in the file being edited: the console shells out to python3 -m neurons.maintain inspect --hygiene, so a change to what neurons/ reports can break apps/console's tests while every Python test passes.",
+  "lessons": [
+    {"area": "area:neurons", "check": "check:console-tests"},
+    {"area": "area:neurons-store", "check": "check:console-tests"}
+  ]
+}
