@@ -96,8 +96,8 @@ export function createInteractions({ element, icon, badge, api, table }) {
       !state.exists ? element('div', { class: 'placeholder' }, icon('radio'), element('p', {}, 'No journal yet. It appears with the first tool call from python -m examples.repo_brain.mcp (or neurons.mcp --journal).')) :
       element('div', { class: 'activity-grid ix-grid' },
         element('section', {}, element('h3', {}, 'Episodes'), groups.map(group => element('button', { class: `episode-row ${group === selected ? 'selected' : ''}`, onclick: () => { state.selected = group.id; draw(); } },
-          element('span', { class: 'ix-episode' }, element('span', {}, code(group.id), element('small', { class: 'muted' }, ` ${plural(group.calls.length, 'call')}`)),
-            element('small', { class: 'muted' }, `${stamp(group.first)} · ${duration(group.duration)} · ${sourceLabel(group.sources)}`)),
+          element('span', { class: 'ix-episode' }, element('code', { title: group.id }, group.id),
+            element('small', { class: 'muted' }, `${stamp(group.first)} · ${duration(group.duration)} · ${plural(group.calls.length, 'call')}: ${sourceLabel(group.sources)}`)),
           element('span', { class: 'toolbar' }, group.vetoes ? badge(`${group.vetoes} vetoed`, 'warn') : null, group.suggestions.some(item => item.fate === 'lapsed') ? badge(`${group.suggestions.filter(item => item.fate === 'lapsed').length} lapsed`, 'error') : null, group.status ? badge(group.outcome ? `${group.status}: ${group.outcome}` : group.status, group.status === 'open' ? 'warn' : '') : null)))),
         element('section', { class: 'episode-detail' }, selected ? [element('h3', {}, selected.id, selected.kind ? element('small', { class: 'muted' }, ` ${selected.kind}`) : null),
           element('p', { class: 'muted' }, `${stamp(selected.first)} · ${duration(selected.duration)} · ${sourceLabel(selected.sources)}`),

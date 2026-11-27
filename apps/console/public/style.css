@@ -587,7 +587,9 @@ html:fullscreen .live-demo-dialog { width: 100vw; height: 100dvh; max-width: non
 .badge.source { color: var(--cyan); background: #e6f3f4; }
 .ix-episode { display: grid; gap: 2px; text-align: left; min-width: 0; }
 .ix-episode small { font-size: 11px; }
-.ix-episode code { white-space: nowrap; }
+.ix-episode code { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ix .episode-row { flex-direction: column; align-items: stretch; gap: 6px; }
+.ix .episode-row > .toolbar { justify-content: flex-start; flex-wrap: wrap; }
 .ix .notice.ix-learning, .ix .notice.ix-starved { margin: 0 0 16px; padding: 10px 14px; border-radius: 5px; border: 1px solid; }
 .ix .notice.ix-learning { background: var(--tint); color: var(--green); border-color: #cfe3d6; }
 .ix .notice.ix-starved { background: #fff2d9; color: var(--amber); border-color: #f0dcb4; }
