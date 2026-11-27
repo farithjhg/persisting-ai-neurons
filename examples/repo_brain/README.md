@@ -12,6 +12,10 @@ python3 -m examples.repo_brain.mcp --brain DIR [--shared]
 **One brain for the repository.** Without `--brain` the server uses `<git common dir>/neurons/repo-brain` (for the
 main checkout, `.git/neurons/repo-brain`): the Git directory every worktree shares, so every worktree and every session
 uses and teaches the same brain, it is never committed, and it outlives any worktree. `NEURONS_REPO_BRAIN` moves it.
+It offers 9 tools, not all 20: the episode tools a coding agent fires (`--tools` in `mcp.py`; an audit of the journal
+found the trust and knowledge tools, and list/advance/withdraw, never fired here). Each description says when to fire
+it, and the repo adds notes: the hook already opens, commits and closes; settle through the check runner. Hygiene
+(`python3 -m neurons.maintain hygiene`) reports a tool offered in 10 sessions and never called as a pruning candidate.
 It runs with `--shared`: the brain is opened for each tool call and closed after it, so the lock is held for one call,
 not a whole session, and several sessions (and the edit hook) use it at once; a call waits up to 5 s for another's,
 then answers `busy`. A shared brain compacts itself once its log passes 5000 events.

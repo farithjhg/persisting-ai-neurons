@@ -17,7 +17,14 @@ evidence behind it, and nothing is changed: fixing is a person's call (or a pack
 - ``orphan``: a FACT or LEARNED neuron no synapse touches, outside the types that stand alone by design (rules,
   manifests, counters).
 
-``report(graph)`` returns ``{"ok", "findings", "learning"}``; ``learning`` holds the outcome counts behind the first
+With the brain's MCP journal (``journal=``), the tools are judged too, as the routing strength of each tool-neuron:
+
+- ``unused_tool``: offered in at least ``UNUSED_SESSIONS`` sessions (``initialize`` lines) and never called: a pruning
+  candidate, since every tool offered makes the model's choice harder.
+- ``failing_tool``: at least ``FAILING_MIN`` calls and more than ``FAILING_SHARE`` of them errors, vetoes not counted
+  (a veto is the tool working): its contract or description misleads the model.
+
+``report(graph)`` returns ``{"ok", "findings", "learning"}``, plus ``"tools"`` with a journal; ``learning`` holds the outcome counts behind the first
 check, so a console can chart them. ``python -m neurons.maintain hygiene --brain DIR`` runs it read-only.
 """
 
@@ -31,6 +38,9 @@ STARVED_MIN = 10        # suggestions needed before starvation is judged
 CONTESTED = 2           # episodes in each direction that make a lesson contested
 FADED = 0.01            # |effective weight| below which a learned synapse is noise
 MAX_OPEN_DAYS = 7.0
+UNUSED_SESSIONS = 10
+FAILING_MIN = 10
+FAILING_SHARE = 0.5
 STANDALONE = {CONSTRAINT, SIGNAL, "pack_manifest", "pack"}
 
 
@@ -82,7 +92,55 @@ def _flips(graph):
     return out
 
 
-def report(graph, max_open_days=MAX_OPEN_DAYS, standalone=STANDALONE):
+def tool_usage(journal):
+    """Per tool, from an MCP journal: sessions it was offered in, calls, errors by code, last call. Unreadable lines
+    are skipped."""
+    import json
+    usage, sessions = {}, 0
+    try:
+        with open(journal, encoding="utf-8") as f:
+            lines = f.readlines()
+    except OSError:
+        return {"sessions": 0, "tools": {}}
+    for line in lines:
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(entry, dict):
+            continue
+        if entry.get("tool") == "initialize":
+            sessions += 1
+            for name in (entry.get("result") or {}).get("tools", []):
+                usage.setdefault(name, {"offered": 0, "calls": 0, "errors": {}, "last": None})["offered"] += 1
+            continue
+        name = entry.get("tool")
+        if not isinstance(name, str):
+            continue
+        tool = usage.setdefault(name, {"offered": 0, "calls": 0, "errors": {}, "last": None})
+        tool["calls"] += 1
+        tool["last"] = entry.get("ts")
+        if not entry.get("ok"):
+            code = (entry.get("error") or {}).get("code", "error")
+            tool["errors"][code] = tool["errors"].get(code, 0) + 1
+    return {"sessions": sessions, "tools": dict(sorted(usage.items()))}
+
+
+def _tool_findings(usage):
+    out = []
+    for name, tool in usage["tools"].items():
+        if tool["offered"] >= UNUSED_SESSIONS and tool["calls"] == 0:
+            out.append(_finding("unused_tool", name, f"offered in {tool['offered']} sessions and never called: a "
+                                f"pruning candidate", severity="info", offered=tool["offered"]))
+        failures = sum(n for code, n in tool["errors"].items() if code != "vetoed")
+        judged = tool["calls"] - tool["errors"].get("vetoed", 0)
+        if judged >= FAILING_MIN and failures / judged > FAILING_SHARE:
+            out.append(_finding("failing_tool", name, f"{failures} of {judged} calls failed: its contract or "
+                                f"description misleads", severity="info", errors=dict(tool["errors"])))
+    return out
+
+
+def report(graph, max_open_days=MAX_OPEN_DAYS, standalone=STANDALONE, journal=None):
     """The brain's hygiene findings (see the module). Reads only; holds the brain's lock while it reads."""
     findings = []
     with graph.lock:
@@ -122,4 +180,8 @@ def report(graph, max_open_days=MAX_OPEN_DAYS, standalone=STANDALONE):
                     and nid != COUNTER and not nid.startswith("pack:"):
                 findings.append(_finding("orphan", nid, f"a {node.layer} {node.type!r} neuron no synapse touches",
                                          severity="info"))
-    return {"ok": not any(f["severity"] == "warn" for f in findings), "findings": findings, "learning": learning}
+    out = {"learning": learning}
+    if journal is not None:
+        out["tools"] = tool_usage(journal)
+        findings.extend(_tool_findings(out["tools"]))
+    return dict(out, ok=not any(f["severity"] == "warn" for f in findings), findings=findings)

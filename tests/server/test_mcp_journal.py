@@ -119,7 +119,9 @@ class JournalProcessTest(unittest.TestCase):
     def test_the_repo_brain_journals_by_default(self):
         brain = os.path.join(self.dir, "brain")
         self.run_mcp(brain)
-        [entry] = lines(os.path.join(brain, "interactions.jsonl"))
+        session, entry = lines(os.path.join(brain, "interactions.jsonl"))
+        self.assertEqual(session["tool"], "initialize", "a session line names the tools offered")
+        self.assertIn("brain_commit", session["result"]["tools"])
         self.assertEqual((entry["tool"], entry["episode"]), ("brain_open_episode", "harness_task:0001"))
         self.assertEqual(os.stat(os.path.join(brain, "interactions.jsonl")).st_mode & 0o077, 0, "owner-only file")
 
@@ -129,7 +131,7 @@ class JournalProcessTest(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(brain, "interactions.jsonl")))
         elsewhere = os.path.join(self.dir, "watch", "calls.jsonl")
         self.run_mcp(brain, "--journal", elsewhere)
-        self.assertEqual(len(lines(elsewhere)), 1)
+        self.assertEqual(len(lines(elsewhere)), 2)
         self.assertFalse(os.path.exists(os.path.join(brain, "interactions.jsonl")))
 
 

@@ -71,13 +71,15 @@ def main(argv=None):
         return 0
     if args.command in ("inspect", "hygiene"):
         graph = open_brain(args.brain, read_only=True)
+        journal = os.path.join(args.brain, "interactions.jsonl")
+        journal = journal if os.path.exists(journal) else None
         if args.command == "hygiene":
-            found = hygiene.report(graph)
+            found = hygiene.report(graph, journal=journal)
             print(json.dumps(found, sort_keys=True))
             return 0 if found["ok"] else 1
         out = inspect(graph)
         if args.hygiene:
-            out["hygiene"] = hygiene.report(graph)
+            out["hygiene"] = hygiene.report(graph, journal=journal)
         print(json.dumps(out, sort_keys=True))
         return 0
     if args.command == "repair":

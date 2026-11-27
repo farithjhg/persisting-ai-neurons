@@ -72,6 +72,7 @@ export function createInteractions({ element, icon, badge, api, table }) {
         (result.learned ?? []).length ? table(['Link', 'Signal', 'Delta'], result.learned.map(item => [`${item.src} -${item.relation}-> ${item.dst}`, item.signal, item.delta])) : null);
       case 'brain_get_episode': return element('p', {}, 'Read ', code(args.episode ?? ''), result.status ? ` (${result.status})` : '');
       case 'brain_status': return element('p', {}, 'Read brain status');
+      case 'initialize': return element('p', {}, `Session started: ${(result.tools ?? []).length} tools offered`);
       case 'brain_advance_episode': return element('p', {}, 'Advanced', args.to_task ? ` to ${args.to_task}` : '');
       default: return entry.args ? element('p', { class: 'muted' }, code(JSON.stringify(entry.args).slice(0, 160))) : element('p', { class: 'muted' }, 'Details not journaled for this tool.');
     }
@@ -119,7 +120,10 @@ export function createInteractions({ element, icon, badge, api, table }) {
       report.findings.length ? element('ul', { class: 'ix-findings' }, report.findings.map(f => element('li', {},
         badge(f.kind.replace(/_/g, ' '), f.severity === 'warn' ? 'warn' : ''), ' ', code(f.subject), ` ${f.detail}`)))
         : element('p', { class: 'muted' }, 'No findings.'),
-      element('p', { class: 'muted' }, 'Read-only checks of what the brain holds (neurons/hygiene.py); nothing is changed.'));
+      report.tools && Object.keys(report.tools.tools).length ? element('div', {}, element('h4', {}, `Tools (${report.tools.sessions} sessions recorded)`),
+        table(['Tool', 'Offered in sessions', 'Calls', 'Errors'], Object.entries(report.tools.tools).map(([name, t]) => [name, t.offered, t.calls,
+          Object.entries(t.errors).map(([code, n]) => `${code} ${n}`).join(', ')]))) : null,
+      element('p', { class: 'muted' }, 'Read-only checks of what the brain holds and how its tools are used (neurons/hygiene.py); nothing is changed.'));
   }
   function draw() {
     if (!state.container) return;

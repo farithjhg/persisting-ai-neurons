@@ -14,6 +14,10 @@ Trust tools (`brain_trust_capture`, `brain_trust_evidence`, `brain_trust_answer`
 `brain_trust_stats`) are always listed; `brain_trust_declare_key`, `brain_trust_ground_document` and
 `brain_trust_admin_evidence` are admin tools. Errors match the HTTP API's content-free codes.
 
+`--tools` limits the agent tools offered, by profile (`episodes`, `knowledge`, `trust`) and name, comma separated:
+each tool offered is one more choice for the model, so offer only what the use case fires. Every episode tool's
+description says when to use it and what it changes. A use case adds its own per-tool notes (``main(notes=...)``).
+
 `--journal PATH` appends one JSON line per tool call (see ``Journal``), so an observer such as the Brain Console can
 watch an agent's interactions live, including what the brain stores nowhere: a vetoed commit, a suggestion's full
 ranking and the weights a close learned. It is off unless asked for; a journal failure never fails a tool call.
@@ -623,12 +627,12 @@ AGENT_TOOLS = [
     },
     {
         "name": "brain_status",
-        "description": "Read the Brain's status, layer node/edge counts, and open episode count.",
+        "description": "Read the brain's counts, open episodes, constraints and signals. Use when: you need to know which rules and signals exist before you plan. Don't use to read one episode (brain_get_episode). Reads only.",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
         "name": "brain_query",
-        "description": "Deterministically query FACT and LEARNED neurons (nodes, counts, multi-hop paths, or candidate priors) without an LLM.",
+        "description": "Query FACT and LEARNED neurons deterministically: nodes, counts, multi-hop paths, or a candidate's priors. Use when: you need facts to choose candidates for brain_suggest or to explain a veto. Don't use to rank (brain_suggest ranks). Reads only.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -665,7 +669,7 @@ AGENT_TOOLS = [
     },
     {
         "name": "brain_open_episode",
-        "description": "Open a new episode (a conversation, a support case) with masked context.",
+        "description": "Open an episode: one task or conversation, the unit the brain enforces rules in and learns from. Use when: a new task starts and no episode is open for it. Don't open a second one for the same task. Context is masked.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -679,7 +683,7 @@ AGENT_TOOLS = [
     },
     {
         "name": "brain_get_episode",
-        "description": "Read an episode's status, records, pending suggestion, and commitments.",
+        "description": "Read one episode: status, records, commitments, suggestions and the pending one. Use when: you need its id's state, e.g. which suggestion is pending. Reads only.",
         "inputSchema": {
             "type": "object",
             "properties": {"episode": {"type": "string"}},
@@ -689,7 +693,7 @@ AGENT_TOOLS = [
     },
     {
         "name": "brain_advance_episode",
-        "description": "Advance an episode to the next task in the FACT task graph, lapsing any pending suggestion.",
+        "description": "Move an episode to the next task of the FACT task graph. Use when: the use case declares a task graph and the current task is done. Side effect: lapses the pending suggestion (it teaches nothing).",
         "inputSchema": {
             "type": "object",
             "properties": {"episode": {"type": "string"}, "to_task": {"type": "string"}},
@@ -699,7 +703,7 @@ AGENT_TOOLS = [
     },
     {
         "name": "brain_list_episodes",
-        "description": "List episodes filtered by status, kind, or context properties.",
+        "description": "List episodes by status, kind or context properties. Use when: you need to find an episode whose id you don't have. Reads only.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -712,7 +716,7 @@ AGENT_TOOLS = [
     },
     {
         "name": "brain_record",
-        "description": "Record an event or context mention in an episode and re-check open commitments against constraints.",
+        "description": "Record what happened or what must hold in an episode (a kind plus the neurons it mentions). Use when: the task states a constraint the brain should enforce, or an event the rules depend on. Side effect: open commitments are re-checked and conflicts returned.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -728,7 +732,7 @@ AGENT_TOOLS = [
     },
     {
         "name": "brain_suggest",
-        "description": "Rank candidates (supplied inline or discovered via a deterministic graph query) using prior + learned weights while enforcing hard constraints.",
+        "description": "Rank candidates by prior + learned weight, with vetoed ones listed apart. Use when: you must choose among options and want the brain's ranking, e.g. which check to run. Side effect: the winner becomes the episode's pending suggestion and the previous pending one lapses, so settle that first.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -752,7 +756,7 @@ AGENT_TOOLS = [
     },
     {
         "name": "brain_commit",
-        "description": "Commit to an item in an episode after verifying all enforced constraints.",
+        "description": "Commit to an item in an episode, after every enforced constraint is checked. Use when: you are about to act on the item (change it, order it). If it returns vetoed, don't act: the reason says which rule refused it.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -767,7 +771,7 @@ AGENT_TOOLS = [
     },
     {
         "name": "brain_withdraw",
-        "description": "Withdraw a commitment in an open episode.",
+        "description": "Withdraw a commitment made in an open episode. Use when: you decided not to act on a committed item after all.",
         "inputSchema": {
             "type": "object",
             "properties": {"episode": {"type": "string"}, "commitment": {"type": "string"}},
@@ -777,7 +781,7 @@ AGENT_TOOLS = [
     },
     {
         "name": "brain_settle",
-        "description": "Settle a suggestion as accepted, rejected, or lapsed.",
+        "description": "Record the outcome of the pending suggestion; settled outcomes are what the brain learns from. Use when: the outcome is observed. accepted: the suggestion was used and it worked (a check caught a real problem). rejected: it was used and failed (a check stayed green while a defect got through). lapsed: unused or unknown. Never settle from your own opinion of the suggestion: an unobserved outcome is lapsed.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -792,7 +796,7 @@ AGENT_TOOLS = [
     },
     {
         "name": "brain_close_episode",
-        "description": "Close an episode with an outcome and apply Hebbian learning signals once.",
+        "description": "Close an episode with an outcome label; its settled suggestions then become learned weights, once. Use when: the task is finished or abandoned. A pending suggestion lapses; a closed episode takes no more writes.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -906,7 +910,8 @@ ADMIN_TOOLS = [
 JOURNAL_DETAIL = {"brain_status", "brain_query", "brain_open_episode", "brain_get_episode", "brain_advance_episode",
                   "brain_list_episodes", "brain_record", "brain_suggest", "brain_commit", "brain_withdraw",
                   "brain_settle", "brain_close_episode", "brain_declare_fact", "brain_delete_fact",
-                  "brain_declare_synapse", "brain_declare_constraint", "brain_declare_signal", "brain_compact"}
+                  "brain_declare_synapse", "brain_declare_constraint", "brain_declare_signal", "brain_compact",
+                  "initialize"}
 JOURNAL_LINE_LIMIT = 64 * 1024  # a larger result is replaced by {"truncated": <bytes>}; the arguments are kept
 
 
@@ -955,15 +960,51 @@ class Journal:
             print(f"journal {self.path!r} disabled: {error}", file=sys.stderr, flush=True)
 
 
-class McpServer:
-    """JSON-RPC 2.0 MCP server wrapping a ``LocalBackend`` or ``HttpBackend``."""
+PROFILES = {  # named groups of agent tools for ``--tools``; admin tools follow ``--enable-admin`` alone
+    "episodes": ["brain_status", "brain_query", "brain_open_episode", "brain_get_episode", "brain_list_episodes",
+                 "brain_advance_episode", "brain_record", "brain_suggest", "brain_commit", "brain_withdraw",
+                 "brain_settle", "brain_close_episode"],
+    "knowledge": ["brain_observe_knowledge", "brain_resolve_knowledge", "brain_knowledge_feedback"],
+    "trust": ["brain_trust_capture", "brain_trust_evidence", "brain_trust_answer", "brain_trust_claim",
+              "brain_trust_stats"],
+}
 
-    def __init__(self, backend, enable_admin=False, journal=None):
+
+def tool_names(spec):
+    """The agent tools a ``--tools`` spec names: profile names and tool names, comma separated; None or "all" for
+    every agent tool. An unknown name raises ValueError."""
+    every = [t["name"] for t in AGENT_TOOLS + TRUST_AGENT_TOOLS]
+    if spec is None or spec == "all":
+        return every
+    names = []
+    for part in (spec.split(",") if isinstance(spec, str) else spec):
+        part = part.strip()
+        if part in PROFILES:
+            names += PROFILES[part]
+        elif part in every:
+            names.append(part)
+        else:
+            raise ValueError(f"unknown tool or profile {part!r} (profiles: {', '.join(PROFILES)})")
+    return [n for n in every if n in set(names)]
+
+
+class McpServer:
+    """JSON-RPC 2.0 MCP server wrapping a ``LocalBackend`` or ``HttpBackend``.
+
+    ``tools`` (a ``--tools`` spec, see ``tool_names``) limits the agent tools offered: fewer, sharper tools are easier
+    for a model to choose between. ``notes`` maps a tool name to a sentence the use case appends to its description
+    (when the tool should fire in that use case). With a journal, each ``initialize`` writes one line naming the tools
+    offered, so a hygiene report can tell a tool offered in many sessions and never used."""
+
+    def __init__(self, backend, enable_admin=False, journal=None, tools=None, notes=None):
         self.backend = backend
         self.enable_admin = bool(enable_admin)
         self.journal = journal  # a ``Journal`` or None
-        self._tools = list(AGENT_TOOLS) + TRUST_AGENT_TOOLS + (
-            list(ADMIN_TOOLS) + TRUST_ADMIN_TOOLS if self.enable_admin else [])
+        offered = set(tool_names(tools))
+        notes = notes or {}
+        agent = [t for t in AGENT_TOOLS + TRUST_AGENT_TOOLS if t["name"] in offered]
+        self._tools = [dict(t, description=f"{t['description']} {notes[t['name']]}") if t["name"] in notes else t
+                       for t in agent + (list(ADMIN_TOOLS) + TRUST_ADMIN_TOOLS if self.enable_admin else [])]
         self._tool_names = {t["name"] for t in self._tools}
 
     def handle_message(self, message):
@@ -990,6 +1031,8 @@ class McpServer:
 
     def _dispatch(self, method, params):
         if method == "initialize":
+            if self.journal is not None:
+                self.journal.write("initialize", {}, True, {"tools": [t["name"] for t in self._tools]}, 0.0)
             return {
                 "protocolVersion": PROTOCOL_VERSION,
                 "capabilities": {"tools": {}, "resources": {}},
@@ -1067,12 +1110,14 @@ class McpServer:
                 out.flush()
 
 
-def main(argv=None, prepare=None, prog="python -m neurons.mcp", description=None, journal_name=None):
+def main(argv=None, prepare=None, prog="python -m neurons.mcp", description=None, journal_name=None, tools=None,
+         notes=None):
     """Run the stdio server. ``prepare(graph)``, when given, runs on a ``--brain`` directory after it is opened and
     before the first message is read: a use case seeds its curated knowledge, constraints and signals there, so an
     agent without admin tools still gets a brain it can suggest from and learn in. It never runs with ``--url``,
     whose brain lives in the server. ``journal_name``, when given, turns the journal on by default for ``--brain``:
-    ``<brain>/<journal_name>`` unless ``--journal`` or ``--no-journal`` says otherwise."""
+    ``<brain>/<journal_name>`` unless ``--journal`` or ``--no-journal`` says otherwise. ``tools`` is the use case's
+    default ``--tools`` spec and ``notes`` its per-tool firing notes (see ``McpServer``)."""
     parser = argparse.ArgumentParser(prog=prog, description=description or (__doc__ or "").split("\n\n")[0])
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--brain", help="local brain directory to open directly")
@@ -1081,11 +1126,19 @@ def main(argv=None, prepare=None, prog="python -m neurons.mcp", description=None
     parser.add_argument("--enable-admin", action="store_true", help="expose admin declaration/deletion tools")
     parser.add_argument("--journal", help="append one JSON line per tool call to this file (for observers)")
     parser.add_argument("--no-journal", action="store_true", help="write no journal, even a use case's default")
+    parser.add_argument("--tools", default=tools,
+                        help=f"agent tools to offer: profiles ({', '.join(PROFILES)}) and tool names, comma separated "
+                             f"(default: {tools or 'all'})")
     parser.add_argument("--shared", action="store_true",
                         help="with --brain: open the brain for each call only, so other processes can use it too")
     args = parser.parse_args(argv)
     if args.shared and not args.brain:
         parser.error("--shared needs --brain")
+    try:
+        tool_names(args.tools)
+    except ValueError as error:
+        parser.error(str(error))
+    serve = dict(enable_admin=args.enable_admin, journal=None, tools=args.tools, notes=notes)
     journal_path = None if args.no_journal else args.journal
     if journal_path is None and not args.no_journal and journal_name and args.brain:
         journal_path = os.path.join(args.brain, journal_name)
@@ -1099,7 +1152,7 @@ def main(argv=None, prepare=None, prog="python -m neurons.mcp", description=None
         except McpToolError as error:
             print(f"{args.brain}: {error}", file=sys.stderr, flush=True)
             raise SystemExit(2) from None
-        McpServer(backend, enable_admin=args.enable_admin, journal=journal).serve_stdio()
+        McpServer(backend, **dict(serve, journal=journal)).serve_stdio()
     elif args.brain:
         name = args.name or os.path.basename(os.path.normpath(args.brain))
         try:
@@ -1110,7 +1163,7 @@ def main(argv=None, prepare=None, prog="python -m neurons.mcp", description=None
         try:
             if prepare is not None:
                 prepare(graph)
-            server = McpServer(LocalBackend(graph, name=name), enable_admin=args.enable_admin, journal=journal)
+            server = McpServer(LocalBackend(graph, name=name), **dict(serve, journal=journal))
             server.serve_stdio()
         finally:
             with graph.lock:
@@ -1123,7 +1176,7 @@ def main(argv=None, prepare=None, prog="python -m neurons.mcp", description=None
         token = os.environ.get(TOKEN_ENV)
         admin_token = os.environ.get(ADMIN_ENV)
         backend = HttpBackend(args.url, args.name, token=token, admin_token=admin_token)
-        server = McpServer(backend, enable_admin=args.enable_admin, journal=journal)
+        server = McpServer(backend, **dict(serve, journal=journal))
         server.serve_stdio()
 
 

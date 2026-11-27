@@ -24,13 +24,29 @@ from neurons.mcp import main as _main
 from .location import shared_brain
 from .seed import seed
 
+# The tools a coding agent on this repository needs, and nothing else: the brain's own audit found the trust and
+# knowledge tools (the restaurant's) never fired here, nor list/advance/withdraw. Fewer tools, easier choices.
+TOOLS = ("brain_status,brain_query,brain_open_episode,brain_get_episode,brain_record,brain_suggest,brain_commit,"
+         "brain_settle,brain_close_episode")
+HOOK = "In this repository the edit hook does this for you on the first edit; call it only where no hook runs."
+NOTES = {
+    "brain_open_episode": HOOK,
+    "brain_commit": "In this repository the edit hook commits each edited file's area; call it yourself only for an "
+                    "area you'll change without the edit tools.",
+    "brain_close_episode": "In this repository the session's end closes the hook's episode.",
+    "brain_record": "Here: kind must_not_change with scope:<area> mentions protects an area for this task.",
+    "brain_suggest": "Here: need checks, for the area, candidates the area's check:* with their verified_by priors.",
+    "brain_settle": "Here, prefer python3 -m examples.repo_brain.checks run --check <it> --suggestion <id>: it settles "
+                    "from the run, judged against HEAD.",
+}
+
 
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     if not any(a in ("--brain", "--url") or a.startswith(("--brain=", "--url=")) for a in argv):
         argv = ["--brain", shared_brain(), "--shared", "--name", "repo-brain", *argv]
     _main(argv, prepare=seed, prog="python -m examples.repo_brain.mcp", description=(__doc__ or "").split("\n\n")[0],
-          journal_name="interactions.jsonl")
+          journal_name="interactions.jsonl", tools=TOOLS, notes=NOTES)
 
 
 if __name__ == "__main__":

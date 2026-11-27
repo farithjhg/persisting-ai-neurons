@@ -14,7 +14,8 @@ Changing any of these needs a major version and a migration path.
 `BrainLockedError`, `CorruptLogError`, `CorruptSnapshotError`, `ReadOnlyError`, `LogBrokenError`.
 
 **Command line**: `python -m neurons.maintain compact|inspect|verify|export|import|repair`, and
-`python -m neurons.mcp` with `--brain`, `--shared`, `--url`, `--journal`.
+`python -m neurons.mcp` with `--brain`, `--shared`, `--url`, `--journal`, `--tools` (the profile names `episodes`,
+`knowledge`, `trust`). Tool descriptions may be reworded; tool names and arguments may not.
 
 **MCP tools**: the episode lifecycle (`brain_open_episode`, `brain_record`, `brain_suggest`, `brain_commit`,
 `brain_withdraw`, `brain_settle`, `brain_close_episode`, `brain_get_episode`, `brain_list_episodes`) and
