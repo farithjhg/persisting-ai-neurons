@@ -25,8 +25,8 @@ The additive [knowledge reuse pilot](docs/KNOWLEDGE_REUSE.md) exposes `Knowledge
 
 ```
 pip install -r requirements.txt                   # python-dotenv for .env; the Anthropic SDK for the LLM layer
-python3 -m unittest discover -s tests -t tests    # 1140 tests
-python3 -m unittest discover -s tests/brain -t tests  # the 526 brain-only tests, no waiter involved
+python3 -m unittest discover -s tests -t tests    # 1247 tests
+python3 -m unittest discover -s tests/brain -t tests  # the 570 brain-only tests, no waiter involved
 python3 simulate.py                               # four customer agents dine, then the brain sleeps on it
 python3 demo.py                                   # five nights of service with restarts and learning
 ```
@@ -359,7 +359,7 @@ and an allergy named in the same message is always declared.
 
 ## Validated scenarios
 
-Every scenario below is checked by an automated test (`python3 -m unittest discover -s tests -t tests`, 1,140 tests). Important rules were also checked by deliberately breaking them: the suite fails each time.
+Every scenario below is checked by an automated test (`python3 -m unittest discover -s tests -t tests`, 1,247 tests). Important rules were also checked by deliberately breaking them: the suite fails each time.
 
 ### End-to-end: customer agents dining (`tests/test_customer.py`, `simulate.py`)
 
@@ -714,7 +714,7 @@ examples/waiter_brain/       the virtual waiter: one use case of the brain
   staff.py          staff API: kitchen tickets and alerts
 simulate.py         seat customer agents and print a service report
 demo.py             five nights of service with restarts
-tests/              1,140 tests; tests/brain/ are the 526 brain-only ones on a fake domain
+tests/              1,247 tests; tests/brain/ are the 570 brain-only ones on a fake domain
 Dockerfile          the brain server image: python -m neurons.server, one brain per container
 infra/terraform/    Terraform for AWS: bootstrap (state bucket) and root (ECS Fargate, EFS, ALB, WAF per brain)
 docs/DESIGN_VALIDATION.md
