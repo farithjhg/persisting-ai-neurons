@@ -1,5 +1,5 @@
-State: IN_PROGRESS
-Step: 3/4 — Base: claude/neurons-in-claude-code-9d8b41@6c10d3c
+State: COMPLETE
+Step: 4/4 — Base: claude/neurons-in-claude-code-9d8b41@6c10d3c
 Task: a record that a path constraint reads is refused when it mentions a neuron of a type the constraint's paths never end at, and a refused `open_episode` writes nothing (bug fix in `neurons/episodes.py`).
 Previous task: absent-against-fix, COMPLETE, archived in .harness/archive/absent-against-fix/.
 Why: found by using the brain from Claude Code. See docs/validation/NEURONS_IN_CLAUDE_CODE.md, findings 1 and 2.
@@ -50,4 +50,24 @@ Last verify (step 3): bash .harness/dod.sh -> "DOD PASS" (exit 0).
 Reviewer (step 3): APPROVE - rejections 0/3 - "The step 3 doc lines match the code in `neurons/episodes.py`, AC5's docs part is met, and nothing outside GOAL's scope changed."
     - Minors applied: the README `record` row no longer repeats "When a constraint reads" and says "some such rule" (the union); the CHANGELOG says a *string* `context.task`, and that the destinations must be FACT neurons.
     - After them, bash .harness/dod.sh -> DOD PASS.
-Next action: step 4, the full suite and the final review.
+Last verify (step 4):
+    - Full suite under the repo venv -> "Ran 1111 tests in 193.572s / OK".
+    - bash .harness/dod.sh -> DOD PASS (exit 0).
+Reviewer (final): APPROVE - rejections 0/3 - "I re-ran everything myself: dod.sh ends in DOD PASS with exit 0, the full suite passes (1111 tests), and the 18 new tests give 14 failures against Base's code."
+    - Evidence quoted: Base repro from `git archive 6c10d3c` plus the new tests -> "Ran 18 tests in 2.042s / FAILED (failures=14)"; the worktree full suite -> "Ran 1111 tests in 194.077s / OK".
+    - Minors applied after the verdict:
+        - the refusal says a wrong-type mention "can never be a path end" instead of "would veto nothing" (also true for present/all_in rules);
+        - the validation report no longer says the task awaits approval.
+      After them: the two new test modules OK, and dod.sh -> DOD PASS.
+    - Minors left:
+        - the helper counts only FACT-layer destinations, while `_fact_paths` follows FACT synapses to any layer (as GOAL defines; it differs only for a FACT synapse to a non-FACT neuron);
+        - the O(E) scan per constrained record (a per-relation index later).
+Next action: none for this task. Branch claude/neurons-in-claude-code-9d8b41 is not pushed. Open a PR when the owner wants it.
+Follow-ups (from docs/validation/NEURONS_IN_CLAUDE_CODE.md, not in this task):
+    - a local `pack load --brain DIR`;
+    - consult tools over MCP;
+    - inline candidates ignore FACT priors;
+    - no lookup from a file path to a neuron;
+    - document the reserved `context.task` key more prominently;
+    - a PreToolUse hook;
+    - a path rule whose `against` is an `episode.records[K]` reference is not covered by the type check.

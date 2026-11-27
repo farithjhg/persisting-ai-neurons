@@ -766,7 +766,7 @@ class EpisodeBrain:
                 wrong = [m for m in mentions if expected and self.graph.node(m).type not in expected]
                 if wrong:
                     raise ValueError(f"a {kind!r} record is read by a path constraint whose paths end at "
-                                     f"{sorted(expected)!r} neurons, so a mention of another type would veto nothing; "
+                                     f"{sorted(expected)!r} neurons, so a mention of another type can never be a path end; "
                                      + "; ".join(f"{m!r} is a {self.graph.node(m).type!r}" for m in wrong))
             else:
                 near = sorted(k for k in checked if k.casefold() == kind.casefold())

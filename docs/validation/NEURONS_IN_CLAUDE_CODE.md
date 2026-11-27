@@ -4,7 +4,7 @@ Date: 2026-11-27. Code: `origin/main` at `6c10d3c` (includes PR #13, an expect-a
 `against`). Interpreter: the repository's `.venv` (Python 3.13.1).
 
 This report records one session of Claude Code using a Neurons brain on this repository's own development. It says
-what works, what breaks and what the core is missing. The fix it leads to is planned in `.harness/` (State PLANNING).
+what works, what breaks and what the core is missing. The fix it led to is the harness task in `.harness/`.
 
 ## 1. How the brain was connected
 
@@ -146,7 +146,7 @@ Findings 1 and 2 are core correctness bugs, and both are small and local to `neu
   off by an ordinary mistake. It is the exact failure the 0.3.0 typo guard was meant to prevent.
 - **Finding 2** is the same rule ("a refused write writes nothing"). It is cheap to fix in the same task.
 
-Both are planned as one harness bug-fix task in `.harness/` (State PLANNING, awaiting the owner's approval).
+Both were planned as one harness bug-fix task in `.harness/`, approved by the owner, and fixed (see `.harness/STATUS.md`).
 
 The other findings are follow-ups:
 
