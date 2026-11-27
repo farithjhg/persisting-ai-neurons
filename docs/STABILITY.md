@@ -37,5 +37,5 @@ error, and `repair` / `verify` explain it.
 
 ## Experimental
 
-May change in a minor version: `neurons.consult`, `neurons.trust`, `neurons.knowledge`, the admin routes and tools,
+May change in a minor version: `neurons.hygiene` (its checks and thresholds), `neurons.consult`, `neurons.trust`, `neurons.knowledge`, the admin routes and tools,
 `ColdStorage`, and everything under `examples/`, the repo brain's hooks included.

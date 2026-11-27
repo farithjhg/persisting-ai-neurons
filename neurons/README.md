@@ -348,6 +348,11 @@ for `committed` ones.
   the brain as one gzip file, `neurons.export/1`, sealed with SHA-256 (`--knowledge-only` leaves episodes out);
   `import_brain(path, directory)` (`import --brain NEW --from F`) restores it into an empty directory and proves it
   loads. The repository's brain exports to about 3.5 KB.
+- `hygiene.report(graph)` (`python -m neurons.maintain hygiene --brain DIR`, read-only; `inspect --hygiene` adds it)
+  checks whether what the brain holds is still sound, where `verify` checks its files: learning starved (too few
+  settled suggestions taught anything), a FACT ranking flipped by learning taught by fewer than 5 episodes, a lesson
+  contested both ways, a learned weight decayed to noise, an episode open for over 7 days, an orphan neuron. Each
+  finding names its subject and evidence; nothing is changed.
 - On macOS `os.fsync` stops at the drive's cache, so durable writes there use `F_FULLFSYNC`, which reaches the disk
   (falling back to `fsync` on a file system without it). It is slower: a few hundred synced writes a second.
 - One process owns a brain directory at a time. `open_brain` takes an exclusive, non-blocking lock on the sidecar file

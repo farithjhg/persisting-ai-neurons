@@ -592,3 +592,7 @@ html:fullscreen .live-demo-dialog { width: 100vw; height: 100dvh; max-width: non
 .ix-learned { margin-top: 28px; border-bottom: 0; }
 .ix-learned .data-table td { max-width: none; }
 @media (max-width: 900px) { .ix-call { grid-template-columns: 1fr; } }
+
+.ix-findings { margin: 0.5rem 0; padding-left: 1.1rem; display: grid; gap: 0.35rem; }
+.ix-findings li { line-height: 1.5; }
+.ix-hygiene h3 { display: flex; align-items: center; gap: 0.5rem; }

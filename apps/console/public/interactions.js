@@ -7,7 +7,7 @@ const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
 const fixed = value => typeof value === 'number' ? value.toFixed(3) : String(value ?? '');
 
 export function createInteractions({ element, icon, badge, api, table }) {
-  const state = { entries: [], learned: [], learnedError: null, next: 0, source: null, exists: false, configured: true, selected: null, live: true, error: '', timer: null, container: null };
+  const state = { entries: [], learned: [], hygiene: null, learnedError: null, next: 0, source: null, exists: false, configured: true, selected: null, live: true, error: '', timer: null, container: null };
 
   async function poll() {
     if (state.inflight) return;
@@ -18,7 +18,8 @@ export function createInteractions({ element, icon, badge, api, table }) {
       state.source = result.brain ? `${result.brain}/${result.journal}` : null;
       state.exists = !!result.exists;
       if (result.reset) state.entries = [];
-      const changed = result.entries.length > 0 || result.reset || JSON.stringify(result.learned) !== JSON.stringify(state.learned) || state.error;
+      const changed = result.entries.length > 0 || result.reset || JSON.stringify(result.learned) !== JSON.stringify(state.learned) || JSON.stringify(result.hygiene ?? null) !== JSON.stringify(state.hygiene) || state.error;
+      state.hygiene = result.hygiene ?? null;
       state.entries.push(...result.entries);
       state.learned = result.learned ?? [];
       if (result.learned_error !== state.learnedError) { state.learnedError = result.learned_error ?? null; draw(); }
@@ -99,12 +100,26 @@ export function createInteractions({ element, icon, badge, api, table }) {
           element('span', {}, code(group.id), element('small', { class: 'muted' }, ` ${plural(group.calls.length, 'call')}`)),
           element('span', { class: 'toolbar' }, group.vetoes ? badge(`${group.vetoes} vetoed`, 'warn') : null, group.status ? badge(group.outcome ? `${group.status}: ${group.outcome}` : group.status, group.status === 'open' ? 'warn' : '') : null)))),
         element('section', { class: 'episode-detail' }, selected ? [element('h3', {}, selected.id, selected.kind ? element('small', { class: 'muted' }, ` ${selected.kind}`) : null), element('ol', { class: 'ix-timeline' }, selected.calls.map(call))] : null)),
+      hygieneSection(),
       element('section', { class: 'section ix-learned' }, element('h3', {}, 'Learned weights'),
         state.learnedError ? element('div', { class: 'notice', role: 'alert' }, element('p', {}, state.learnedError)) : null,
         state.learned.length ? table(['Link', 'Weight now', 'Stored', 'Evidence', 'Updated'], state.learned.map(edge => [`${edge.src} -${edge.rel}-> ${edge.dst}`, fixed(edge.effective), fixed(edge.weight), edge.evidence ? `+${edge.evidence['+'] ?? 0} / -${edge.evidence['-'] ?? 0}` : '', edge.updated_at ? clock(edge.updated_at) : '']))
           : element('p', { class: 'muted' }, 'No learned weights yet: a close turns settled suggestions into them.'),
         element('p', { class: 'muted' }, 'Weight now is what the brain ranks with today: the stored weight decayed by age since its last update. Read by the brain itself, opened read-only.')),
     ];
+  }
+  function hygieneSection() {
+    const report = state.hygiene;
+    if (!report) return null;
+    const l = report.learning ?? {};
+    const share = l.taught_share == null ? 'no settled suggestions yet' : `${Math.round(l.taught_share * 100)}% of ${l.settled} settled suggestions taught something`;
+    return element('section', { class: 'section ix-hygiene' },
+      element('h3', {}, 'Brain health ', badge(report.ok ? 'sound' : 'needs attention', report.ok ? '' : 'warn')),
+      element('p', {}, `Learning: ${share} (accepted ${l.accepted ?? 0}, rejected ${l.rejected ?? 0}, lapsed ${l.lapsed ?? 0}, pending ${l.pending ?? 0}).`),
+      report.findings.length ? element('ul', { class: 'ix-findings' }, report.findings.map(f => element('li', {},
+        badge(f.kind.replace(/_/g, ' '), f.severity === 'warn' ? 'warn' : ''), ' ', code(f.subject), ` ${f.detail}`)))
+        : element('p', { class: 'muted' }, 'No findings.'),
+      element('p', { class: 'muted' }, 'Read-only checks of what the brain holds (neurons/hygiene.py); nothing is changed.'));
   }
   function draw() {
     if (!state.container) return;

@@ -218,7 +218,7 @@ export function createApp(connections, { demoRuntime = null, anthropic = null, d
     if (!interactionsBrain) return response.json({ configured: false, entries: [], learned: [], next: 0 });
     const after = Number(request.query.after ?? 0);
     const journal = readJournal(interactionsBrain, Number.isSafeInteger(after) && after >= 0 ? after : 0);
-    response.json({ configured: true, brain: interactionsBrain.startsWith(repository) ? interactionsBrain.slice(repository.length + 1) : interactionsBrain, journal: JOURNAL, ...journal, ...(({ learned, error }) => ({ learned, learned_error: error }))(await readLearned(interactionsBrain)) });
+    response.json({ configured: true, brain: interactionsBrain.startsWith(repository) ? interactionsBrain.slice(repository.length + 1) : interactionsBrain, journal: JOURNAL, ...journal, ...(({ learned, hygiene, error }) => ({ learned, hygiene, learned_error: error }))(await readLearned(interactionsBrain)) });
   });
   app.get('/api/operations', (request, response) => response.json({ operations }));
   for (const [route, method, status] of [['conversations', 'newConversation', 201], ['chat', 'ask', 200], ['feedback', 'feedback', 200]]) {

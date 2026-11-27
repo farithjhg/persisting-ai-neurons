@@ -56,6 +56,7 @@ python3 -m neurons.maintain verify  --brain .git/neurons/repo-brain          # e
 python3 -m neurons.maintain export  --brain .git/neurons/repo-brain --out repo-brain.neurons.gz
 python3 -m neurons.maintain import  --brain /path/to/new --from repo-brain.neurons.gz
 python3 -m neurons.maintain inspect --brain .git/neurons/repo-brain          # stats and learned weights
+python3 -m neurons.maintain hygiene --brain .git/neurons/repo-brain          # is what it knows still sound?
 ```
 
 An export is one gzip file: the whole brain (or `--knowledge-only`: facts, rules and learned weights without the

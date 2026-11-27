@@ -70,6 +70,8 @@ test('the endpoint needs the console session and serves journal and weights read
     assert.ok(body.next > 0);
     assert.deepEqual(body.learned, []);
     assert.equal(body.learned_error, null);
+    assert.equal(body.hygiene.ok, true, 'the brain health report comes with the weights');
+    assert.equal(body.hygiene.learning.settled, 0);
     const none = await listen(createApp([], {}), 0);
     try {
       const other = await (await fetch(`http://127.0.0.1:${none.address().port}/api/bootstrap`)).json();

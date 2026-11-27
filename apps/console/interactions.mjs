@@ -50,19 +50,20 @@ const run = promisify(execFile);
 
 // Current learned-layer weights, read by the brain itself: `python -m neurons.maintain inspect` opens the brain read-only
 // (no lock, nothing written) and reports each LEARNED synapse with its stored weight, the weight it ranks with now
-// (decayed by age) and its evidence. Run again only when the brain's files change. Returns { learned, error }.
+// (decayed by age) and its evidence, and the hygiene report (neurons/hygiene.py). Run again only when the brain's files
+// change. Returns { learned, hygiene, error }.
 export async function readLearned(directory, { python = process.env.CONSOLE_PYTHON ?? 'python3' } = {}) {
   const stamp = path => existsSync(path) ? `${statSync(path).size}:${statSync(path).mtimeMs}` : '-';
   const key = `${python}|${directory}|${stamp(join(directory, 'snapshot.json'))}|${stamp(join(directory, 'events.jsonl'))}`;
   if (cache.key === key) return cache.value;
   let value;
   try {
-    const { stdout } = await run(python, ['-m', 'neurons.maintain', 'inspect', '--brain', directory], { cwd: root, timeout: 15000, maxBuffer: 16 * 1024 * 1024 });
+    const { stdout } = await run(python, ['-m', 'neurons.maintain', 'inspect', '--hygiene', '--brain', directory], { cwd: root, timeout: 15000, maxBuffer: 16 * 1024 * 1024 });
     const report = JSON.parse(stdout);
-    value = { learned: report.learned.map(edge => ({ src: edge.src, rel: edge.rel, dst: edge.dst, weight: edge.weight, effective: edge.effective, evidence: edge.evidence, updated_at: edge.updated_at })), error: null };
+    value = { learned: report.learned.map(edge => ({ src: edge.src, rel: edge.rel, dst: edge.dst, weight: edge.weight, effective: edge.effective, evidence: edge.evidence, updated_at: edge.updated_at })), hygiene: report.hygiene ?? null, error: null };
   } catch (error) {
     const reason = (error.stderr ?? '').trim().split('\n').at(-1) || error.message;
-    return { learned: [], error: `Learned weights unavailable: ${reason}` }; // not cached: the next poll tries again
+    return { learned: [], hygiene: null, error: `Learned weights unavailable: ${reason}` }; // not cached: the next poll tries again
   }
   cache = { key, value };
   return value;
