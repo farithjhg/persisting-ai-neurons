@@ -1,5 +1,5 @@
-State: PLANNING
-Step: 0/4 — Base: claude/neurons-in-claude-code-9d8b41@6c10d3c
+State: IN_PROGRESS
+Step: 1/4 — Base: claude/neurons-in-claude-code-9d8b41@6c10d3c
 Task: a record that a path constraint reads is refused when it mentions a neuron of a type the constraint's paths never end at, and a refused `open_episode` writes nothing (bug fix in `neurons/episodes.py`).
 Previous task: absent-against-fix, COMPLETE, archived in .harness/archive/absent-against-fix/.
 Why: found by using the brain from Claude Code. See docs/validation/NEURONS_IN_CLAUDE_CODE.md, findings 1 and 2.
@@ -26,4 +26,10 @@ Decisions for the owner before arming (the contract assumes these defaults):
     5. Both bugs in one task. They share the rule "a refused write writes nothing, and a record can't silently veto nothing", and both are in `neurons/episodes.py`. Drop finding 2 from GOAL if you want them separate.
     6. This is a behaviour change to 0.3.0 (still unreleased), so it goes in 0.3.0's CHANGELOG next to the typo guard, not in a new version.
     7. Sibling task `claude/session-recovery-071dc2` (the repo brain, State PLANNING) is unaffected. Its `must_not_change` records mention `scope:` neurons, which is the expected type. Its AC3 (an unknown mention is `bad_request`) still holds.
-Next action: the owner reviews .harness/ and arms the gate. Step 1 starts after approval.
+Approved: the owner armed the gate (approve.sh) on 2026-11-27.
+Last verify (step 1): `PYTHONPATH=.:tests .venv/bin/python -m unittest brain.test_record_reach server.test_record_reach_api` on Base's neurons/ -> Ran 18 tests, FAILED (failures=14, errors=0).
+    - The 12 failing tests are all new behaviour: 6 brain wrong-type tests (8 failures: 3 subtests in one of them), 2 brain refused-open tests, and over HTTP and MCP one wrong-type and one refused-open test each.
+    - Failure reasons: "ValueError not raised" (wrong type accepted), "9 != 7" / "11 != 10" (graph.seq after a refused open), "'visit:0002' != 'visit:0001'" (the id was used up), and an HTTP record answered 200 instead of 400.
+    - Passing on Base, as designed (they pin today's behaviour): a valid task opens; the right type vetoes; an expected type nothing reaches yet is accepted; kinds with no path rule are unchanged; the existence and case checks; with no synapse to judge by, mentions are accepted.
+Reviewer (step 1): APPROVE - rejections 0/3 - "The tests cover every test-covered part of AC1 to AC4. On Base they fail for the reasons STATUS.md gives. A minimal fix that matches GOAL's Definitions makes all 18 pass." Minor applied: the failing-test breakdown (6 brain wrong-type tests, not 7). Minor kept for step 2: the message test needs the types printed with repr (['scope'], 'area').
+Next action: step 2, the fix in neurons/episodes.py.
