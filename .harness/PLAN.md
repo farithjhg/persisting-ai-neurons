@@ -1,36 +1,51 @@
-# Plan: outcome evidence on learned answers
+# Plan: expect-absent with `against`
 
-Each step ends with the reviewer subagent. A step is committed only after the reviewer returns APPROVE.
-Unless stated otherwise, tests run from the repo root with:
+Base: `claude/absent-against-fix` @ eaf438e (main's tip, `Feat/live brain observability (#11)`).
+Python: the dod uses `$PYTHON`, else `.venv`, else `python3`. Test runs set `PYTHONPATH=.:tests`.
 
-```
-PYTHONPATH=".;tests" .venv/Scripts/python.exe -m unittest -q <modules>
-```
+## Step 1 — Tests first (verify-first)
+- **What.** Append, never edit:
+  - `tests/brain/test_constraint_form.py`: a class `AbsentAgainstTest` with at least 5 tests:
+    - AC1: the against-only call (string), exact props with no `record`, listed with `enforced: True`, and an
+      `against` list of neuron ids.
+    - AC2: an `EpisodeBrain` episode with no records. `suggest` vetoes the guarded item, `commit` raises `Vetoed`,
+      and the other item wins and commits. Plus a replay through `BrainDir().wake()`.
+    - AC4: neither given, and each malformed `against` (`""`, `[]`, `[""]`, `[3]`, `3`, `{"a": 1}`) → `ValueError`,
+      `g.seq` unchanged. `path_hits_record` with `against` only → `ValueError`.
+    - AC5: a v1 rule with both `record` and `against` still stores both, as on Base.
+  - `tests/server/test_admin_rules.py`: a class `AbsentAgainstOverHttpTest(RulesTest)` with at least 3 tests:
+    - AC3: PUT 201 and GET give the same body.
+    - AC3: an episode over HTTP with no records. `suggest` vetoes the guarded item and `commit` is refused, with
+      the status the existing visit test uses for a veto.
+    - AC3: the neither-given body → `refused(400, "bad_request", ...)`.
+- **Verify.** `python3 -m unittest -q brain.test_constraint_form server.test_admin_rules` on Base. The new
+  declaration and veto tests fail with `ValueError` / 400. The refusal tests and the both-given test pass on Base
+  already (they pin existing behaviour). Every existing test passes. Paste the counts into STATUS.md.
 
-1. **Tests first (AC1–AC5).**
-   - Write `tests/test_answer_outcomes.py` with at least 20 tests:
-     - counters and restart replay, including a pre-change log and a torn line
-     - outcome idempotency and conflict
-     - each withdrawal rule, plus a negative case where none applies
-     - withdrawn → MISS → re-learn
-     - audit off; audit rate under a seeded RNG; agree and disagree paths; never-audited turn kinds
-     - metrics, including the Clopper-Pearson match against `examples.pilot.report`
-   - Append HTTP tests to `tests/server/test_consult_learn.py` (outcome route: 200, 400, 401, 404, 409) and an MCP tool test to `tests/server/test_waiter_mcp.py`.
-   - **Verify:** the new tests fail (missing `outcome`, `stats` and so on) while the 93 existing consult tests still pass.
-2–3. **Answer memory and consult session (AC1, AC3, AC4, AC5), one step.** Merged during execution: every AC1/AC3 test goes through `ConsultSession` (`outcome`, `learned_answers`), so the storage half cannot be verified on its own.
-   - In `waiter_brain/answer_memory.py`: entry counters, `served` and `outcome` log records (an `outcome` record carries `withdraw` when it withdrew the answer, so outcome and withdrawal are one atomic line), replay and backward-compatible loading.
-   - `outcome` records are fsynced. `served` records are flushed but not fsynced, so a crash may lose a serve count but never an outcome.
-   - Withdrawal rules use `neurons.trust.NEGATIVE_WINDOW`.
-   - In `waiter_brain/consult.py`: `outcome()`; skip withdrawn entries when serving; audit sampling with an injected `auditor` and `rng`; `Consult.audited`; audit calls counted.
-   - Add `waiter_brain/stats.py` and the new metric keys in `consult_api.consult_metrics`.
-   - **Verify:** `test_answer_outcomes` passes, and so do the existing consult tests.
-4. **Wire surfaces (AC2).**
-   - `consult_api.consult_outcome`
-   - `POST /consult/outcome` in `server.py`, with error mapping ValueError → 400, KeyError → 404, conflict → 409
-   - The MCP tool `waiter_consult_outcome` (schema, local dispatch, `HttpConsultBackend.ROUTES`)
-   - **Verify:** the server and MCP tests pass.
-5. **Docs (AC6).**
-   - `docs/FUNCTIONAL-DOCUMENTATION.md` and `README.md`: the outcome endpoint, the three withdrawal rules, the audit (off unless injected), the new metrics and their limits.
-   - Mark proposal 1 as implemented in `docs/LESSONS_FROM_MEMORY_PROJECTS.md`.
-   - **Verify:** `bash .harness/dod.sh` passes; the reviewer checks the docs match the code.
-6. **Final review.** The reviewer reads the full diff against Base, and `bash .harness/dod.sh` passes. The full test suite is run once for information; known Windows failures are listed in `KNOWLEDGE_REUSE.md`.
+## Step 2 — The fix in `_rule`
+- **What.** In `neurons/episodes.py` `_rule`, replace the single `_name(record, "record kind")` gate:
+  - When `record is not None`, or the shape is `path_hits_record`: `_name(record, "record kind")` and store `record`,
+    as today.
+  - Otherwise, when `expect == "absent"`: require `fields["against"]` to be a non-empty string or a non-empty list of
+    non-empty strings. Else raise `ValueError("a path rule with expect 'absent' needs a record kind or an against
+    reference, got record=None and against=...")`.
+  - No other line changes. `_enforced_by` and `_evaluate_rule` are untouched.
+  - Update the `declare_constraint` docstring ("and ``record`` or ``against`` for ``absent``").
+- **Verify.** Step 1's modules → all OK. `bash .harness/dod.sh` gets past the tests and the probe, and stops at docs.
+
+## Step 3 — Docs
+- **What.**
+  - `docs/CONSTRAINT_CONTRACT.md`: in the `path` row or just under the table, say that `absent` takes `record` (a
+    record kind) or `against` (a reference or a list), `record` wins when both are given, and a rule with neither is
+    refused.
+  - `neurons/README.md` (lines ~257-258): the same in one sentence.
+  - `neurons/CHANGELOG.md`, 0.3.0 → Fixed: one bullet. A `path` rule with `expect: absent` declared with `against`
+    and no `record` was refused (`ValueError`, 400 over HTTP), although the engine lists it as enforced and
+    evaluates it; it is now accepted, and one with neither is still refused.
+- **Verify.** `bash .harness/dod.sh` → DOD PASS.
+
+## Step 4 — Final review
+- **What.** The reviewer subagent on the full diff vs eaf438e. Information only, not a gate: the full suite
+  `python3 -m unittest discover -s tests -t tests`, with results pasted into STATUS.md.
+- **Verify.** dod.sh green and the reviewer's verdict APPROVE, quoted in STATUS.md. Then State: COMPLETE. The blocked
+  `claude/session-recovery-071dc2` task can rebase onto it once this is merged; this task doesn't touch that branch.

@@ -107,6 +107,11 @@ on-disk format changes.
   `CorruptLogError` and rewrites nothing.
 - Two writers on one brain directory could reuse a sequence number, and the second write was lost on reopen; the lock
   above refuses the second writer.
+- A `path` rule with `expect: absent` declared with `against` and no `record` was refused (`ValueError: record kind
+  must be a non-empty string`, 400 over `PUT .../constraints/<id>` and in `neurons.pack`), although the engine lists
+  such a rule as enforced and evaluates it. It is now accepted (`against` a non-empty string or list of them), and an
+  absent rule with neither `record` nor `against`, or with no `record` and an empty or malformed `against`, is still
+  refused. Every rule accepted before stores the same props.
 
 ### Not in this release
 - Evaluating the kinds beyond `path`/`absent`, the `on_fail` outcomes, `as_of`, structured verdicts, the learning

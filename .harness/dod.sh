@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Definition of Done: outcome evidence on learned answers. Fails on Base f8769fa, passes when done. Under 2 minutes.
+# Definition of Done: a `path` rule with expect "absent" can be declared with `against` instead of `record`.
+# Fails on Base eaf438e, passes when done. Under 2 minutes.
 set -euo pipefail
 cd "${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel)}"
 
-BASE=f8769fa
+BASE=eaf438e
 fail() { printf 'DOD FAIL: %s\n' "$*" >&2; exit 1; }
 
 if [ -n "${PYTHON:-}" ]; then
@@ -21,182 +22,169 @@ export PYTHONDONTWRITEBYTECODE=1
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) sep=';' ;; *) sep=':' ;; esac
 export PYTHONPATH=".${sep}tests"
 
-# 1. Scope guard (AC6): guarded paths unchanged in commits, working tree and index; no existing test edited.
-guarded=(neurons clients infra deploy apps examples)
-git diff --quiet "$BASE" HEAD -- "${guarded[@]}" || fail "guarded paths changed in commits since $BASE"
-git diff --quiet -- "${guarded[@]}" || fail "guarded paths changed in the working tree"
-git diff --cached --quiet -- "${guarded[@]}" || fail "guarded paths changed in the index"
-[ -z "$(git ls-files --others --exclude-standard -- "${guarded[@]}")" ] || fail "untracked files under guarded paths"
-# Existing tests may only gain lines (appended tests), never lose or change one.
+# 1. Scope guard (AC5): only the allowed files differ from Base (commits, index, working tree, untracked).
+allowed='^(neurons/episodes\.py|neurons/CHANGELOG\.md|neurons/README\.md|docs/CONSTRAINT_CONTRACT\.md|tests/brain/test_constraint_form\.py|tests/server/test_admin_rules\.py|\.harness/.*)$'
+changed=$( { git diff --name-only "$BASE"; git diff --name-only --cached "$BASE"; git ls-files --others --exclude-standard; } | sort -u)
+outside=$(printf '%s\n' "$changed" | grep -Ev "$allowed" | grep -v '^$' || true)
+[ -z "$outside" ] || fail "files outside the task's scope changed since $BASE: $(echo $outside)"
+# Existing tests may only gain lines.
 for f in $(git ls-tree -r --name-only "$BASE" -- tests); do
   [ -f "$f" ] || fail "existing test file $f was removed"
   removed=$(git diff --numstat "$BASE" -- "$f" | awk '{print $2}')
   [ -z "$removed" ] || [ "$removed" = 0 ] || fail "existing test file $f had $removed line(s) removed or changed"
 done
+# Inside episodes.py only _rule and the declare_constraint docstring may change.
+"$python_bin" - "$BASE" <<'PY' || exit 1
+import ast, subprocess, sys
+base = subprocess.run(["git", "show", f"{sys.argv[1]}:neurons/episodes.py"], capture_output=True, text=True,
+                      check=True).stdout
+now = open("neurons/episodes.py", encoding="utf-8").read()
+def defs(src):
+    out = {}
+    for node in ast.parse(src).body:
+        if isinstance(node, (ast.FunctionDef, ast.ClassDef)):
+            if node.name == "declare_constraint":
+                node.body = node.body[1:]  # the docstring may change
+            out[node.name] = ast.dump(node)
+        else:
+            out.setdefault("<module>", []).append(ast.dump(node))
+    return out
+b, n = defs(base), defs(now)
+moved = sorted(k for k in set(b) | set(n) if k != "_rule" and b.get(k) != n.get(k))
+if moved:
+    sys.exit(f"DOD FAIL: neurons/episodes.py changed outside _rule: {moved}")
+PY
 
-# 2. Files exist.
-for f in waiter_brain/stats.py tests/test_answer_outcomes.py; do
-  [ -f "$f" ] || fail "$f is missing"
-done
+# 2. The new tests exist (AC1-AC4).
+count() { "$python_bin" -c "
+import importlib, sys, unittest
+mod, cls = sys.argv[1].rsplit('.', 1)
+case = getattr(importlib.import_module(mod), cls, None)
+print(unittest.defaultTestLoader.loadTestsFromTestCase(case).countTestCases() if isinstance(case, type) else 0)" "$1" || echo 0; }
+n=$(count brain.test_constraint_form.AbsentAgainstTest)
+[ "$n" -ge 5 ] || fail "brain.test_constraint_form.AbsentAgainstTest has $n tests, needs at least 5"
+n=$(count server.test_admin_rules.AbsentAgainstOverHttpTest)
+[ "$n" -ge 3 ] || fail "server.test_admin_rules.AbsentAgainstOverHttpTest has $n tests, needs at least 3"
 
-# 3. Tests: the new module (at least 20 tests) and every existing consult, server and MCP test touching it.
-count=$("$python_bin" -c "import unittest; print(unittest.defaultTestLoader.loadTestsFromName('test_answer_outcomes').countTestCases())") \
-  || fail "tests/test_answer_outcomes.py does not load"
-[ "$count" -ge 20 ] || fail "test_answer_outcomes has $count tests, needs at least 20"
-"$python_bin" -m unittest -q test_answer_outcomes test_consult_learn test_waiter_consult brain.test_waiter_consult \
-  server.test_consult_learn server.test_consult server.test_waiter_mcp server.test_mcp || fail "unit tests fail"
+# 3. Tests: the constraint, episode, pack and admin-rule modules.
+"$python_bin" -m unittest -q brain.test_constraint_form brain.test_episodes brain.test_pack brain.test_pack_examples \
+  server.test_admin_rules || fail "unit tests fail"
 
-# 4. Behavioural probes through the public API, independent of the task's tests (AC1 to AC5).
+# 4. Behavioural probes through the public API, independent of the task's tests.
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 "$python_bin" - "$work" <<'PY' || exit 1
-import json, os, random, sys
-from waiter_brain.answer_memory import AnswerMemory
-from waiter_brain.consult import brunchit_consult
-from waiter_brain import consult_api
-from neurons.trust import NEGATIVE_WINDOW
-from examples.pilot.report import clopper_pearson_upper
-from waiter_brain.stats import clopper_pearson_upper as cp
+import json, os, subprocess, sys
+from neurons.graph import FACT, Graph
+from neurons.episodes import EpisodeBrain, Vetoed, constraints, declare_constraint
 
-work = sys.argv[1]
-SEED = os.path.join("docs", "brunchit-waiter-menu.json")
-Q = "What is the Croque Madame?"
-def die(msg): sys.exit(f"DOD FAIL: {msg}")
+def check(cond, what):
+    if not cond:
+        sys.exit(f"DOD FAIL: {what}")
 
-class Clock:
-    def __init__(self): self.t = 1_800_000_000.0
-    def __call__(self): return self.t
+RULE = {"shape": "path", "expect": "absent", "paths": [["guarded_as"]], "against": "guard:human-only",
+        "owner": "usecase:repo", "on_fail": "refuse"}
 
-def session(path, clock, **kw):
-    return brunchit_consult(SEED, resolver=lambda req: "resolver answer", clock=clock,
-                            answers=AnswerMemory(path, clock=clock), **kw)
+def graph():
+    g = Graph()
+    g.add_node("guard:human-only", "guard", FACT)
+    g.add_node("file:approved", "file", FACT)
+    g.add_node("file:readme", "file", FACT)
+    g.add_edge("file:approved", "guarded_as", "guard:human-only", FACT)
+    return g
 
-def ask(s):
-    return s.handle(s.open("4").visit_id, Q)
+def declare(g, id="constraint:human-only", **rule):
+    rule = dict(rule)
+    return declare_constraint(g, id, paths=rule.pop("paths", None), record=rule.pop("record", None),
+                              shape=rule.pop("shape", None), **rule)
 
-def entry(s, key):
-    rows = [a for a in s.learned_answers() if a["key"] == key]
-    if not rows: die(f"learned_answers() lacks {key}")
-    return rows[-1]
-
-# AC1: counters persist and replay.
-clock = Clock(); path = os.path.join(work, "a.jsonl")
-s = session(path, clock)
-key = ask(s).learn_key
-if not key: die("the probe question is not learnable")
-s.learn(key, "A toasted sandwich.")
-for _ in range(3):
-    c = ask(s)
-    if (c.outcome, c.reason) != ("HIT", "learned-answer"): die("learned answer not served")
-r = s.outcome(key, "e1", "confirmed", "guest")
-for field in ("served", "confirmed", "wrong", "state"):
-    if field not in r: die(f"outcome() result lacks '{field}'")
-before = {k: entry(s, key)[k] for k in ("served", "confirmed", "wrong", "last_served", "state")}
-if (before["served"], before["confirmed"], before["wrong"], before["state"]) != (3, 1, 0, "live"):
-    die(f"counters after 3 serves and 1 confirm are {before}")
-s2 = session(path, clock)
-after = {k: entry(s2, key)[k] for k in before}
-if after != before: die(f"counters differ after restart: {before} vs {after}")
-if s.outcome(key, "e1", "confirmed", "guest")["confirmed"] != 1: die("replayed event_id counted twice")
+# AC1: declared with `against` and no record, stored as given, listed as enforced.
+g = graph()
 try:
-    s.outcome(key, "e1", "wrong", "guest"); die("conflicting replay of an event_id accepted")
-except KeyError:
-    die("conflicting replay raised KeyError, expected a conflict error")
-except Exception:
-    pass
+    nid = declare(g, **RULE)
+except ValueError as exc:
+    sys.exit(f"DOD FAIL: the against-only absent rule is refused: {exc}")
+check(nid == "constraint:human-only", f"declare returned {nid!r}")
+check(g.node(nid).props == {k: v for k, v in RULE.items()}, f"stored props {g.node(nid).props!r}")
+check(constraints(g) == [dict(RULE, id=nid, enforced=True)], f"listing {constraints(g)!r}")
+g2 = graph()
+declare(g2, **dict(RULE, against=["guard:human-only"]))
+check(constraints(g2)[0]["enforced"] is True, "an against list is not enforced")
 
-# AC1: a pre-change log loads with zero counters.
-old = os.path.join(work, "old.jsonl")
-with open(old, "w", encoding="utf-8") as fh:
-    fh.write(json.dumps({"key": key, "text": "Old answer.", "fingerprint": "x", "source": "host",
-                         "learned_at": 1.0}) + "\n")
-    fh.write('{"key": "torn')
-e = entry(session(old, Clock()), key)
-if (e["served"], e["confirmed"], e["wrong"], e["state"]) != (0, 0, 0, "live"): die(f"pre-change entry loads as {e}")
-
-# AC3: staff correction withdraws; the question becomes learnable again; re-learn starts at zero.
-s.outcome(key, "e2", "wrong", "staff")
-e = entry(s, key)
-if (e["state"], e.get("withdrawn_reason")) != ("withdrawn", "staff-correction"): die(f"staff wrong gave {e}")
-c = ask(s)
-if c.outcome != "MISS" or c.learn_key != key: die("a withdrawn answer is still served or not learnable")
+# AC2: the veto holds in an episode with no records.
+brain = EpisodeBrain(g)
+ep = brain.open_episode("session")
+s = brain.suggest(ep, "file", [{"item": "file:approved", "prior": 1.0}, {"item": "file:readme", "prior": 0.5}])
+check(s["winner"]["item"] == "file:readme", f"winner {s['winner']!r}")
+check([v["item"] for v in s["vetoed"]] == ["file:approved"], f"vetoed {s['vetoed']!r}")
+check("constraint:human-only" in s["vetoed"][0]["reason"], f"reason {s['vetoed'][0]['reason']!r}")
 try:
-    s.outcome(key, "e3", "confirmed", "guest")
-    die("outcome on a withdrawn entry accepted")
-except KeyError:
+    brain.commit(ep, "file:approved")
+    sys.exit("DOD FAIL: committing the guarded file was not vetoed")
+except Vetoed:
     pass
-s.learn(key, "A better answer.")
-e = entry(s, key)
-if (e["served"], e["confirmed"], e["wrong"], e["state"]) != (0, 0, 0, "live"): die(f"re-learned entry is {e}")
+brain.commit(brain.open_episode("session"), "file:readme")
 
-# AC3: net-wrong and the two-wrong window.
-s.outcome(key, "n1", "confirmed", "guest"); s.outcome(key, "n2", "wrong", "guest")
-if entry(s, key)["state"] != "live": die("1 confirmed, 1 wrong withdrew (net wrong is 0)")
-s.outcome(key, "n3", "confirmed", "guest"); s.outcome(key, "n4", "confirmed", "guest")
-clock.t += NEGATIVE_WINDOW / 2
-s.outcome(key, "n5", "wrong", "guest")
-e = entry(s, key)
-if (e["state"], e.get("withdrawn_reason")) != ("withdrawn", "two-wrong-in-window"): die(f"two wrongs in window gave {e}")
+# AC4: neither given, or a malformed against, is refused and writes nothing.
+g = graph()
+seq = g.seq
+for bad in (None, "", [], [""], [3], 3, {"a": 1}):
+    rule = {k: v for k, v in RULE.items() if k != "against"}
+    if bad is not None:
+        rule["against"] = bad
+    try:
+        declare(g, **rule)
+        sys.exit(f"DOD FAIL: an absent rule with no record and against={bad!r} was accepted")
+    except ValueError as exc:
+        check("record" in str(exc) and "against" in str(exc), f"the refusal does not name record and against: {exc}")
+for rule in ({"shape": "path_hits_record", "paths": [["guarded_as"]], "against": "guard:human-only"},
+             {"paths": [["guarded_as"]], "against": "guard:human-only"}):
+    try:
+        declare(g, **rule)
+        sys.exit(f"DOD FAIL: path_hits_record without record was accepted: {rule!r}")
+    except ValueError:
+        pass
+check(g.seq == seq and constraints(g) == [], "a refused declaration wrote to the graph")
 
-# AC4 and AC5: audit with a seeded RNG; disagree path; metrics.
-class Auditor:
-    def __init__(self, agree): self.agree, self.calls = agree, 0
-    def __call__(self, req):
-        if set(req) != {"question", "learned_answer", "context_slice"}: die(f"auditor got {sorted(req)}")
-        self.calls += 1
-        return {"agree": self.agree, "answer": "audited answer"}
+# AC5: Base's declarations store the same props.
+g = graph()
+declare(g, "legacy", paths=[["carries"]], record="sensitivity")
+check(g.node("constraint:legacy").props == {"shape": "path_hits_record", "paths": [["carries"]], "record": "sensitivity"},
+      "the legacy props changed")
+check("enforced" not in constraints(g)[0], "the 0.2.0 listing form changed")
+both = dict(RULE, record="sensitivity")
+declare(g, "both", **both)
+check(g.node("constraint:both").props == both, "a rule with both record and against changed")
 
-clock = Clock(); aud = Auditor(True)
-s = session(os.path.join(work, "b.jsonl"), clock, auditor=aud, rng=random.Random(7))
-key = ask(s).learn_key; s.learn(key, "A toasted sandwich.")
-hits = [ask(s) for _ in range(200)]
-if any(h.outcome != "HIT" for h in hits): die("agreeing audit turned a HIT into a MISS")
-audited = [h for h in hits if getattr(h, "audited", False)]
-if not audited or any(h.llm_calls != 1 for h in audited): die("audited HITs must report llm_calls=1")
-if aud.calls != len(audited): die("auditor calls and audited turns differ")
-if not (10 <= aud.calls <= 40): die(f"{aud.calls} audits in 200 hits; the formula floors at 5% after early decay")
-mt = consult_api.consult_metrics(s)
-for k in ("audits", "audit_disagreements", "answers_withdrawn", "outcomes_confirmed", "outcomes_wrong",
-          "wrong_rate", "wrong_rate_upper_95", "total_llm_calls", "hit_rate", "answer_hits", "answers_learned"):
-    if k not in mt: die(f"metrics lack '{k}'")
-if mt["audits"] != aud.calls or mt["outcomes_confirmed"] != aud.calls: die("audit agreements not counted as confirmed")
-if mt["total_llm_calls"] < 1 + aud.calls: die("total_llm_calls excludes audit calls")
-if abs(mt["wrong_rate_upper_95"] - clopper_pearson_upper(0, aud.calls)) > 1e-9: die("upper bound differs from the pilot")
-for w, n in ((0, 0), (0, 5), (1, 10), (3, 40), (7, 7)):
-    if abs(cp(w, n) - clopper_pearson_upper(w, n)) > 1e-9: die(f"stats.clopper_pearson_upper({w},{n}) differs")
-
-clock = Clock(); bad = Auditor(False)
-s = session(os.path.join(work, "c.jsonl"), clock, auditor=bad, rng=random.Random(1))
-key = ask(s).learn_key; s.learn(key, "A wrong answer.")
-c = ask(s)  # confirmed == 0, so the audit probability is 1
-if (c.outcome, c.reason, c.answer, c.llm_calls) != ("MISS", "audit-disagreement", "audited answer", 1):
-    die(f"disagreeing audit gave {(c.outcome, c.reason, c.answer, c.llm_calls)}")
-e = entry(s, key)
-if (e["state"], e.get("withdrawn_reason")) != ("withdrawn", "net-wrong"): die(f"audit disagreement gave {e}")
-mt = consult_api.consult_metrics(s)
-if (mt["audit_disagreements"], mt["outcomes_wrong"], mt["answers_withdrawn"], mt["answers_learned"]) != (1, 1, 1, 0):
-    die(f"metrics after a disagreement: {mt}")
-if mt["wrong_rate"] != 1.0: die("wrong_rate after one wrong outcome is not 1.0")
-
-# AC4: allergen and menu-fact turns are never audited.
-for text in ("Does the Croque Madame have gluten?", "How much is the Croque Madame?"):
-    c = s.handle(s.open("4").visit_id, text)
-    if getattr(c, "audited", False): die(f"'{text}' was audited")
-if bad.calls != 1: die("the auditor was called outside learned-answer hits")
+# AC3 end to end: the admin route through `python -m neurons.pack check`.
+def pack_check(rule, name):
+    pack = {"schema": "neurons.pack/1", "id": "repo", "version": "1",
+            "facts": [{"id": "guard:human-only", "type": "guard"}],
+            "constraints": [dict(rule, id="constraint:human-only")]}
+    path = os.path.join(sys.argv[1], name)
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(pack, fh)
+    return subprocess.run([sys.executable, "-m", "neurons.pack", "check", path], capture_output=True, text=True,
+                          timeout=60)
+r = pack_check(RULE, "ok.json")
+check(r.returncode == 0 and '"ok": true' in r.stdout, f"pack check refuses the rule: {r.stdout}{r.stderr}")
+r = pack_check({k: v for k, v in RULE.items() if k != "against"}, "neither.json")
+check(r.returncode != 0, "pack check accepts an absent rule with neither record nor against")
 PY
 
-# AC2: wire surfaces registered.
-grep -q '/consult/outcome' waiter_brain/server.py || fail "server has no /consult/outcome route"
-grep -q 'waiter_consult_outcome' waiter_brain/mcp.py || fail "MCP has no waiter_consult_outcome tool"
-grep -q 'def consult_outcome' waiter_brain/consult_api.py || fail "consult_api has no consult_outcome"
-
-# 5. Docs (AC6).
-for doc in docs/FUNCTIONAL-DOCUMENTATION.md README.md; do
-  for term in '/consult/outcome' 'staff-correction' 'net-wrong' 'two-wrong-in-window' 'wrong_rate_upper_95' 'audit'; do
-    grep -q -- "$term" "$doc" || fail "$doc does not mention '$term'"
-  done
+# 5. Docs (AC6): the lines added since Base say it.
+added() { git diff "$BASE" -- "$1" | grep -E '^\+' | grep -Ev '^\+\+\+' || true; }
+for f in docs/CONSTRAINT_CONTRACT.md neurons/README.md; do
+  a=$(added "$f")
+  printf '%s\n' "$a" | grep -q '`against`' || fail "$f gains no line naming \`against\` for an absent rule"
+  printf '%s\n' "$a" | grep -q '`record`' || fail "$f gains no line naming \`record\` for an absent rule"
+  printf '%s\n' "$a" | grep -qi 'neither' || fail "$f does not say a rule with neither is refused"
 done
-grep -qiE 'proposal 1.*implemented|implemented.*proposal 1|Status: implemented' docs/LESSONS_FROM_MEMORY_PROJECTS.md \
-  || fail "docs/LESSONS_FROM_MEMORY_PROJECTS.md does not mark proposal 1 as implemented"
+fixed=$(awk '/^## 0\.3\.0/{r=1} /^## 0\.2\.0/{r=0} r' neurons/CHANGELOG.md | awk '/^### Fixed/{f=1;next} /^### /{f=0} f')
+printf '%s\n' "$fixed" | grep -q 'against' || fail "neurons/CHANGELOG.md 0.3.0 Fixed has no bullet for against"
+printf '%s\n' "$fixed" | grep -q 'absent' || fail "neurons/CHANGELOG.md 0.3.0 Fixed bullet does not name expect absent"
+for f in docs/CONSTRAINT_CONTRACT.md neurons/README.md neurons/CHANGELOG.md; do
+  if added "$f" | grep -Eq 'TODO|TBD|<<FILL'; then fail "$f gains a TODO/TBD/<<FILL"; fi
+done
 
 echo "DOD PASS"

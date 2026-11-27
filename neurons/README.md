@@ -254,13 +254,15 @@ Everything below is importable from `neurons`.
 
 **Constraints in the `constraint/v1` form** (`docs/CONSTRAINT_CONTRACT.md`). `declare_constraint` takes
 `shape`, one of `path`, `membership`, `compare`, `count`, `required`, `scope` or 0.2.0's `path_hits_record`, which is
-`path` with `expect="absent"`. A `path` rule takes `expect` (`absent`, `present` or `all_in`) and `paths`, and for
-`absent` the `record` kind. `engine` (a string), `owner` (`usecase:<name>` or `tenant:<id>`) and `on_fail` (one of
-`handover`, `refuse`, `refuse_with_alternative`, `cancel`, `confirm`, `drop`, `flag`, or a map from the moments
-`suggest`, `act`, `recheck` to one of them) are validated and stored; a malformed one raises `ValueError` and writes
-nothing. Any other field of a shape (`against`, `values`, `allowed`, `left`, `op`, `right`, `set`, `min`, `max`,
-`ref`, `a`, `b`, `keys`, ...) is stored as given, in its JSON form, as long as JSON can hold it; a field that is None
-counts as absent; `enforced`, `type`, `layer`, `self` and the empty name are refused. This engine evaluates
+`path` with `expect="absent"`. A `path` rule takes `expect` (`absent`, `present` or `all_in`) and `paths`; an
+`absent` rule also takes the `record` kind or `against` (a reference or a list of them, such as
+`against="guard:human-only"`), `record` deciding when both are given. One with neither, or with no `record` and an
+empty or malformed `against`, is refused. `engine` (a string), `owner` (`usecase:<name>` or `tenant:<id>`) and
+`on_fail` (one of `handover`, `refuse`, `refuse_with_alternative`, `cancel`, `confirm`, `drop`, `flag`, or a map from
+the moments `suggest`, `act`, `recheck` to one of them) are validated and stored; a malformed one raises `ValueError`
+and writes nothing. Any other field of a shape (`against`, `values`, `allowed`, `left`, `op`, `right`, `set`, `min`,
+`max`, `ref`, `a`, `b`, `keys`, ...) is stored as given, in its JSON form, as long as JSON can hold it; a field that
+is None counts as absent; `enforced`, `type`, `layer`, `self` and the empty name are refused. This engine evaluates
 all seven constraint shapes: `path_hits_record`, `path` (with `absent`, `present`, or `all_in`), `membership`,
 `compare`, `count`, `required`, and `scope`. Every fully-specified constraint carries `enforced: true`. These blocks
 run after the ones above:
