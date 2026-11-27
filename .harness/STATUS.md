@@ -1,5 +1,5 @@
 State: IN_PROGRESS
-Step: 1/6 - Base: main@9905a64 (was claude/great-bohr-1cwzzj@eaf438e)
+Step: 2/6 - Base: main@9905a64 (was claude/great-bohr-1cwzzj@eaf438e)
 Task: a Neurons brain for this repository's own development (dogfooding). Claude Code gets a generic, pack-seeded brain over MCP whose constraints guard task scope and the human-only gate files, and whose episodes learn which checks catch problems in which area.
 Previous task: outcome evidence on learned answers, COMPLETE, archived in .harness/archive/outcome-evidence/.
 Decisions for the owner before arming (the contract assumes these defaults):
@@ -22,4 +22,6 @@ Previous next action: owner decides. (a) A separate small task lets _rule accept
 Owner re-approved (approve.sh, new hashes) on the 9905a64 plan.
 Reviewer (step 1, review 2): APPROVE - rejections 1/3 - "The REJECT 1/3 issue is resolved. The engine on Base 9905a64 now accepts constraint:human-only exactly as GOAL fixes it [...] Nothing in the tests asks for something the engine can't do." Minors applied: stale engine-check and verify lines marked; the two pins (pack id repo, only the gate guarded) commented as this task's choices; one stdio test added that vetoes the gate and an out-of-scope area (24 tests). Carried: AC4 evidence is checked as a count, not an episode id.
 Last verify (step 1, after review 2): server.test_repo_brain -> Ran 24, all failing on missing deliverables only.
-Next action: step 2, the pack.
+Last verify (step 2): python3 -m neurons.pack check examples/repo_brain/pack.json -> {"ok": true, "pack": "repo", "declarations": 58}, rc=0. server.test_repo_brain.RepoBrainPackTest -> Ran 4 / OK. The pack adds check:server-tests and verified_by priors for every area except the gate; constraint:human-only carries engine constraint/v1.
+Reviewer (step 2): APPROVE - rejections 0/3 - "The pack declares everything GOAL's 'The pack' section fixes. Both verify commands passed, and so did the AC1 section of dod.sh." Carried to docs (step 5): engine constraint/v1 is pinned only on the path/absent rule (a rule without engine is v0.1.0 path_hits_record, CONSTRAINT_CONTRACT.md); no area covers .mcp.json, .gitignore, PROTOCOL.md, gate.sh, resume.sh, settings.json or CLAUDE.md (GOAL fixes the area list), so state it as a limit; the verified_by priors are starting guesses for episodes to correct.
+Next action: step 3, seed.py and mcp.py.
