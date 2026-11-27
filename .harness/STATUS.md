@@ -1,5 +1,5 @@
-State: IN_PROGRESS
-Step: 5/6 - Base: main@9905a64 (was claude/great-bohr-1cwzzj@eaf438e)
+State: COMPLETE
+Step: 6/6 - Base: main@9905a64 (was claude/great-bohr-1cwzzj@eaf438e)
 Task: a Neurons brain for this repository's own development (dogfooding). Claude Code gets a generic, pack-seeded brain over MCP whose constraints guard task scope and the human-only gate files, and whose episodes learn which checks catch problems in which area.
 Previous task: outcome evidence on learned answers, COMPLETE, archived in .harness/archive/outcome-evidence/.
 Decisions for the owner before arming (the contract assumes these defaults):
@@ -34,4 +34,7 @@ Last verify (step 4, after review 1): server.test_repo_brain -> Ran 29, failures
 Reviewer (step 4, review 2): APPROVE - rejections 1/3 - "the blocking issue from review 1 is fixed. The rewritten Brain section matches what the engine actually does, and both verifies give the expected result." Minor applied: "with this pack's signals only the settled suggestions teach" (a committed signal would make commitments teach too). Carried to docs: area granularity (no partial exclusions).
 Last verify (step 5): server.test_repo_brain -> Ran 29 / OK. bash .harness/dod.sh -> scope guard, tests, the behavioural probe and the wiring checks pass: "DOD PASS". README.md 2/0, docs/FUNCTIONAL-DOCUMENTATION.md 15/0 (new subsection 2.5), examples/repo_brain/README.md new; the limits carried from reviews 2-4 are in its Limits section.
 Reviewer (step 5): APPROVE - rejections 0/3 - "All the docs claims I checked match the code, and I reproduced the behavioural ones in a scratch brain. Every limit you listed is stated, each carried note is addressed, and the existing docs gain added lines only." Minors applied: README says the scope: neuron is what gets recorded; the package README adds that top-level scripts, Dockerfiles, pyproject.toml, .github/ and other root files belong to no area; both docs say the brain's data files show as untracked and are left out of commits on purpose.
-Next action: step 6, final review of the full diff vs 9905a64.
+Last verify (final): bash .harness/dod.sh -> "Ran 50 tests / OK / DOD PASS". server.test_repo_brain + server.test_mcp_waiter + server.test_mcp -> Ran 50 / OK.
+Full suite (information): Ran 1135, errors=1, skipped=1 - the error is server.test_demo, which can't import dotenv (python-dotenv not installed for the system python3); its files are unchanged since 9905a64.
+Reviewer (final): APPROVE - rejections 0/3 - "Final review against Base 9905a64: AC1 to AC6 are all met in code and pinned by tests that STATUS records failing first, nothing under 'Must not change' changed, the `neurons` and `neurons-consult` entries are byte-for-byte the same, GOAL.md still matches its approved hash, and both DOD PASS and the 50 named tests are green." Carried (not fixed): the repo-brain .mcp.json entry has no "type": "stdio" (stdio is the default); a lowercase table cell in FUNCTIONAL-DOCUMENTATION 2.5; seed.py's ProtectedError branch untested (not reachable in practice).
+Next action: none for this task. Next: a harness task uses repo-brain (episode per task, PROTOCOL "Brain"), and decides whether to track .neurons/repo-brain data; later, a PreToolUse hook that calls brain_commit.
