@@ -106,9 +106,15 @@ def _rule(shape, paths, record, fields):
                 raise ValueError(f"a path rule's expect must be one of {EXPECTS}, got {expect!r}")
         elif "expect" in fields:
             raise ValueError(f"{PATH_HITS_RECORD} takes no expect: it is {PATH} with expect 'absent'")
-        if record is not None or shape == PATH_HITS_RECORD or fields.get("expect") == "absent":
+        if record is not None or shape == PATH_HITS_RECORD:
             _name(record, "record kind")
             props["record"] = record
+        elif fields.get("expect") == "absent":  # no record: `against` names what no path may reach
+            against = fields.get("against")
+            if not (isinstance(against, str) and against) and not (
+                    isinstance(against, (list, tuple)) and against and all(isinstance(a, str) and a for a in against)):
+                raise ValueError("a path rule with expect 'absent' needs a record kind or an against reference "
+                                 f"(a non-empty string or list of them), got record=None and against={against!r}")
     elif paths is not None or record is not None:
         raise ValueError(f"a {shape} rule takes no paths or record")
     if "engine" in fields:
@@ -160,7 +166,8 @@ def declare_constraint(graph, id, paths=None, record=None, *, shape=None, **fiel
 
     Without ``shape``, or with ``shape="path_hits_record"``, this is 0.2.0's call: ``paths`` (a list of relation
     lists) and ``record`` (the kind whose mentions end a forbidden path). ``shape="path"`` takes ``expect`` (``absent``,
-    ``present`` or ``all_in``) and ``paths``, and ``record`` for ``absent``; the other kinds of ``constraint/v1`` take
+    ``present`` or ``all_in``) and ``paths``; ``absent`` also takes ``record`` or ``against`` (a reference or a list of
+    them; ``record`` decides when both are given) and is refused with neither. The other kinds of ``constraint/v1`` take
     their own fields. ``engine`` (a string), ``owner`` (``usecase:<name>`` or ``tenant:<id>``) and ``on_fail`` (one
     outcome, or a map from moment to outcome) are validated and stored; any other field is stored as given, as long as
     JSON can hold it. A field that is None counts as absent. Redeclaring replaces the whole rule."""
@@ -256,6 +263,25 @@ def constraint_record_kinds(graph):
     for c in _enforced(graph):
         kinds.update(_rule_record_kinds(c))
     return kinds
+
+
+def _expected_mention_types(graph, kind):
+    """The neuron types a mention in a ``kind`` record can be for a path rule reading it to veto anything.
+
+    The rules are the enforced constraints whose ``record`` is ``kind`` and that have ``paths``. A path ends at the
+    destination of a FACT synapse with the path's last relation, so the expected types are those destinations' types.
+    Learned synapses never count. An empty set means there are no grounds to judge by yet."""
+    lasts = {rels[-1] for c in _enforced(graph) if c.get("record") == kind and isinstance(c.get("paths"), list)
+             for rels in c["paths"] if isinstance(rels, list) and rels}
+    if not lasts:
+        return set()
+    types = set()
+    for (_src, rel, dst, layer) in graph.edges:
+        if layer == FACT and rel in lasts:
+            node = graph.node(dst)
+            if node is not None and node.layer == FACT:
+                types.add(node.type)
+    return types
 
 
 def _fact_paths(graph, start, rels):
@@ -641,7 +667,12 @@ class EpisodeBrain:
         if subject is not None:
             _name(subject, "subject")
         context = _storable(_masked(context or {}), "context")
+        initial_task = context.get("task") if isinstance(context.get("task"), str) and context.get("task") else None
         with self.graph.lock:
+            if initial_task is not None:  # before the counter, so a refused open writes nothing
+                tn = self.graph.node(initial_task)
+                if tn is None or tn.layer != FACT:
+                    raise ValueError(f"task {initial_task!r} must be an existing FACT neuron")
             counter = self.graph.node(COUNTER)
             if counter is None:
                 counter = self.graph.add_node(COUNTER, "episode_counter", EPISODIC, next={}, opened=0)
@@ -653,11 +684,6 @@ class EpisodeBrain:
             ep = f"{kind}:{n:04d}"
             order = counter.props["opened"] + 1
             self.graph.set_props(COUNTER, next=dict(counter.props["next"], **{kind: n + 1}), opened=order)
-            initial_task = context.get("task") if isinstance(context.get("task"), str) and context.get("task") else None
-            if initial_task is not None:
-                tn = self.graph.node(initial_task)
-                if tn is None or tn.layer != FACT:
-                    raise ValueError(f"task {initial_task!r} must be an existing FACT neuron")
             ep_props = dict(
                 kind=kind, status="open", outcome=None,
                 opened_at=self.graph.clock(), closed_at=None, subject=subject,
@@ -736,6 +762,12 @@ class EpisodeBrain:
                 if unknown:
                     raise ValueError(f"a {kind!r} record is read by a constraint, so its mentions must be existing "
                                      f"neuron ids; unknown: {unknown!r}")
+                expected = _expected_mention_types(self.graph, kind) if mentions else set()
+                wrong = [m for m in mentions if expected and self.graph.node(m).type not in expected]
+                if wrong:
+                    raise ValueError(f"a {kind!r} record is read by a path constraint whose paths end at "
+                                     f"{sorted(expected)!r} neurons, so a mention of another type can never be a path end; "
+                                     + "; ".join(f"{m!r} is a {self.graph.node(m).type!r}" for m in wrong))
             else:
                 near = sorted(k for k in checked if k.casefold() == kind.casefold())
                 if near:

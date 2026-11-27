@@ -226,5 +226,102 @@ class EpisodesOnV1RulesTest(unittest.TestCase):
         brain.commit(ep, "material:resin")
 
 
+GUARD = {"shape": "path", "expect": "absent", "paths": [["guarded_as"]], "against": "guard:human-only",
+         "owner": "usecase:repo", "on_fail": "refuse"}
+
+
+def guarded(g):
+    """A file guarded as human-only, and one that is not."""
+    g.add_node("guard:human-only", "guard", FACT)
+    g.add_node("file:approved", "file", FACT)
+    g.add_node("file:readme", "file", FACT)
+    g.add_edge("file:approved", "guarded_as", "guard:human-only", FACT)
+    return g
+
+
+def declare_guard(g, id="constraint:human-only", **changes):
+    fields = {k: v for k, v in dict(GUARD, **changes).items() if v is not None}
+    return declare_constraint(g, id, paths=fields.pop("paths"), record=fields.pop("record", None), **fields)
+
+
+class AbsentAgainstTest(unittest.TestCase):
+    """A ``path`` rule with ``expect: absent`` names its targets with ``record`` or ``against``; with neither it is
+    refused."""
+
+    def test_an_absent_rule_declared_with_against_and_no_record_is_stored_and_enforced(self):
+        g = guarded(memory_graph())
+        self.assertEqual(declare_guard(g), "constraint:human-only")
+        n = g.node("constraint:human-only")
+        self.assertEqual((n.type, n.layer), ("constraint", FACT))
+        self.assertEqual(n.props, GUARD)
+        self.assertNotIn("record", n.props)
+        self.assertEqual(constraints(g), [dict(GUARD, id="constraint:human-only", enforced=True)])
+
+    def test_against_may_be_a_list_of_neuron_ids(self):
+        g = guarded(memory_graph())
+        declare_guard(g, against=["guard:human-only", "guard:other"])
+        self.assertEqual(g.node("constraint:human-only").props["against"], ["guard:human-only", "guard:other"])
+        self.assertIs(constraints(g)[0]["enforced"], True)
+        self.assertEqual(len(violations(g, "file:approved", [])), 1)
+        self.assertEqual(violations(g, "file:readme", []), [])
+        declare_guard(g, against=("guard:human-only",))  # a tuple is stored in its JSON form, as `paths` is
+        self.assertEqual(g.node("constraint:human-only").props["against"], ["guard:human-only"])
+
+    def test_the_veto_holds_in_an_episode_with_no_records(self):
+        g = guarded(memory_graph())
+        declare_guard(g)
+        brain = EpisodeBrain(g)
+        ep = brain.open_episode("session")
+        s = brain.suggest(ep, "file", [{"item": "file:approved", "prior": 1.0}, {"item": "file:readme", "prior": 0.5}])
+        self.assertEqual(s["winner"]["item"], "file:readme")
+        self.assertEqual([v["item"] for v in s["vetoed"]], ["file:approved"])
+        self.assertIn("constraint:human-only", s["vetoed"][0]["reason"])
+        self.assertIn("guard:human-only", s["vetoed"][0]["reason"])
+        with self.assertRaises(Vetoed):
+            brain.commit(ep, "file:approved")
+        brain.commit(ep, "file:readme")
+
+    def test_an_against_rule_survives_a_replay(self):
+        b = BrainDir()
+        self.addCleanup(b.close)
+        g = guarded(b.wake())
+        declare_guard(g)
+        expected = constraints(g)
+        g = b.wake()
+        self.assertEqual(constraints(g), expected)
+        self.assertEqual(len(violations(g, "file:approved", [])), 1)
+
+    def test_an_absent_rule_with_neither_record_nor_a_usable_against_is_refused_and_writes_nothing(self):
+        g = guarded(memory_graph())
+        seq = g.seq
+        for against in (None, "", [], [""], [3], ["guard:human-only", ""], 3, {"a": 1}, True):
+            with self.subTest(against=against):
+                with self.assertRaises(ValueError) as caught:
+                    declare_guard(g, against=against)
+                self.assertIn("record", str(caught.exception))
+                self.assertIn("against", str(caught.exception))
+        with self.assertRaises(ValueError):  # a record given empty is refused, against or not
+            declare_guard(g, record="")
+        self.assertEqual(g.seq, seq)
+        self.assertEqual(constraints(g), [])
+        self.assertIsNone(g.node("constraint:human-only"))
+
+    def test_path_hits_record_still_needs_a_record(self):
+        g = guarded(memory_graph())
+        seq = g.seq
+        for shape in ("path_hits_record", None):
+            with self.subTest(shape=shape), self.assertRaises(ValueError):
+                declare_constraint(g, "legacy", paths=[["guarded_as"]], shape=shape, against="guard:human-only")
+        self.assertEqual(g.seq, seq)
+
+    def test_a_rule_with_both_record_and_against_is_stored_as_before_and_record_decides(self):
+        g = guarded(memory_graph())
+        declare_guard(g, record="sensitivity")
+        self.assertEqual(g.node("constraint:human-only").props, dict(GUARD, record="sensitivity"))
+        self.assertEqual(violations(g, "file:approved", []), [])  # no `sensitivity` record mentions the guard
+        self.assertEqual(len(violations(g, "file:approved", [{"kind": "sensitivity",
+                                                               "mentions": ["guard:human-only"]}])), 1)
+
+
 if __name__ == "__main__":
     unittest.main()
