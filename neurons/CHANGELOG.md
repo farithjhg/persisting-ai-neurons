@@ -91,6 +91,7 @@ on-disk format changes.
 - `EpisodeBrain.record` (and its HTTP and MCP calls) refuses, with a `ValueError` / `bad_request`, a record of a kind
   an enforced constraint reads whose `mentions` name a neuron that does not exist, and a kind that differs from such a
   kind only in case. Either one used to be stored and veto nothing, so a typo silently turned a constraint off.
+  A mention of a type the reading path rule's paths never end at is refused too (see Fixed).
 - `neurons.mcp.main` takes `prepare`, `prog` and `description` (all optional): `prepare(graph)` runs on a `--brain`
   directory before serving, so a use case can seed its knowledge, constraints and signals for agents without admin
   tools (`python -m examples.waiter_brain.brain_mcp` does).
@@ -112,6 +113,15 @@ on-disk format changes.
   such a rule as enforced and evaluates it. It is now accepted (`against` a non-empty string or list of them), and an
   absent rule with neither `record` nor `against`, or with no `record` and an empty or malformed `against`, is still
   refused. Every rule accepted before stores the same props.
+- `EpisodeBrain.record` refuses a record of a kind that a path rule reads (`path_hits_record`, or `path` with
+  `record`) when a mention's type is not a type the rule's paths end at: the types of the destinations of FACT
+  synapses with each path's last relation, when those destinations are FACT neurons. Such a record used to be stored
+  and veto nothing, so writing down `area:apps` where the rule reads `scope:apps` silently turned the rule off. The
+  check is by type, not by reachability, so an allergen no dish reaches today can still be declared. With no such
+  synapse yet, mentions are accepted as before. 400 `bad_request` over HTTP and MCP.
+- `EpisodeBrain.open_episode` with a string `context.task` that is not an existing FACT neuron is refused before it
+  touches the episode counter, so it writes nothing and uses up no id. Before, it logged the counter and the next open
+  of that kind skipped an id.
 
 ### Not in this release
 - Evaluating the kinds beyond `path`/`absent`, the `on_fail` outcomes, `as_of`, structured verdicts, the learning

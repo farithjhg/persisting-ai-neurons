@@ -1,5 +1,5 @@
 State: IN_PROGRESS
-Step: 2/4 — Base: claude/neurons-in-claude-code-9d8b41@6c10d3c
+Step: 3/4 — Base: claude/neurons-in-claude-code-9d8b41@6c10d3c
 Task: a record that a path constraint reads is refused when it mentions a neuron of a type the constraint's paths never end at, and a refused `open_episode` writes nothing (bug fix in `neurons/episodes.py`).
 Previous task: absent-against-fix, COMPLETE, archived in .harness/archive/absent-against-fix/.
 Why: found by using the brain from Claude Code. See docs/validation/NEURONS_IN_CLAUDE_CODE.md, findings 1 and 2.
@@ -44,4 +44,10 @@ Last verify (step 2):
 Reviewer (step 2): APPROVE - rejections 0/3 - "The fix sits in the engine's `record` guard, the same place as the 0.3.0 existence check. ... Moving the task check cannot change any accepted call's result."
     - Minors applied: destinations count only when they are FACT-layer neurons (as GOAL's Definitions say); the message names every wrong mention, not only the first. After them: dod.sh's 166 unit tests OK, and it stops at the README check as before.
     - Minor left: the helper scans graph.edges once per constrained record with mentions (the same order of cost as `record`'s existing `constraint_record_kinds`). A per-relation index is a later optimisation.
-Next action: step 3, README and CHANGELOG.
+Last verify (step 3): bash .harness/dod.sh -> "DOD PASS" (exit 0).
+    - README: the `record` row states the type rule, and the `open_episode` row says a bad `context["task"]` is refused, writes nothing and uses up no id.
+    - CHANGELOG 0.3.0: two Fixed entries, and the typo-guard Changed entry gains the wrong-type case.
+Reviewer (step 3): APPROVE - rejections 0/3 - "The step 3 doc lines match the code in `neurons/episodes.py`, AC5's docs part is met, and nothing outside GOAL's scope changed."
+    - Minors applied: the README `record` row no longer repeats "When a constraint reads" and says "some such rule" (the union); the CHANGELOG says a *string* `context.task`, and that the destinations must be FACT neurons.
+    - After them, bash .harness/dod.sh -> DOD PASS.
+Next action: step 4, the full suite and the final review.
