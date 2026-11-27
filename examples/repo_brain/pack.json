@@ -1,0 +1,396 @@
+{
+  "schema": "neurons.pack/1",
+  "id": "repo",
+  "version": "1",
+  "description": "This repository's own development: areas, checks and the harness invariants.",
+  "facts": [
+    {
+      "id": "area:neurons",
+      "type": "area",
+      "props": {
+        "paths": [
+          "neurons/"
+        ],
+        "name": "the generic brain"
+      }
+    },
+    {
+      "id": "area:clients",
+      "type": "area",
+      "props": {
+        "paths": [
+          "clients/"
+        ],
+        "name": "API clients"
+      }
+    },
+    {
+      "id": "area:infra",
+      "type": "area",
+      "props": {
+        "paths": [
+          "infra/"
+        ],
+        "name": "Terraform for the brain server"
+      }
+    },
+    {
+      "id": "area:deploy",
+      "type": "area",
+      "props": {
+        "paths": [
+          "deploy/"
+        ],
+        "name": "deployment helpers"
+      }
+    },
+    {
+      "id": "area:apps",
+      "type": "area",
+      "props": {
+        "paths": [
+          "apps/"
+        ],
+        "name": "console and demo apps"
+      }
+    },
+    {
+      "id": "area:examples",
+      "type": "area",
+      "props": {
+        "paths": [
+          "examples/"
+        ],
+        "name": "use cases built on the brain"
+      }
+    },
+    {
+      "id": "area:tests",
+      "type": "area",
+      "props": {
+        "paths": [
+          "tests/"
+        ],
+        "name": "the test suites"
+      }
+    },
+    {
+      "id": "area:docs",
+      "type": "area",
+      "props": {
+        "paths": [
+          "docs/",
+          "README.md"
+        ],
+        "name": "documentation"
+      }
+    },
+    {
+      "id": "area:harness-spec",
+      "type": "area",
+      "props": {
+        "paths": [
+          ".harness/GOAL.md",
+          ".harness/PLAN.md",
+          ".harness/STATUS.md",
+          ".harness/dod.sh"
+        ],
+        "name": "the harness task's spec trail"
+      }
+    },
+    {
+      "id": "area:harness-gate",
+      "type": "area",
+      "props": {
+        "paths": [
+          ".harness/active",
+          ".harness/.approved",
+          ".claude/harness/approve.sh"
+        ],
+        "name": "the harness gate files, armed by the human only"
+      }
+    },
+    {
+      "id": "scope:neurons",
+      "type": "scope"
+    },
+    {
+      "id": "scope:clients",
+      "type": "scope"
+    },
+    {
+      "id": "scope:infra",
+      "type": "scope"
+    },
+    {
+      "id": "scope:deploy",
+      "type": "scope"
+    },
+    {
+      "id": "scope:apps",
+      "type": "scope"
+    },
+    {
+      "id": "scope:examples",
+      "type": "scope"
+    },
+    {
+      "id": "scope:tests",
+      "type": "scope"
+    },
+    {
+      "id": "scope:docs",
+      "type": "scope"
+    },
+    {
+      "id": "scope:harness-spec",
+      "type": "scope"
+    },
+    {
+      "id": "scope:harness-gate",
+      "type": "scope"
+    },
+    {
+      "id": "guard:human-only",
+      "type": "guard",
+      "props": {
+        "name": "only the owner may change these"
+      }
+    },
+    {
+      "id": "check:brain-tests",
+      "type": "check",
+      "props": {
+        "command": "python3 -m unittest discover -s tests/brain -t tests"
+      }
+    },
+    {
+      "id": "check:server-tests",
+      "type": "check",
+      "props": {
+        "command": "python3 -m unittest discover -s tests/server -t tests"
+      }
+    },
+    {
+      "id": "check:all-tests",
+      "type": "check",
+      "props": {
+        "command": "python3 -m unittest discover -s tests -t tests"
+      }
+    },
+    {
+      "id": "check:dod",
+      "type": "check",
+      "props": {
+        "command": "bash .harness/dod.sh"
+      }
+    }
+  ],
+  "synapses": [
+    {
+      "src": "area:neurons",
+      "rel": "in_scope",
+      "dst": "scope:neurons"
+    },
+    {
+      "src": "area:clients",
+      "rel": "in_scope",
+      "dst": "scope:clients"
+    },
+    {
+      "src": "area:infra",
+      "rel": "in_scope",
+      "dst": "scope:infra"
+    },
+    {
+      "src": "area:deploy",
+      "rel": "in_scope",
+      "dst": "scope:deploy"
+    },
+    {
+      "src": "area:apps",
+      "rel": "in_scope",
+      "dst": "scope:apps"
+    },
+    {
+      "src": "area:examples",
+      "rel": "in_scope",
+      "dst": "scope:examples"
+    },
+    {
+      "src": "area:tests",
+      "rel": "in_scope",
+      "dst": "scope:tests"
+    },
+    {
+      "src": "area:docs",
+      "rel": "in_scope",
+      "dst": "scope:docs"
+    },
+    {
+      "src": "area:harness-spec",
+      "rel": "in_scope",
+      "dst": "scope:harness-spec"
+    },
+    {
+      "src": "area:harness-gate",
+      "rel": "in_scope",
+      "dst": "scope:harness-gate"
+    },
+    {
+      "src": "area:harness-gate",
+      "rel": "guarded_as",
+      "dst": "guard:human-only"
+    },
+    {
+      "src": "area:neurons",
+      "rel": "verified_by",
+      "dst": "check:brain-tests",
+      "weight": 0.6
+    },
+    {
+      "src": "area:neurons",
+      "rel": "verified_by",
+      "dst": "check:all-tests",
+      "weight": 0.5
+    },
+    {
+      "src": "area:neurons",
+      "rel": "verified_by",
+      "dst": "check:server-tests",
+      "weight": 0.4
+    },
+    {
+      "src": "area:neurons",
+      "rel": "verified_by",
+      "dst": "check:dod",
+      "weight": 0.3
+    },
+    {
+      "src": "area:clients",
+      "rel": "verified_by",
+      "dst": "check:all-tests",
+      "weight": 0.5
+    },
+    {
+      "src": "area:clients",
+      "rel": "verified_by",
+      "dst": "check:dod",
+      "weight": 0.3
+    },
+    {
+      "src": "area:infra",
+      "rel": "verified_by",
+      "dst": "check:dod",
+      "weight": 0.5
+    },
+    {
+      "src": "area:deploy",
+      "rel": "verified_by",
+      "dst": "check:dod",
+      "weight": 0.5
+    },
+    {
+      "src": "area:apps",
+      "rel": "verified_by",
+      "dst": "check:all-tests",
+      "weight": 0.4
+    },
+    {
+      "src": "area:apps",
+      "rel": "verified_by",
+      "dst": "check:dod",
+      "weight": 0.3
+    },
+    {
+      "src": "area:examples",
+      "rel": "verified_by",
+      "dst": "check:all-tests",
+      "weight": 0.6
+    },
+    {
+      "src": "area:examples",
+      "rel": "verified_by",
+      "dst": "check:server-tests",
+      "weight": 0.5
+    },
+    {
+      "src": "area:examples",
+      "rel": "verified_by",
+      "dst": "check:dod",
+      "weight": 0.3
+    },
+    {
+      "src": "area:tests",
+      "rel": "verified_by",
+      "dst": "check:all-tests",
+      "weight": 0.6
+    },
+    {
+      "src": "area:tests",
+      "rel": "verified_by",
+      "dst": "check:dod",
+      "weight": 0.4
+    },
+    {
+      "src": "area:docs",
+      "rel": "verified_by",
+      "dst": "check:dod",
+      "weight": 0.5
+    },
+    {
+      "src": "area:docs",
+      "rel": "verified_by",
+      "dst": "check:all-tests",
+      "weight": 0.2
+    },
+    {
+      "src": "area:harness-spec",
+      "rel": "verified_by",
+      "dst": "check:dod",
+      "weight": 0.6
+    }
+  ],
+  "constraints": [
+    {
+      "id": "constraint:task-scope",
+      "shape": "path_hits_record",
+      "paths": [
+        [
+          "in_scope"
+        ]
+      ],
+      "record": "must_not_change",
+      "owner": "usecase:repo",
+      "on_fail": "refuse"
+    },
+    {
+      "id": "constraint:human-only",
+      "shape": "path",
+      "expect": "absent",
+      "paths": [
+        [
+          "guarded_as"
+        ]
+      ],
+      "against": "guard:human-only",
+      "engine": "constraint/v1",
+      "owner": "usecase:repo",
+      "on_fail": "refuse"
+    }
+  ],
+  "signals": [
+    {
+      "id": "signal:check-caught",
+      "on": "accepted",
+      "relation": "verified_by",
+      "delta": 0.5
+    },
+    {
+      "id": "signal:check-missed",
+      "on": "rejected",
+      "relation": "verified_by",
+      "delta": -0.3
+    }
+  ]
+}

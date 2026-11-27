@@ -1,84 +1,63 @@
-# Goal: a constrained record can't silently veto nothing, and a refused open writes nothing
+# Goal: a Neurons brain for this repository's own development
 
-An episode record that a path constraint reads is refused when it mentions a neuron of a type that the constraint's
-paths can never end at. A refused `open_episode` writes nothing and uses up no id.
+Claude Code working on this repository gets its own generic Neurons brain over MCP, not the restaurant one. The brain is seeded from a pack of this repository's areas, checks and invariants. Its constraints refuse edits to areas a harness task has put out of scope, and always refuse the human-only gate files. A harness task's episode learns which checks catch problems in which area, from real outcomes. The repository's own development then becomes the first test of the Neurons design on a domain other than the restaurant.
 
-Task type: **bug fix** (two bugs in `neurons/episodes.py`, found by using the brain from Claude Code). Evidence:
-`docs/validation/NEURONS_IN_CLAUDE_CODE.md`, findings 1 and 2.
-
-## The bugs
-
-1. **Wrong-type mention.** `constraint:task-scope` is `path_hits_record`, with paths `[["in_scope"]]` and record
-   `must_not_change`. Its paths end at `scope:` neurons (`area:X -in_scope-> scope:X`).
-   - `record(ep, "must_not_change", mentions=["area:apps"])` is accepted, because `area:apps` exists.
-   - `commit(ep, "area:apps")` then succeeds: the record vetoes nothing.
-   - The 0.3.0 guard in `EpisodeBrain.record` (its comment: "a mention no path can reach would veto nothing,
-     silently") only checks that a mention exists.
-2. **Refused open leaves a trace.** `open_episode(kind, context={"task": "<not a FACT neuron>"})` raises
-   `ValueError`, but before that it writes `episodes:counter`. The log gains an event, and the next open of that kind
-   skips an id: `t:0001` refused, then `t:0002`. The same happens over HTTP (400, then `probe:0002`) and MCP.
-
-## Definitions
-
-- **Reaching rule of a kind K**: an enforced constraint whose `record` is K and which has `paths`. That means a
-  0.2.0 / `path_hits_record` rule, or a `path` rule with `record`. Rules that read K only through an
-  `episode.records[...]` reference in another shape are not reaching rules.
-- **End types of a reaching rule**: the `type`s of FACT neurons that are the destination of a FACT synapse whose
-  relation is the last relation of one of the rule's paths. They are computed from FACT synapses only, never from
-  learned ones.
-- **Expected types of K**: the union of the end types of all of K's reaching rules.
+Context: `docs/PLATFORM.md` (the brain holds no business logic; a domain arrives as a pack), `docs/CONSTRAINT_CONTRACT.md`, `neurons/pack.py`, `neurons/episodes.py`, `neurons/mcp.py` (`main(prepare=...)`), and `examples/waiter_brain/brain_mcp.py`, the existing example of a seeded MCP server.
 
 ## Scope
 
 **May change**
-- `neurons/episodes.py`: `EpisodeBrain.record`, `EpisodeBrain.open_episode`, and new module-level private helpers
-  (names starting with `_`). Nothing else in the file.
-- `neurons/README.md` (the `record` and `open_episode` rows, plus at most one paragraph) and `neurons/CHANGELOG.md`
-  (0.3.0's Fixed or Changed section).
-- New test files `tests/brain/test_record_reach.py` and `tests/server/test_record_reach_api.py`.
-- `.harness/**`, and `docs/validation/**` (this task's evidence).
+- New package `examples/repo_brain/`: `__init__.py`, `pack.json` (neurons.pack/1), `seed.py` (applies the pack to a local brain, idempotent, upgrades on a higher pack version), `mcp.py` (`neurons.mcp.main` with `prepare=seed`), `README.md`.
+- New test file `tests/server/test_repo_brain.py`.
+- `.mcp.json`: add a `repo-brain` server. The existing `neurons` and `neurons-consult` entries stay byte-for-byte the same.
+- `.gitignore`: ignore `brain.lock` under `.neurons/`.
+- `.claude/harness/PROTOCOL.md`: add a "Brain" section saying how a harness task uses the repo brain. All existing lines stay.
+- Docs: `README.md` (a short section next to the existing MCP paragraph), `docs/FUNCTIONAL-DOCUMENTATION.md` (Part 2, a new subsection).
 
 **Must not change**
-- Any other file, including `neurons/server.py`, `neurons/mcp.py` and `docs/CONSTRAINT_CONTRACT.md`. The fix lives in
-  the engine, so HTTP and MCP inherit it through their existing `ValueError` → `bad_request` mapping.
-- Any existing test: no line removed or changed.
-- Constraint evaluation (`violations`, `suggest`, `commit` vetoes) and what a declaration stores.
+- `neurons/` (the generic brain), `clients/`, `infra/`, `deploy/`, `apps/`, and everything under `examples/` except the new `examples/repo_brain/`.
+- Any existing test (no line removed or changed).
+- `.claude/harness/gate.sh`, `approve.sh`, `resume.sh`, `.claude/settings.json`, `.claude/CLAUDE.md`.
 
 ## Non-goals
-- **Exact reachability.** The check is by type. A guest may declare `allergen:sesame` when no dish on today's menu
-  reaches it: the record is valid and must veto a sesame dish added later.
-- Kinds read only by `membership`, `compare`, `count`, `required` or `scope` rules.
-- The other findings in the report: local pack load, consult over MCP, inline-candidate priors, path-to-neuron
-  lookup, and hooks.
+- **Hooks** (`PreToolUse` calling `check`, `SessionStart` briefs). Enforcement in this task goes through `brain_suggest` and `brain_commit`. Hooks come in a later task, once this brain has been used.
+- **A markdown or Obsidian projection** of the brain.
+- **Measuring other agents** (Codex, Gemini CLI, and so on) with and without Neurons.
+- **Committing a trained brain.** No `.neurons/repo-brain/` data is committed in this task. The first data is written when the next harness task uses the brain.
+- **Admin tools for the agent.** The `repo-brain` server runs without `--enable-admin`, so the agent can't redeclare or weaken its own constraints. Only an edit to `pack.json` can.
+- Any change to `neurons/`. If the pack can't be expressed with the current engine, the task is BLOCKED, not patched in the core.
+
+## The pack (fixed by this task)
+- **Areas**, FACT type `area`, each with a `paths` prop listing repo-relative paths that exist: `area:neurons`, `area:clients`, `area:infra`, `area:deploy`, `area:apps`, `area:examples`, `area:tests`, `area:docs`, `area:harness-spec` (`.harness/GOAL.md`, `PLAN.md`, `STATUS.md`, `dod.sh`) and `area:harness-gate` (`.harness/active`, `.harness/.approved`, `.claude/harness/approve.sh`).
+- **Scopes**: one `scope:<name>` per area, with `area:<name> -in_scope-> scope:<name>`.
+- **Guard**: `guard:human-only`, with `area:harness-gate -guarded_as-> guard:human-only`.
+- **Checks**, FACT type `check`, each with a `command` prop: at least `check:brain-tests` (`python3 -m unittest discover -s tests/brain -t tests`), `check:all-tests` (`python3 -m unittest discover -s tests -t tests`) and `check:dod` (`bash .harness/dod.sh`). FACT `area -verified_by-> check` synapses with priors.
+- **Constraints** (owner `usecase:repo`, `on_fail: refuse`):
+  - `constraint:task-scope`: `path_hits_record`, paths `[["in_scope"]]`, record kind `must_not_change`.
+  - `constraint:human-only`: shape `path`, `expect: absent`, paths `[["guarded_as"]]`, `against: "guard:human-only"`. No record is needed, so it holds in every episode.
+- **Signals** on relation `verified_by`: `signal:check-caught` (on `accepted`, +0.5) and `signal:check-missed` (on `rejected`, −0.3).
 
 ## Acceptance criteria
-
-1. **AC1 — Wrong type refused.**
-   - A record of kind K mentioning an existing neuron whose type is not among K's expected types raises
-     `ValueError`, when the expected types are non-empty.
-   - The message names K, the mention, the mention's type and the expected types.
-   - It writes nothing: `graph.seq` is unchanged and the episode has no new record.
-   - The same call is 400 `bad_request` over HTTP and `bad_request` over MCP.
-2. **AC2 — Right type still works.**
-   - A mention whose type is expected is accepted and vetoes as before (`scope:apps` vetoes `area:apps`).
-   - A mention of an expected type that no path reaches today is accepted, because the check is by type, not by
-     reachability. Example: `allergen:sesame`, when no dish reaches it.
-   - With two reaching rules for K, a mention matching either rule's end types is accepted.
-3. **AC3 — Nothing to judge by.**
-   - When K's expected types are empty (no FACT synapse with a last relation yet), mentions are accepted as today.
-   - Kinds with no reaching rule are unchanged: a kind no constraint reads, and a kind read only through a reference
-     by a non-path shape.
-   - The existence check and the case check are unchanged.
-4. **AC4 — A refused open writes nothing.**
-   - `open_episode` with a `context.task` that is not an existing FACT neuron raises `ValueError` with `graph.seq`
-     unchanged.
-   - The next successful open of that kind gets the id it would have got with no refused call (`t:0001`).
-   - Over HTTP: 400, and the next `POST /episodes` returns `<kind>:0001`.
-   - A valid `context.task` behaves as before.
-5. **AC5 — Docs and tests.**
-   - `neurons/README.md` (the `record` row or its paragraph) and `neurons/CHANGELOG.md` state both rules.
-   - `tests/brain/test_record_reach.py` has at least 8 tests and `tests/server/test_record_reach_api.py` at least 3.
-     They cover AC1 to AC4, and they fail on Base where the behaviour is new.
-   - `bash .harness/dod.sh` passes, and the full suite passes under the repository venv.
-6. **AC6 — Scope.** Only the files under "May change" differ from Base. Inside `neurons/episodes.py`, only
-   `EpisodeBrain.record`, `EpisodeBrain.open_episode` and new `_` helpers differ.
+1. **AC1 — Valid pack.** `python3 -m neurons.pack check examples/repo_brain/pack.json` exits 0. The pack declares everything in "The pack" above, and every area's `paths` entry exists in the repository, except `.harness/active` and `.harness/.approved`, which are runtime files.
+2. **AC2 — Seeded on open, idempotent.** `python3 -m examples.repo_brain.mcp --brain DIR` on an empty directory seeds the pack. `brain_status` lists both constraints as `enforced: true` and both signals. Opening the same directory again appends no event to `events.jsonl`. A brain seeded with a lower pack `version` is upgraded on open. No admin tool is listed without `--enable-admin`.
+3. **AC3 — Enforcement over MCP stdio.**
+   - In a new episode with no records, `brain_commit` of `area:harness-gate` returns error code `vetoed`.
+   - After `brain_record` of kind `must_not_change` mentioning `scope:neurons`, `brain_commit` of `area:neurons` returns `vetoed`, and `brain_suggest` over areas lists `area:neurons` under `vetoed`.
+   - `brain_commit` of `area:docs` succeeds.
+   - A `must_not_change` record mentioning a neuron that does not exist is refused (`bad_request`), so a typo can't silently disable the scope guard.
+4. **AC4 — Learning from outcomes, across a restart.**
+   - `brain_suggest` with need `checks`, `for` `area:neurons` and the area's checks as candidates ranks them.
+   - Settling the suggestion `accepted` and closing the episode creates a LEARNED `area:neurons -verified_by-> <check>` synapse with evidence from that episode.
+   - After the process exits, a new process on the same directory still has the learned synapse, and a later `brain_suggest` for `area:neurons` ranks that check first.
+   - Closing the same episode again with the same outcome changes nothing.
+5. **AC5 — Wired into the repository.**
+   - `.mcp.json` has a `repo-brain` server running `-m examples.repo_brain.mcp --brain ./.neurons/repo-brain`, without `--enable-admin`. The `neurons` and `neurons-consult` entries are unchanged.
+   - `.gitignore` ignores `.neurons/**/brain.lock`.
+   - `.claude/harness/PROTOCOL.md` has a "Brain" section covering:
+     - one episode per task, of kind `harness_task`;
+     - GOAL's must-not-change areas recorded as `must_not_change`;
+     - `brain_commit` of each area before editing it;
+     - check suggestions settled by the rule in Decision 3;
+     - closing at COMPLETE or BLOCKED.
+   - `examples/repo_brain/README.md`, `README.md` and `docs/FUNCTIONAL-DOCUMENTATION.md` describe the repo brain and its limits (no hooks yet, so it advises unless the agent calls `brain_commit`).
+6. **AC6 — Scope.** Nothing under "Must not change" changes. The new test module has at least 12 tests, and it passes together with `server.test_mcp_waiter` and `server.test_mcp`.

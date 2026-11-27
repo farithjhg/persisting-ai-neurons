@@ -1,71 +1,40 @@
-# Plan: a constrained record can't silently veto nothing, and a refused open writes nothing
+# Plan: a Neurons brain for this repository's own development
 
-Base: `claude/neurons-in-claude-code-9d8b41@6c10d3c` (origin/main, including PR #13). Task type: bug fix. Every step
-ends with `git add -A` and the reviewer subagent. A step is committed only after the reviewer's APPROVE.
+1. **Tests first.**
+   - What: write `tests/server/test_repo_brain.py`, covering AC1–AC5, with at least 12 tests.
+     - In-process tests use `LocalBackend` and `McpServer`, as `test_mcp_waiter.py` does.
+     - One test class drives the real `python -m examples.repo_brain.mcp` over stdio, across a restart.
+     - One test checks `.mcp.json`, `.gitignore` and the PROTOCOL "Brain" section.
+   - Files: `tests/server/test_repo_brain.py`.
+   - Verify: `PYTHONPATH=.:tests python3 -m unittest server.test_repo_brain` fails with `ModuleNotFoundError: examples.repo_brain`. Reviewer checks that each AC has a test and that no assertion contradicts GOAL.
 
-## Step 1 — Repro tests, red on Base
-- **What:**
-  - `tests/brain/test_record_reach.py`, with fixtures built in the test.
-    - A repo-like graph: `area:*` `-in_scope->` `scope:*`, and `constraint:task-scope` (`path_hits_record`,
-      `must_not_change`).
-    - A café graph: a dish `contains` an ingredient that `has_allergen` `allergen:dairy`, plus an unused
-      `allergen:sesame`.
-  - `RecordReachTest` covers AC1, AC2 and AC3:
-    - the wrong type is refused and writes nothing, and the message names the kind, the mention, its type and the
-      expected types;
-    - the right type vetoes;
-    - an expected type that nothing reaches yet is accepted;
-    - two reaching rules give the union of their end types;
-    - a kind whose expected types are empty, an unread kind, and a kind read only by reference are each accepted;
-    - an unknown mention and the case check still refuse.
-  - `OpenRefusalTest` covers AC4: a refused open leaves `graph.seq` and the next id alone, and a valid `task`
-    still works.
-  - `tests/server/test_record_reach_api.py`:
-    - HTTP: a wrong-type record is 400 `bad_request` and writes nothing, and a refused open uses up no id.
-    - MCP: `brain_record` with a wrong-type mention gives `bad_request`.
-    - HTTP is built on `tests/server/support.py` (`Running`). MCP uses the in-process
-      `McpServer(LocalBackend(graph))` and `handle_message` pattern of `tests/server/test_mcp.py`.
-- **Files:** the two new test files.
-- **Verify:**
-  - `PYTHONPATH=.:tests .venv/bin/python -m unittest brain.test_record_reach server.test_record_reach_api` fails on
-    Base, and only the new-behaviour tests fail.
-  - The tests that pin today's behaviour (AC2 right type, AC3) pass on Base.
-  - Paste the counts into STATUS.md.
+2. **The pack.**
+   - What: write `examples/repo_brain/pack.json` exactly as "The pack" in GOAL describes, and add `examples/repo_brain/__init__.py`.
+   - Files: `examples/repo_brain/pack.json`, `examples/repo_brain/__init__.py`.
+   - Verify: `python3 -m neurons.pack check examples/repo_brain/pack.json` exits 0, and the AC1 tests pass. This confirms that `against` on a `path`/`absent` constraint passes the pack's validation with no change to `neurons/`. If it doesn't, the task is BLOCKED.
 
-## Step 2 — The fix in `neurons/episodes.py`
-- **What:**
-  - Add a private helper `_expected_mention_types(graph, kind)`, which returns K's expected types (GOAL,
-    Definitions).
-    - It goes over `_enforced(graph)`: rules whose `record == kind` and that have `paths`.
-    - It takes the last relation of each path, and collects the types of the destinations of FACT synapses with
-      that relation (FACT layer only).
-  - In `EpisodeBrain.record`, after the existence check, refuse the mentions whose type is not expected, when the
-    expected set is non-empty.
-  - In `EpisodeBrain.open_episode`, move the `context.task` check before the counter is read or written. The id
-    logic itself stays the same.
-- **Files:** `neurons/episodes.py`.
-- **Verify:**
-  - Step 1's tests pass.
-  - `PYTHONPATH=.:tests .venv/bin/python -m unittest brain.test_episodes brain.test_constraint_form server.test_mcp
-    server.test_mcp_waiter server.test_admin_rules` passes.
-  - Before committing, run the full suite in the background:
-    `PYTHONPATH=.:tests .venv/bin/python -m unittest discover -s tests -t tests`. Plan phase: a type-based sketch
-    of this fix already passed all 1093 tests, in a throwaway worktree.
+3. **Seed and MCP entry point.**
+   - What: `seed.py` applies the pack to a local graph:
+     - facts and synapses, then constraints through `declare_constraint`, then signals through `declare_signal`;
+     - it records the pack's version on a `pack:repo` manifest neuron, does nothing when the versions match, and redeclares on a higher version;
+     - it validates with `neurons.pack.validate` first.
+     `mcp.py` calls `neurons.mcp.main(argv, prepare=seed, prog=...)`.
+   - Files: `examples/repo_brain/seed.py`, `examples/repo_brain/mcp.py`.
+   - Verify: the AC2, AC3 and AC4 tests pass, and `server.test_mcp_waiter` and `server.test_mcp` still pass.
 
-## Step 3 — Docs
-- **What:**
-  - `neurons/README.md`: add the type rule to the `record` row, and to the `open_episode` row that a refused open
-    writes nothing.
-  - `neurons/CHANGELOG.md` 0.3.0: a Fixed entry for each bug. The Changed entry for the 0.3.0 typo guard gains
-    the wrong-type case.
-- **Files:** `neurons/README.md`, `neurons/CHANGELOG.md`.
-- **Verify:** `bash .harness/dod.sh` → DOD PASS.
+4. **Wire it into the repository.**
+   - What:
+     - add the `repo-brain` entry to `.mcp.json`;
+     - add `.neurons/**/brain.lock` to `.gitignore`;
+     - append the "Brain" section to `.claude/harness/PROTOCOL.md`.
+   - Files: `.mcp.json`, `.gitignore`, `.claude/harness/PROTOCOL.md`.
+   - Verify: the AC5 wiring tests pass, and `git diff` on `PROTOCOL.md` shows only added lines.
 
-## Step 4 — Final review
-- **What:**
-  - Run the full suite under the venv (in the background).
-  - The reviewer checks the full diff against Base: every AC has a test that was seen failing first (or pins
-    today's behaviour), the fix is at the root cause, and nothing is weakened.
-- **Verify:**
-  - `bash .harness/dod.sh` → DOD PASS.
-  - The reviewer's verdict APPROVE, quoted in STATUS.md.
+5. **Docs.**
+   - What: write `examples/repo_brain/README.md` covering what the brain holds, how to extend the pack, the limits, and the outcome rule for check suggestions. Add a short section to `README.md` and a Part 2 subsection to `docs/FUNCTIONAL-DOCUMENTATION.md`.
+   - Files: `examples/repo_brain/README.md`, `README.md`, `docs/FUNCTIONAL-DOCUMENTATION.md`.
+   - Verify: `bash .harness/dod.sh` is green. Reviewer checks the docs against the code: every tool name and record kind they cite exists, and the limits are stated.
+
+6. **Final review.**
+   - What: reviewer on the full diff against Base.
+   - Verify: `bash .harness/dod.sh` is green and the verdict is APPROVE.

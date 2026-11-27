@@ -41,3 +41,32 @@ Project CLAUDE.md still governs stack and conventions.
     Last verify (step N): …
     Reviewer (step N): APPROVE | REJECT — rejections n/3 — …
     Next action: …
+
+## Brain
+The `repo-brain` MCP server (`.mcp.json`, `examples/repo_brain/`) is this repository's own Neurons brain: the areas,
+checks and harness invariants of `examples/repo_brain/pack.json`, with no admin tools. When it is connected, a
+harness task uses it like this:
+- Episode. At the start of Phase 2, call `brain_open_episode` with kind `harness_task` and write its id in
+  STATUS.md as `Brain episode: harness_task:NNNN`, so a resumed session keeps using it. A closed episode takes no
+  more writes: when a BLOCKED task is resumed, open a new `harness_task` episode and write the new id.
+- Scope. For each area that GOAL's "Must not change" puts wholly out of scope, call `brain_record` with kind
+  `must_not_change` and mentions `["scope:<area>"]`. Don't record an area GOAL excludes only in part (for example
+  "examples/ except the new package"): an area is the brain's smallest unit, and recording it would veto the task's
+  own files. A refused mention (`bad_request`) is a typo: fix it, never drop it.
+- Commit. Before editing files in an area, call `brain_commit` with item `area:<name>`. `vetoed` means don't edit
+  it: the area is out of scope, or it is `area:harness-gate`, which only the human changes. Set BLOCKED if the task
+  needs it.
+- Checks. Before a step's verify, call `brain_suggest` with need `checks`, `for` the step's area, and that area's
+  checks as candidates, each with its FACT `verified_by` weight as `prior` (or pass `query` with select
+  `candidates`). Without priors a new brain ranks every check 0. Run the winner along with the step's own verify.
+- Settle. An episode holds one pending suggestion. The next `brain_suggest`, `brain_advance_episode` or
+  `brain_close_episode` lapses it, and a lapsed suggestion can't be settled. So settle it with `brain_settle` as soon
+  as its step's verify and review are known, before suggesting again, by what happened in that step:
+  - `accepted`: the suggested check ran in that step and was red at least once, so it caught something (a
+    verify-first failure or a regression);
+  - `rejected`: the reviewer REJECTed that step for a defect in that area while the check was green;
+  - `lapsed`: anything else, which teaches nothing.
+  A check that goes red in a later step counts toward that later step's suggestion.
+- Close. At COMPLETE or BLOCKED, call `brain_close_episode` (outcome `complete` or `blocked`; the name is a label,
+  and with this pack's signals only the settled suggestions teach). Closing turns them into learned `verified_by` weights.
+The brain advises. Nothing stops an edit made without `brain_commit` until a `PreToolUse` hook exists.
