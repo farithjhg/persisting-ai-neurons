@@ -5,25 +5,43 @@ This is a Neurons brain for developing this repository. Claude Code gets it over
 Neurons outside the restaurant: the brain holds no business logic, and the domain arrives as `pack.json`.
 
 ```bash
-python3 -m examples.repo_brain.mcp --brain ./.neurons/repo-brain
+python3 -m examples.repo_brain.mcp                      # the shared brain, opened per tool call
+python3 -m examples.repo_brain.mcp --brain DIR [--shared]
 ```
+
+**One brain for the repository.** Without `--brain` the server uses `<git common dir>/neurons/repo-brain` (for the
+main checkout, `.git/neurons/repo-brain`): the Git directory every worktree shares, so every worktree and every session
+uses and teaches the same brain, it is never committed, and it outlives any worktree. `NEURONS_REPO_BRAIN` moves it.
+It offers 9 tools, not all 20: the episode tools a coding agent fires (`--tools` in `mcp.py`; an audit of the journal
+found the trust and knowledge tools, and list/advance/withdraw, never fired here). Each description says when to fire
+it, and the repo adds notes: the hook already opens, commits and closes; settle through the check runner. Hygiene
+(`python3 -m neurons.maintain hygiene`) reports a tool offered in 10 sessions and never called as a pruning candidate.
+It runs with `--shared`: the brain is opened for each tool call and closed after it, so the lock is held for one call,
+not a whole session, and several sessions (and the edit hook) use it at once; a call waits up to 5 s for another's,
+then answers `busy`. A shared brain compacts itself once its log passes 5000 events.
 
 | File | What it is |
 |---|---|
 | `pack.json` | The pack (`neurons.pack/1`, id `repo`): areas, scopes, the guard, checks, two constraints, two signals |
 | `seed.py` | `seed(graph)`: validates the pack and declares it in a local brain; idempotent; upgrades and prunes |
-| `mcp.py` | `neurons.mcp.main(prepare=seed)`: seeds `--brain` on open, then serves it over stdio |
+| `mcp.py` | `neurons.mcp.main(prepare=seed)`: seeds the brain on open, then serves it over stdio |
+| `location.py` | `shared_brain()`: where the repository's one brain lives |
+| `hook.py` | Claude Code hooks: every file edit and shell command goes through the brain (see "The edit hook") |
+| `checks.py` | runs a check and settles its suggestion honestly, judged against a clean checkout of `HEAD` |
+| `doctor.py` | `python3 -m examples.repo_brain.doctor`: every setup check, with the fix for each failure |
 
 ## What the brain holds
 
-- **Areas**: FACT `area:<name>` neurons with a `paths` prop. They are `area:neurons`, `area:clients`,
+- **Areas**: FACT `area:<name>` neurons with a `paths` prop. They are `area:neurons`, `area:neurons-store`
+  (`store.py`, `maintain.py`, `graph.py`), `area:neurons-api` (`server.py`, `mcp.py`), `area:clients`,
   `area:infra`, `area:deploy`, `area:apps`, `area:examples`, `area:tests`, `area:docs`, `area:harness-spec` (GOAL,
   PLAN, STATUS, dod.sh) and `area:harness-gate` (`.harness/active`, `.harness/.approved`,
   `.claude/harness/approve.sh`).
 - **Scopes**: one `scope:<name>` per area, linked by `area:<name> -in_scope-> scope:<name>`.
 - **Guard**: `guard:human-only`, linked from `area:harness-gate` by `guarded_as`.
 - **Checks**: FACT `check:<name>` neurons with a `command` prop (`check:brain-tests`, `check:server-tests`,
-  `check:all-tests`, `check:dod`), and FACT `area -verified_by-> check` synapses whose weights are the priors.
+  `check:all-tests`, `check:dod`, and `check:console-tests` for the Brain Console's `npm test`, the leading prior for
+  `area:apps`), and FACT `area -verified_by-> check` synapses whose weights are the priors.
 - **`constraint:task-scope`** (`path_hits_record`, paths `[["in_scope"]]`, record `must_not_change`, refuse).
   Inside an episode, a `must_not_change` record mentioning `scope:neurons` makes `brain_commit` of `area:neurons`
   return `vetoed`, and `brain_suggest` lists it under `vetoed`. Mentions must be `scope:` neurons that exist. A typo
@@ -37,6 +55,48 @@ python3 -m examples.repo_brain.mcp --brain ./.neurons/repo-brain
   FACT priors are never changed.
 
 The constraint evaluator follows FACT synapses only, so nothing learned can lift a veto.
+
+## The edit hook
+
+`.claude/settings.json` runs `hook.py` around Claude Code's edit tools (Edit, Write, MultiEdit, NotebookEdit), so the
+brain no longer depends on the agent remembering the ceremony:
+
+- **Before an edit** (`pre`, a `PreToolUse` hook) the file is mapped to its most specific area (`neurons/mcp.py` is `area:neurons-api`, not
+  `area:neurons`). The first edit of a session opens one episode for it (kind `session`, context `{"session": <id>}`),
+  and each area is committed there once. A vetoed commit blocks the edit with the brain's reason: the harness gate
+  files always, and any area a `must_not_change` record in the episode names. A file in no area passes untouched.
+- **After the first edit** (`post`, `PostToolUse`) the agent is told its episode id once, so it can record `must_not_change` areas,
+  and the brain's ranking of the checks for that edit's area (pack priors plus what was learned, through
+  `brain_suggest`), with the exact check-runner command for the winner, so the suggestion can settle from a real run.
+- **After a shell command** (`bash`, `PostToolUse` on Bash) `git status` is compared with what the hook saw last (at
+  session start, `start`, or the previous command): the areas of files the command changed are committed, and a change
+  in a vetoed area is reported to the agent to revert. The command has run, so this catches rather than prevents.
+- **At session end** (`end`, `SessionEnd`) the episode is closed with outcome `ended`: settled suggestions teach, a pending one
+  lapses.
+- The hook never blocks an edit on its own failure (no Git, the brain busy for 5 s): it says so on stderr and lets the
+  edit through. Its calls go through the MCP server code and the brain's journal, so they show in the Interactions view.
+- What is left to the agent: `brain_record` the areas that must not change, and run the suggested check through the
+  check runner (below), which settles it.
+- With `NEURONS_HOOK_TRACE=<file>` every hook run appends one line (mode, session, exit status, brain calls): the A/B
+  evaluation (`evals/ab/run.py`) uses it to prove the hooks fired. The hook's journal lines carry `"source": "hook"` and
+  the check runner's `"source": "checks"`, so the agent's own MCP calls can be told apart.
+
+## Learning honestly: the check runner
+
+```bash
+python3 -m examples.repo_brain.checks run --check check:server-tests --suggestion <the brain_suggest id>
+```
+
+A failure counts only if the test passes on `HEAD`: the runner runs the same check once on a clean checkout of `HEAD`
+(a temporary `git worktree`; never the working tree or the stash) and caches that per commit. So a test that is broken
+on `HEAD` already (here, `server.test_demo` without `dotenv`) never teaches anything. The suggestion is settled from the
+runs alone: `accepted` when the suggested check caught a new failure; `rejected` when it ran clean and another check
+then caught one in the same episode (it missed what a broader check found); otherwise it lapses.
+
+The second rule is what makes learning work. `python3 -m evals.learning` runs the real brain on a simulated stream of
+tasks whose priors are wrong for some areas: told only about catches, the brain never moves off its priors (44.9% of
+defects caught, the same as the priors); told about misses too, it gets close to the best check (72.0% when every miss
+is reported, against an oracle's 75.0%); with the runner's cross-check and no reviewer, 55.5%.
 
 ## How a harness task uses it
 
@@ -60,6 +120,10 @@ itself. Each suggestion is judged by its own step:
 - `rejected`: the reviewer REJECTed that step for a defect in that area while the check was green, so it missed it;
 - `lapsed`: anything else, which teaches nothing.
 
+## Watching it
+
+Every tool call, the hook's included, is journaled to `interactions.jsonl` in the brain's directory (`--journal <path>` moves it, `--no-journal` turns it off). Run `npm --prefix apps/console start` and open **Interactions** to follow a session live: each episode's records, commits (a vetoed one with its constraint and reason), ranked check suggestions, settles and what the close learned, plus the current learned `verified_by` weights. No server or token is needed. The whole `.neurons/` directory is ignored by Git.
+
 ## Extending the pack
 
 Edit `pack.json`, run `python3 -m neurons.pack check examples/repo_brain/pack.json`, and bump `version`
@@ -71,8 +135,9 @@ edit to `pack.json`, which a human reviews, changes them.
 
 ## Limits
 
-- **Advisory only.** There is no `PreToolUse` hook yet. An agent that edits a file without calling
-  `brain_commit` is not stopped. The brain vetoes what it is asked about.
+- **A shell command is caught, not prevented.** A change made through Bash is seen after the command ran and reported
+  to revert; the edit tools are stopped before. The project's MCP servers also need approving once in Claude Code
+  before the agent gets the brain's tools; the hooks work without that (`doctor` says which is missing).
 - **Not every guarded file is an area.** `.mcp.json`, `.gitignore`, `.claude/harness/PROTOCOL.md`, `gate.sh`,
   `resume.sh`, `.claude/settings.json` and `.claude/CLAUDE.md` belong to no area, so they can't be committed to or
   guarded through the brain. Nor do the top-level scripts, Dockerfiles, `pyproject.toml`, `requirements.txt`,
@@ -87,12 +152,12 @@ edit to `pack.json`, which a human reviews, changes them.
   - Dropping a check fact also drops what was learned about it.
   - Dropping `guard:human-only` while `constraint:human-only` still names it would silently unguard the gate.
   - `1` and `1.0` are the same version but different text, so switching between them redeclares once.
-- **No brain data is committed.** Only `.neurons/**/brain.lock` is ignored. Once a brain exists, its
-  `events.jsonl` and `snapshot.json` show as untracked and are left out of commits on purpose (don't `git add -A`
-  them). Whether to track `events.jsonl` and
-  `snapshot.json` is left to the first task that uses the brain. A cloud container's brain is lost with the
-  container unless they are committed.
-- **One process per brain.** A second session on the same `--brain` directory fails to start its server.
+- **No brain data is committed.** The shared brain lives inside the Git directory, and a `--brain` under `.neurons/`
+  is ignored. A cloud container's brain is lost with the container.
+- **A session's areas are coarse.** An episode commits whole areas; `area:neurons` still covers the rest of
+  `neurons/`.
+- **Without `--shared`** a server holds its brain for its whole life, and a second session on the same directory fails
+  to start.
 - **`python3`.** The `.mcp.json` entry runs `python3`. Where only `python` exists (some Windows installs), change
   the command locally.
 

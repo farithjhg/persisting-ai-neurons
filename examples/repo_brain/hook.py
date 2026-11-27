@@ -1,0 +1,345 @@
+"""Claude Code hooks that put every file edit through the repo brain, so an agent no longer has to remember to:
+
+    python3 -m examples.repo_brain.hook pre     PreToolUse  (Edit|Write|MultiEdit|NotebookEdit)
+    python3 -m examples.repo_brain.hook post    PostToolUse (same tools): tells the agent its episode, once
+    python3 -m examples.repo_brain.hook end     SessionEnd: closes the session's episode
+    python3 -m examples.repo_brain.hook start   SessionStart: notes which files are already changed
+    python3 -m examples.repo_brain.hook bash    PostToolUse (Bash): catches files a shell command changed
+
+``pre`` maps the edited file to its most specific area (``pack.json`` paths; a file in no area passes untouched),
+opens one episode per Claude Code session on the first edit (kind ``session``, context ``{"session": <id>}``),
+and commits the area there unless it already is. A vetoed commit blocks the edit (exit 2, the brain's reason on
+stderr, which Claude Code shows the agent); ``constraint:human-only`` makes that true of the harness gate files in
+every session. Anything else that goes wrong (no Git, the brain busy for 5 s, a bad input) never blocks an edit: the
+hook says so on stderr and lets it through.
+
+A shell command (``sed``, a script, ``git checkout``) can change files the edit tools never see. After each Bash call
+``bash`` compares ``git status`` with what it saw last (at session start, or the previous Bash call): every file the
+command changed is committed to its area like an edit, and a changed file in a vetoed area is reported to the agent
+(exit 2) with the brain's reason, to revert. The command has already run, so this catches rather than prevents.
+
+Every brain call goes through the MCP server code with the brain's journal, so the hook's opens, commits and vetoes
+show in the Brain Console's Interactions view like the agent's own. A small per-session state file in
+``<brain>/sessions/`` remembers the episode and its committed areas, so an edit to an area already committed costs
+no brain call.
+"""
+
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+from neurons.mcp import Journal, McpServer, SharedBackend
+
+from .location import shared_brain
+from .seed import load_pack, seed
+
+TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
+SESSION_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
+KIND = "session"
+WAIT = 5.0  # seconds an edit waits for another session's brain call before it passes unchecked
+
+
+def area_for(path, pack):
+    """The most specific area whose ``paths`` cover ``path`` (relative, '/'-separated), or None. A path ending in '/'
+    covers everything under it; any other names one file."""
+    best, length = None, -1
+    for fact in pack["facts"]:
+        if fact["type"] != "area":
+            continue
+        for p in fact.get("props", {}).get("paths", []):
+            covered = path.startswith(p) if p.endswith("/") else path == p
+            if covered and len(p) > length:
+                best, length = fact["id"], len(p)
+    return best
+
+
+class Brain:
+    """The repo brain as the hook sees it: MCP tool calls on the shared brain, journaled with ``"source": "hook"``."""
+
+    total = 0  # brain calls made in this process, for the trace
+
+    def __init__(self, directory, source="hook"):
+        self.directory = directory
+        self.server = McpServer(SharedBackend(directory, "repo-brain", prepare=seed, wait=WAIT),
+                                journal=Journal(os.path.join(directory, "interactions.jsonl"), source=source))
+        self.calls = 0
+
+    def call(self, tool, arguments):
+        """(ok, result or error) of one tool call."""
+        self.calls += 1
+        Brain.total += 1
+        reply = self.server.handle_message({"jsonrpc": "2.0", "id": self.calls, "method": "tools/call",
+                                            "params": {"name": tool, "arguments": arguments}})["result"]
+        return not reply.get("isError"), reply.get("structuredContent") or {}
+
+
+class State:
+    """``<brain>/sessions/<session>.json``: the session's episode, its committed areas, whether the agent was told."""
+
+    def __init__(self, directory, session):
+        self.path = os.path.join(directory, "sessions", f"{session}.json")
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                self.data = json.load(f)
+        except (OSError, ValueError):
+            self.data = {}
+
+    def save(self):
+        os.makedirs(os.path.dirname(self.path), mode=0o700, exist_ok=True)
+        tmp = self.path + ".tmp"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(self.data, f)
+        os.replace(tmp, self.path)
+
+    def remove(self):
+        try:
+            os.remove(self.path)
+        except OSError:
+            pass
+
+
+def _episode(brain, state, session):
+    """The session's open episode: the remembered one, an open one with this session's context, or a new one."""
+    if state.data.get("episode"):
+        return state.data["episode"]
+    ok, found = brain.call("brain_list_episodes", {"status": "open", "kind": KIND, "props": {"session": session}})
+    episodes = found.get("episodes", []) if ok else []
+    if episodes:
+        episode = episodes[-1]["id"]
+        state.data.update(episode=episode, areas=sorted({c["item"] for c in episodes[-1].get("commitments", [])
+                                                         if c.get("status") == "committed"}))
+        return episode
+    ok, opened = brain.call("brain_open_episode", {"kind": KIND, "context": {"session": session}})
+    if not ok:
+        raise RuntimeError(f"could not open an episode: {opened.get('error', opened)}")
+    state.data.update(episode=opened["id"], areas=[], told=False)
+    return opened["id"]
+
+
+def pre(event, root, directory):
+    """Exit status and stderr text for a PreToolUse event."""
+    tool, session = event.get("tool_name"), event.get("session_id", "")
+    args = event.get("tool_input") or {}
+    target = args.get("file_path") or args.get("notebook_path")
+    if tool not in TOOLS or not target or not SESSION_ID.fullmatch(session):
+        return 0, ""
+    path = os.path.relpath(os.path.realpath(os.path.join(root, target)), os.path.realpath(root))
+    if path.startswith(".." + os.sep) or path == "..":
+        return 0, ""  # outside the repository
+    area = area_for(path.replace(os.sep, "/"), load_pack())
+    if area is None:
+        return 0, ""
+    state = State(directory, session)
+    if area in state.data.get("areas", []):
+        return 0, ""
+    episode, reason = _commit(Brain(directory), state, session, area)
+    state.save()
+    if reason is None:
+        return 0, ""
+    return 2, (f"Repo brain: {path} is in {area}, which is vetoed in episode {episode}: {reason}. Leave it "
+               f"unchanged, or ask the user.")
+
+
+def _commit(brain, state, session, area):
+    """Commit ``area`` in the session's episode: (episode, None), or (episode, the veto's reason)."""
+    result = {}
+    for _ in range(2):  # a remembered episode closed since (by the agent, or a SessionEnd) is replaced once
+        episode = _episode(brain, state, session)
+        ok, result = brain.call("brain_commit", {"episode": episode, "item": area})
+        if ok:
+            state.data["areas"] = sorted(set(state.data.get("areas", [])) | {area})
+            return episode, None
+        if result.get("code") == "vetoed":
+            return episode, result.get("reason", "")
+        if result.get("code") != "episode_closed":
+            break
+        state.data = {k: v for k, v in state.data.items() if k == "seen"}
+    raise RuntimeError(f"brain_commit of {area}: {result.get('code')}: {result.get('error', '')}")
+
+
+def changed_files(root):
+    """{path: signature} of every file Git reports as changed or untracked (not ignored), signature = size and mtime,
+    or None for a deleted file."""
+    out = subprocess.run(["git", "status", "--porcelain=v1", "-z", "--untracked-files=all"], cwd=root,
+                         capture_output=True, check=True, timeout=30).stdout.decode("utf-8", "surrogateescape")
+    entries, files = out.split("\0"), {}
+    i = 0
+    while i < len(entries):
+        entry = entries[i]
+        i += 1
+        if len(entry) < 4:
+            continue
+        status, path = entry[:2], entry[3:]
+        if "R" in status or "C" in status:
+            i += 1  # the rename's source follows
+        try:
+            st = os.stat(os.path.join(root, path))
+            files[path] = [st.st_size, st.st_mtime_ns]
+        except OSError:
+            files[path] = None
+    return files
+
+
+def start(event, root, directory):
+    session = event.get("session_id", "")
+    if not SESSION_ID.fullmatch(session):
+        return
+    state = State(directory, session)
+    state.data["seen"] = changed_files(root)
+    state.save()
+
+
+def bash(event, root, directory):
+    """Exit status and text for a PostToolUse Bash event: the areas of files the command changed are committed; a
+    file in a vetoed area is reported to revert."""
+    session = event.get("session_id", "")
+    if not SESSION_ID.fullmatch(session):
+        return 0, ""
+    state = State(directory, session)
+    before, now = state.data.get("seen"), changed_files(root)
+    state.data["seen"] = now
+    if before is None:  # nothing to compare with yet: from now on there is
+        state.save()
+        return 0, ""
+    pack, touched = load_pack(), {}
+    for path, signature in now.items():
+        if before.get(path) != signature:
+            area = area_for(path, pack)
+            if area is not None and area not in state.data.get("areas", []):
+                touched.setdefault(area, []).append(path)
+    if not touched:
+        state.save()
+        return 0, ""
+    brain, vetoed = Brain(directory), []
+    for area, paths in sorted(touched.items()):
+        episode, reason = _commit(brain, state, session, area)
+        if reason is not None:
+            vetoed.append(f"{', '.join(sorted(paths))} ({area}): {reason}")
+    state.save()
+    if not vetoed:
+        return 0, ""
+    return 2, ("Repo brain: that command changed files in vetoed areas. Revert them (git checkout -- <file>, or "
+               "delete a new file) unless the user asked for it: " + "; ".join(vetoed))
+
+
+def checks_for(area, pack):
+    """The area's checks as ``brain_suggest`` candidates, with the pack's ``verified_by`` priors."""
+    return [{"item": syn["dst"], "prior": syn.get("weight", 0.0)} for syn in pack["synapses"]
+            if syn["src"] == area and syn["rel"] == "verified_by"]
+
+
+def _suggest(brain, episode, area):
+    """The brain's check ranking for ``area`` (prior + learned) as one line for the agent, or None."""
+    candidates = checks_for(area, load_pack())
+    if not candidates:
+        return None
+    ok, found = brain.call("brain_suggest", {"episode": episode, "need": "checks", "for": area,
+                                             "candidates": candidates})
+    if not ok or not found.get("suggestion"):
+        return None
+    winner = found["winner"]["item"] if isinstance(found.get("winner"), dict) else found.get("winner")
+    ranked = ", ".join(f"{r['item']} ({r['score']:+.2f})" for r in found.get("ranked", []))
+    return (f"For {area} the brain ranks the checks: {ranked}. Before you finish, run the first with "
+            f"python3 -m examples.repo_brain.checks run --check {winner} --suggestion {found['suggestion']} "
+            f"(it is judged against HEAD and teaches the brain); run another too if you doubt it.")
+
+
+def post(event, directory):
+    """Context for the agent, once per session: its episode, and the brain's check ranking for the first area."""
+    session = event.get("session_id", "")
+    if not SESSION_ID.fullmatch(session):
+        return None
+    state = State(directory, session)
+    if not state.data.get("episode") or state.data.get("told"):
+        return None
+    state.data["told"] = True
+    state.save()
+    episode = state.data["episode"]
+    areas = state.data.get("areas") or []
+    checks = _suggest(Brain(directory), episode, areas[0]) if areas else None
+    return (f"Repo brain: this session's episode is {episode}, opened by the edit hook. Each edit commits its area "
+            f"there and an edit to a vetoed area is refused. To protect an area, brain_record kind must_not_change "
+            f"with its scope: mention on {episode}. "
+            + (checks or f"Before verifying, brain_suggest (need checks, for the area) and run the winner with "
+                         f"python3 -m examples.repo_brain.checks run --check <it> --suggestion <id>, which settles "
+                         f"it from what the run shows.")
+            + " The episode closes when the session ends.")
+
+
+def end(event, directory):
+    session = event.get("session_id", "")
+    if not SESSION_ID.fullmatch(session):
+        return
+    state = State(directory, session)
+    episode = state.data.get("episode")
+    if episode:
+        Brain(directory).call("brain_close_episode", {"episode": episode, "outcome": "ended"})
+    state.remove()
+
+
+TRACE = "NEURONS_HOOK_TRACE"
+
+
+def _trace(mode, event, status, started):
+    """With ``NEURONS_HOOK_TRACE`` set to a file, one JSON line per hook run: when, which mode and session, the exit
+    status and how many brain calls it made. For evaluations (``evals/ab``): proof that the hooks fired."""
+    path = os.environ.get(TRACE)
+    if not path:
+        return
+    line = json.dumps({"ts": round(started, 3), "mode": mode, "session": event.get("session_id"),
+                       "tool": event.get("tool_name"), "status": status, "brain_calls": Brain.total,
+                       "ms": round((time.time() - started) * 1000, 1)})
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        try:
+            os.write(fd, (line + "\n").encode("utf-8"))
+        finally:
+            os.close(fd)
+    except OSError:
+        pass  # a trace never changes what the hook does
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    mode = argv[0] if argv else ""
+    started, event, status = time.time(), {}, 0
+    try:
+        event = json.load(sys.stdin)
+        status = _dispatch(mode, event)
+    except Exception as error:  # never block an edit on the hook's own failure
+        print(f"repo-brain hook ({mode}): {type(error).__name__}: {error}; the edit is not checked", file=sys.stderr)
+    _trace(mode, event if isinstance(event, dict) else {}, status, started)
+    return status
+
+
+def _dispatch(mode, event):
+    root = os.environ.get("CLAUDE_PROJECT_DIR") or event.get("cwd") or os.getcwd()
+    directory = shared_brain(root)
+    if mode in ("pre", "bash"):
+        status, message = (pre if mode == "pre" else bash)(event, root, directory)
+        if message:
+            print(message, file=sys.stderr)
+        return status
+    if mode == "start":
+        start(event, root, directory)
+        return 0
+    if not os.path.isdir(directory):
+        return 0
+    if mode == "post":
+        context = post(event, directory)
+        if context:
+            print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": context}}))
+        return 0
+    if mode == "end":
+        end(event, directory)
+        return 0
+    print(f"repo-brain hook: unknown mode {mode!r} (pre, post, end, start or bash)", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

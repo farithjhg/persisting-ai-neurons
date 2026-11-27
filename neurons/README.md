@@ -304,8 +304,17 @@ for `committed` ones.
 - `Vetoed`, `EpisodeClosed` and `AlreadySettled` are the contract's own errors.
 
 **Persistence.**
-- `open_brain(directory)` loads `snapshot.json`, then replays `events.jsonl`. `compact(graph, directory)` writes a
-  fresh snapshot and empties the log.
+- `open_brain(directory)` loads `snapshot.json`, then replays `events.jsonl`. `compact(graph)` (the directory defaults
+  to the one the brain was opened from) writes a fresh snapshot and empties the log, and returns `{"seq",
+  "events_removed", "snapshot_bytes"}`. It is the only way a deleted fact or a forgotten answer leaves the disk, and
+  nothing runs it on its own: call it, run `python -m neurons.maintain compact --brain DIR` on a brain no process holds,
+  or, while it is served, `POST /v1/brains/<name>/admin/compact` (admin token) or the MCP admin tool `brain_compact`.
+  The snapshot's rename is synced before the log is emptied, so a power loss in between can't lose both.
+- A brain directory the brain creates is owner-only (`0700`), and its files are `0600`; opening a brain also takes
+  group and other access off the files it already has (POSIX).
+- A failed append (a full disk, a failed fsync) cuts the log back to where its line began before the error is raised,
+  so the next write starts on a fresh line and the write that failed is neither applied nor on disk. If that cut fails
+  too, the log raises `LogBrokenError` on every later write until the brain is reopened.
 - The snapshot carries `"format": 1`. A snapshot without one is read as format 1, and any other value is refused with
   `ValueError` rather than misread.
 - A line of `events.jsonl` is committed only when it ends with a newline, and a write returns only after its whole line
@@ -318,6 +327,34 @@ for `committed` ones.
   (erasing a person's data must cover them too).
 - A committed line that is not valid JSON is corruption, not a crash. `open_brain` raises `CorruptLogError` (a
   `json.JSONDecodeError` whose message names the log and `line N`) and changes nothing in the directory.
+  `repair(directory)` (`python -m neurons.maintain repair --brain DIR`) finds the first committed line that can't be read
+  or applied on top of the snapshot and reports it; with `apply=True` (`--apply`) it moves that line and everything
+  after it, byte for byte, to a new `events.jsonl.corrupt.<n>` and cuts the log back, so the brain opens with every
+  event before the damage. It takes the lock, so stop the brain's server first. Like `.torn.<n>`, the `.corrupt.<n>`
+  files are yours to read and delete.
+- `open_brain(directory, read_only=True)` reads a brain another process holds: no lock, no repair, no file changed.
+  The directory must exist, a torn tail is skipped, and every write raises `ReadOnlyError` before anything changes. A
+  compaction between reading the snapshot and the log is detected and read again. `inspect(graph)` (`python -m
+  neurons.maintain inspect --brain DIR`, read-only) reports the sequence number, counts per layer, the events in the log,
+  and every LEARNED synapse with its stored weight, the weight it ranks with now and its evidence.
+- Integrity: every log line carries `crc` (CRC-32 of the rest of the line) and the snapshot `checksum` (SHA-256 of
+  the rest), so a changed byte inside valid JSON is refused (`CorruptLogError`, `CorruptSnapshotError`), not loaded.
+  Lines and snapshots from before checksums load as before. `verify(directory)` (`python -m neurons.maintain verify`)
+  checks every checksum and replays the brain without the lock.
+- `set_props` logs only what changed when that is smaller (a `patch` event: list items appended or replaced, dict keys
+  merged or dropped), so an episode that grows one commitment at a time logs one commitment per write: 200 commits
+  take 82 KB instead of 2.6 MB. A log with `patch` events needs this version or later to be read.
+- `export_brain(graph, path, knowledge_only=False)` (`python -m neurons.maintain export --brain DIR --out F`) writes
+  the brain as one gzip file, `neurons.export/1`, sealed with SHA-256 (`--knowledge-only` leaves episodes out);
+  `import_brain(path, directory)` (`import --brain NEW --from F`) restores it into an empty directory and proves it
+  loads. The repository's brain exports to about 3.5 KB.
+- `hygiene.report(graph)` (`python -m neurons.maintain hygiene --brain DIR`, read-only; `inspect --hygiene` adds it)
+  checks whether what the brain holds is still sound, where `verify` checks its files: learning starved (too few
+  settled suggestions taught anything), a FACT ranking flipped by learning taught by fewer than 5 episodes, a lesson
+  contested both ways, a learned weight decayed to noise, an episode open for over 7 days, an orphan neuron. Each
+  finding names its subject and evidence; nothing is changed.
+- On macOS `os.fsync` stops at the drive's cache, so durable writes there use `F_FULLFSYNC`, which reaches the disk
+  (falling back to `fsync` on a file system without it). It is slower: a few hundred synced writes a second.
 - One process owns a brain directory at a time. `open_brain` takes an exclusive, non-blocking lock on the sidecar file
   `brain.lock` before it reads anything and holds it until `graph.log.close()` (idempotent; `graph.log` is part of the
   public API for that). A second open, in another process or in the same one, raises `BrainLockedError` (a
@@ -365,6 +402,13 @@ From a repository checkout, use [`run-brain.ps1`](../run-brain.ps1) (PowerShell)
 repository's local `.env` through `python-dotenv` (included in `requirements.txt`). Set distinct, random
 `NEURONS_BRAIN_TOKEN` and `NEURONS_ADMIN_TOKEN` values there or in the environment; existing environment values win.
 The launchers require both tokens and never print them. Keep `.env` out of version control.
+
+**Named callers.** Instead of one brain token shared by every client, give each caller its own:
+`NEURONS_CALLERS_FILE=callers.json`, holding `{"callers": {"<name>": {"role": "brain" | "connector" | "verifier",
+"sha256": "<hash>"}}}`, where the hash comes from `python -m neurons.maintain token-hash` (the token on stdin; the file
+never holds a token). Every request's log line names its caller (`"caller": "caller:<name>"`, or the shared token's
+role); deleting an entry revokes that caller alone, since the file is read again when it changes, and a bad edit keeps
+the callers last read. A caller's token can't be one of the shared tokens. The admin role stays one token.
 
 ```powershell
 ./run-brain.ps1
@@ -496,6 +540,7 @@ routes, and each request logs one line whose `op` is `admin.<resource>.<verb>` (
 | `GET .../admin/signals` | | `200 {"signals": [...]}`, id order |
 | `PUT .../admin/signals/{id}` | `{"on", "relation", "delta", "src"?}` | `201`/`200 {"id", "on", "relation", "delta", "src"}` |
 | `DELETE .../admin/signals/{id}` | | `200 {"deleted", "existed"}` |
+| `POST .../admin/compact` | empty | `200 {"seq", "events_removed", "snapshot_bytes"}`: snapshot written, log emptied |
 
 - Ids and relations declared over HTTP are 1 to 200 printable characters without whitespace; `constraint:` and
   `signal:` are prefixed when missing, and `:` may be sent as `%3A`. A fact's `type` follows the same rule. A prop

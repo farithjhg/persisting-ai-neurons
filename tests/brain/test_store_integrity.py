@@ -231,7 +231,8 @@ class FormatCompatibilityTest(_Dir):
                 self.open().add_node("new:1", "note", FACT)
                 self.close()
                 with open(self.log, "rb") as f:
-                    self.assertEqual(set(json.loads(f.read().splitlines()[-1])), NODE_KEYS)
+                    self.assertEqual(set(json.loads(f.read().splitlines()[-1])), NODE_KEYS | {"crc"},
+                                     "a new line adds only its checksum")
 
     def test_the_snapshot_format_is_still_1(self):
         self.assertEqual(store.SNAPSHOT_FORMAT, 1)

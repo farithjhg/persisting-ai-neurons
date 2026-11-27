@@ -18,6 +18,11 @@ event log and replayed to rebuild the exact same brain after a restart. Every
 event carries a sequence number, so a snapshot plus the events after it give
 the same brain as the full log.
 
+``set_props`` logs only what changed when that is smaller than the new values (a ``patch`` event): items appended to
+a list, the list items that changed, or the keys of a dict that changed or went. An episode that grows one commitment
+at a time therefore logs one commitment per write, not its whole history again. Logs written before ``patch`` existed
+replay as before.
+
 CRUD:
   create  add_node, add_edge
   read    node, find, out, inn, edge, paths, effective_weight
@@ -28,6 +33,8 @@ Neurons also carry *activity*: when they last took part in an episode, and
 how often. The orchestrator uses it to decide what to keep in active memory.
 """
 
+import copy
+import json
 import threading
 import time
 from collections import defaultdict
@@ -60,6 +67,45 @@ def _copy(d):
 
 def _lists(d):
     return None if d is None else {k: list(v) for k, v in d.items()}
+
+
+def _size(value):
+    return len(json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":")))
+
+
+def _diff(old, new):
+    """A change that turns ``old`` into ``new`` and is smaller to log than ``new``, or None (log ``new`` whole).
+    Lists: {"append": [...]} when ``new`` extends ``old``, or {"items": {"<index>": value}} when the length is the
+    same. Dicts: {"merge": {...}, "drop": [...]}. Only plain JSON lists and dicts; anything else is logged whole."""
+    if type(old) is list and type(new) is list:
+        if len(new) > len(old) and new[:len(old)] == old:
+            change = {"append": new[len(old):]}
+        elif len(new) == len(old) and new != old:
+            change = {"items": {str(i): b for i, (a, b) in enumerate(zip(old, new)) if a != b}}
+        else:
+            return None
+    elif type(old) is dict and type(new) is dict and new != old:
+        change = {"merge": {k: v for k, v in new.items() if k not in old or old[k] != v},
+                  "drop": sorted(k for k in old if k not in new)}
+        if not change["drop"]:
+            del change["drop"]
+    else:
+        return None
+    return copy.deepcopy(change) if _size(change) < _size(new) else None
+
+
+def _patched(old, change):
+    """``old`` with ``change`` (from ``_diff``) applied, as a new value; ``old`` is not modified."""
+    if "append" in change:
+        return copy.deepcopy(old) + copy.deepcopy(change["append"])
+    if "items" in change:
+        out = copy.deepcopy(old)
+        for index, value in change["items"].items():
+            out[int(index)] = copy.deepcopy(value)
+        return out
+    out = {k: copy.deepcopy(v) for k, v in old.items() if k not in change.get("drop", ())}
+    out.update(copy.deepcopy(change.get("merge", {})))
+    return out
 
 
 def edge_key(src, rel, dst, layer):
@@ -116,9 +162,21 @@ class Graph:
         return self.nodes[id]
 
     def set_props(self, id, **props):
-        if id not in self.nodes:
-            raise KeyError(id)
-        self._emit({"op": "props", "id": id, "props": props})
+        with self.lock:
+            if id not in self.nodes:
+                raise KeyError(id)
+            current = self.nodes[id].props
+            patch, full = {}, {}
+            for key, value in props.items():
+                change = _diff(current[key], value) if key in current else None
+                if change is not None:
+                    patch[key] = change
+                else:
+                    full[key] = value
+            if patch:
+                self._emit({"op": "patch", "id": id, "props": full, "patch": patch})
+            else:
+                self._emit({"op": "props", "id": id, "props": props})
 
     def unset_props(self, id, *keys):
         if id not in self.nodes:
@@ -259,6 +317,11 @@ class Graph:
                 node.props.update(ev["props"])
         elif op == "props":
             self.nodes[ev["id"]].props.update(ev["props"])
+        elif op == "patch":
+            props = self.nodes[ev["id"]].props
+            props.update(ev["props"])
+            for key, change in ev["patch"].items():
+                props[key] = _patched(props[key], change)
         elif op == "unset":
             for k in ev["keys"]:
                 self.nodes[ev["id"]].props.pop(k, None)

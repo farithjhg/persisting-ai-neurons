@@ -2,7 +2,8 @@ import express from 'express';
 import { randomUUID } from 'node:crypto';
 import { readFileSync, existsSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { config as dotenv } from 'dotenv';
 import { BrainClient } from '../../clients/typescript/src/index.ts';
 import { InputError, previewSeed, importSeed } from './seed.mjs';
@@ -12,15 +13,27 @@ import { operations, executeOperation } from './operations.mjs';
 import { createDemoRuntime } from './demo-runtime.mjs';
 import { createAnthropicClient, createAnthropicModel, createLiveChat, defaultDemoModel } from './live-chat.mjs';
 import { createReuseChat, inputObject } from './reuse-chat.mjs';
+import { readJournal, readLearned, JOURNAL } from './interactions.mjs';
 
 const directory = fileURLToPath(new URL('.', import.meta.url));
 const repository = resolve(directory, '../..');
+// The brain whose MCP interactions the Interactions view shows: this repository's own shared brain unless configured,
+// found where examples/repo_brain/location.py puts it (inside the Git directory every worktree shares).
+export function defaultInteractionsBrain() {
+  const configured = process.env.CONSOLE_INTERACTIONS_BRAIN ?? process.env.NEURONS_REPO_BRAIN;
+  if (configured) return resolve(repository, configured);
+  try {
+    const common = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: repository, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    if (common) return join(common, 'neurons', 'repo-brain');
+  } catch { /* not a Git checkout */ }
+  return resolve(repository, '.neurons/repo-brain');
+}
 
 export function loadConnections() {
   dotenv({ path: resolve(repository, '.env'), quiet: true });
   const path = process.env.CONSOLE_CONNECTIONS ?? resolve(directory, 'connections.local.json');
   const configuration = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {
-    brains: [{ id: 'support', label: 'Support lab', brain: process.env.CONSOLE_BRAIN_NAME ?? 'demo-support', base_url: process.env.CONSOLE_BRAIN_URL ?? 'http://127.0.0.1:8001', token_env: 'NEURONS_BRAIN_TOKEN', admin_token_env: 'NEURONS_ADMIN_TOKEN', connector_token_env: 'NEURONS_CONNECTOR_TOKEN', verifier_token_env: 'NEURONS_VERIFIER_TOKEN' }],
+    brains: [{ id: 'support', label: process.env.CONSOLE_BRAIN_LABEL ?? 'Support lab', brain: process.env.CONSOLE_BRAIN_NAME ?? 'demo-support', base_url: process.env.CONSOLE_BRAIN_URL ?? 'http://127.0.0.1:8001', token_env: 'NEURONS_BRAIN_TOKEN', admin_token_env: 'NEURONS_ADMIN_TOKEN', connector_token_env: 'NEURONS_CONNECTOR_TOKEN', verifier_token_env: 'NEURONS_VERIFIER_TOKEN' }],
   };
   if (!Array.isArray(configuration.brains) || !configuration.brains.length || configuration.brains.length > 20) throw new InputError('Configure between 1 and 20 Brain connections.');
   const seen = new Set();
@@ -56,7 +69,7 @@ export function loadAnthropicWorkspaceId() {
   return resolveAnthropicWorkspaceId(process.env.ANTHROPIC_WORKSPACE_ID, local);
 }
 
-export function createApp(connections, { demoRuntime = null, anthropic = null, demoModel = null, anthropicWorkspaceIdConfigured = !!process.env.ANTHROPIC_WORKSPACE_ID, clientDemo = false } = {}) {
+export function createApp(connections, { demoRuntime = null, anthropic = null, demoModel = null, anthropicWorkspaceIdConfigured = !!process.env.ANTHROPIC_WORKSPACE_ID, clientDemo = false, interactionsBrain = null } = {}) {
   const app = express();
   const session = randomUUID();
   const registry = new Map(connections.map(connection => [connection.id, connection]));
@@ -200,6 +213,13 @@ export function createApp(connections, { demoRuntime = null, anthropic = null, d
       response.json(await liveChat.state(brainId));
     });
   });
+  // Read-only: the MCP journal and learned weights of a local brain directory. No token, no lock, no write.
+  app.get('/api/interactions', async (request, response) => {
+    if (!interactionsBrain) return response.json({ configured: false, entries: [], learned: [], next: 0 });
+    const after = Number(request.query.after ?? 0);
+    const journal = readJournal(interactionsBrain, Number.isSafeInteger(after) && after >= 0 ? after : 0);
+    response.json({ configured: true, brain: interactionsBrain.startsWith(repository) ? interactionsBrain.slice(repository.length + 1) : interactionsBrain, journal: JOURNAL, ...journal, ...(({ learned, hygiene, error }) => ({ learned, hygiene, learned_error: error }))(await readLearned(interactionsBrain)) });
+  });
   app.get('/api/operations', (request, response) => response.json({ operations }));
   for (const [route, method, status] of [['conversations', 'newConversation', 201], ['chat', 'ask', 200], ['feedback', 'feedback', 200]]) {
     app.post(`/api/reuse/${route}`, async (request, response) => {
@@ -331,12 +351,21 @@ export async function listen(app, port = 5173) {
 }
 
 export async function startConsole({ isolatedDemo = false, port = Number(process.env.CONSOLE_PORT ?? 5173) } = {}) {
-  const configured = isolatedDemo ? null : loadConnections();
+  let configured = null;
+  if (!isolatedDemo) {
+    try { configured = loadConnections(); }
+    catch (error) {
+      // Watching an agent's stdio brain needs no Brain Server: fall back to the disposable demo Brains for the
+      // server views and keep the Interactions view on the local brain directory.
+      if (!(error instanceof InputError) || !/tokens/.test(error.message)) throw error;
+      console.warn(`${error.message} Using disposable demo Brains; the Interactions view still reads the local brain.`);
+    }
+  }
   const demoRuntime = await createDemoRuntime();
   try {
     const workspaceId = isolatedDemo ? null : loadAnthropicWorkspaceId();
     const anthropic = isolatedDemo ? null : createAnthropicClient(process.env.ANTHROPIC_API_KEY, workspaceId);
-    const server = await listen(createApp(configured ?? demoRuntime.connections, { demoRuntime, anthropic, anthropicWorkspaceIdConfigured: !!workspaceId, clientDemo: isolatedDemo }), port);
+    const server = await listen(createApp(configured ?? demoRuntime.connections, { demoRuntime, anthropic, anthropicWorkspaceIdConfigured: !!workspaceId, clientDemo: isolatedDemo, interactionsBrain: isolatedDemo ? null : defaultInteractionsBrain() }), port);
     return { server, demoRuntime };
   }
   catch (error) { await demoRuntime.close(); throw error; }
