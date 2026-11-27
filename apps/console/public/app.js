@@ -1,6 +1,7 @@
 import { createExplorer } from './explorer.js';
 import { createWalkthrough } from './walkthrough.js';
 import { createReuseDemo as createLiveDemo } from './reuse-demo.js';
+import { createInteractions } from './interactions.js';
 
 const root = document.querySelector('#app');
 const state = { brains: [], brain: '', session: '', liveDemo: null, view: 'explorer', knowledgeView: 'import', profile: null, profiles: {}, conversations: {}, history: [], knowledge: null, info: null, busy: false, error: '', notice: '', seed: '', preview: null, imported: null, replace: false, message: '', context: new Set(), selected: null, inspect: 'decision', episode: null };
@@ -9,7 +10,7 @@ const currentTurn = () => currentConversation()?.turns.find(turn => turn.id === 
 const pending = () => currentConversation()?.turns.some(turn => turn.status === 'answered' && !turn.feedback);
 const profile = () => state.profiles[state.brain] ?? state.profile;
 const clientDemo = () => state.liveDemo?.client_demo === true;
-const views = () => [['explorer', 'square-terminal', 'API Explorer'], ['connection', 'plug', 'Connections'], ['knowledge', 'database', 'Knowledge'], ['rules', 'shield-check', 'Rules'], ['episodes', 'workflow', 'Episodes'], ['activity', 'activity', 'Activity'], ['chat', 'messages-square', 'Chat'], ['contracts', 'braces', 'Contracts']].filter(([view]) => !clientDemo() || view !== 'chat');
+const views = () => [['explorer', 'square-terminal', 'API Explorer'], ['connection', 'plug', 'Connections'], ['knowledge', 'database', 'Knowledge'], ['rules', 'shield-check', 'Rules'], ['episodes', 'workflow', 'Episodes'], ['interactions', 'radio', 'Interactions'], ['activity', 'activity', 'Activity'], ['chat', 'messages-square', 'Chat'], ['contracts', 'braces', 'Contracts']].filter(([view]) => !clientDemo() || view !== 'chat');
 const knowledgeTabs = () => clientDemo() ? ['facts', 'relationships'] : ['import', 'facts', 'relationships'];
 
 function element(tag, attributes = {}, ...children) {
@@ -81,7 +82,7 @@ function download(name, data) {
   const link = element('a', { href: url, download: name }); link.click(); URL.revokeObjectURL(url);
 }
 function heading() {
-  const labels = { explorer: 'API Explorer', connection: 'Connections', episodes: 'Episode workspace', rules: 'Rules and learning', chat: 'Conversation', knowledge: 'Knowledge', activity: 'Episode history', contracts: 'Integration contracts' };
+  const labels = { explorer: 'API Explorer', connection: 'Connections', episodes: 'Episode workspace', rules: 'Rules and learning', chat: 'Conversation', knowledge: 'Knowledge', interactions: 'Agent interactions', activity: 'Episode history', contracts: 'Integration contracts' };
   return element('header', { class: 'topbar' },
     element('div', {}, element('div', { class: 'eyebrow' }, `${state.brains.find(brain => brain.id === state.brain)?.label ?? 'Brain console'} / ${state.view}`), element('h1', {}, labels[state.view])),
     element('div', { class: 'toolbar' }, button('play', 'DEMO', () => liveDemo.open(), { class: 'primary' }), badge(state.view === 'chat' ? 'Profile-based chat' : 'Native Brain API'), button('refresh-cw', 'Refresh connection', () => run(refresh), { iconOnly: true }), state.view === 'chat' && button('sliders-horizontal', 'Interaction profile', showProfile, { iconOnly: true, disabled: pending() })));
@@ -121,6 +122,7 @@ function chat() {
 function table(headers, rows) {
   return element('table', { class: 'data-table' }, element('thead', {}, element('tr', {}, headers.map(header => element('th', {}, header)))), element('tbody', {}, rows.map(row => element('tr', {}, row.map((cell, index) => element('td', { class: index > 0 && typeof cell === 'number' ? 'numeric' : '' }, typeof cell === 'number' ? numeric(cell) : cell))))));
 }
+const interactions = createInteractions({ element, icon, badge, api, table });
 function requests(trace = []) {
   return trace.length ? trace.map(item => element('div', { class: 'trace-entry' }, element('div', { class: 'toolbar' }, badge(`${item.method} ${item.status || 'ERR'}`, item.status >= 400 || !item.status ? 'warn' : ''), element('small', { class: 'mono' }, `${item.ms} ms`)), element('code', {}, item.path))) : placeholder('activity', 'No requests recorded.');
 }
@@ -182,7 +184,7 @@ function knowledge() {
     state.knowledgeView === 'import' ? seedWorkspace() : explorer.view(state.knowledgeView, true));
 }
 function activity() {
-  return element('div', { class: 'workspace activity-grid' }, element('section', {}, element('div', { class: 'workspace-head' }, element('h2', {}, 'Stored episodes'), badge(`${state.history.length} returned`)), state.history.length ? state.history.map(episode => element('button', { class: 'episode-row', disabled: state.busy, onclick: () => run(async () => { state.episode = await api(`/api/brains/${state.brain}/episodes/${encodeURIComponent(episode.id)}`); }) }, element('code', {}, episode.id), badge(episode.status, episode.status === 'open' ? 'warn' : ''))) : placeholder('archive', 'No episodes stored.')), element('section', { class: 'episode-detail' }, state.episode ? element('pre', {}, pretty(state.episode)) : placeholder('scan-search', 'No episode selected.')));
+  return element('div', { class: 'workspace activity-grid' }, element('section', {}, element('div', { class: 'workspace-head' }, element('h2', {}, 'Stored episodes'), badge(`${state.history.length} returned`)), state.history.length ? [...state.history].reverse().map(episode => element('button', { class: 'episode-row', disabled: state.busy, onclick: () => run(async () => { state.episode = await api(`/api/brains/${state.brain}/episodes/${encodeURIComponent(episode.id)}`); }) }, element('code', {}, episode.id), badge(episode.status, episode.status === 'open' ? 'warn' : ''))) : placeholder('archive', 'No episodes stored.')), element('section', { class: 'episode-detail' }, state.episode ? element('pre', {}, pretty(state.episode)) : placeholder('scan-search', 'No episode selected.')));
 }
 function contracts() {
   const artifacts = [['Brain HTTP API', 'brain.openapi.json'], ['Chat adapter API', 'adapter.openapi.json'], ['Seed document schema', 'seed.schema.json'], ['Interaction profile schema', 'profile.schema.json'], ['Chat request and response schemas', 'interaction.schema.json'], ['Support seed example', '../examples/support.seed.json'], ['Support interaction profile', '../examples/support.profile.json']];
@@ -227,7 +229,7 @@ function drawGraph() {
 }
 function render() {
   try { sessionStorage.setItem('neurons-console', pretty({ brain: state.brain, view: state.view, conversations: Object.fromEntries(Object.entries(state.conversations).map(([brain, conversation]) => [brain, conversation.id])) })); } catch {}
-  const pages = { explorer: () => explorer.view(), connection: () => explorer.view('connection'), episodes: () => explorer.view('episodes'), rules: () => explorer.view('constraints,signals'), chat, knowledge, activity, contracts };
+  const pages = { explorer: () => explorer.view(), connection: () => explorer.view('connection'), episodes: () => explorer.view('episodes'), rules: () => explorer.view('constraints,signals'), interactions: () => interactions.view(), chat, knowledge, activity, contracts };
   root.replaceChildren(element('div', { class: 'shell', 'aria-busy': state.busy }, sidebar(), element('main', { class: 'main' }, heading(),
     state.error && element('div', { class: 'notice', role: 'alert' }, element('p', {}, state.error), button('x', 'Dismiss error', () => { state.error = ''; render(); }, { iconOnly: true, class: 'ghost' })),
     state.notice && element('div', { class: 'notice success', role: 'status' }, element('p', {}, state.notice)), element('div', { class: 'page' }, pages[state.view]()))), state.busy ? element('div', { class: 'loading-line' }) : document.createTextNode(''));

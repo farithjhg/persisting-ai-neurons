@@ -130,13 +130,14 @@ class LogLineTest(ServerTest):
         self.assertEqual(len(logs.output), len(calls), logs.output)
         lines = [json.loads(r.getMessage()) for r in logs.records]
         for line in lines:
-            self.assertEqual(set(line), {"brain", "episode", "op", "status", "ms", "replayed"}, line)
+            self.assertEqual(set(line), {"brain", "episode", "op", "caller", "status", "ms", "replayed"}, line)
             self.assertIsInstance(line["ms"], (int, float))
             self.assertIs(line["replayed"], False)
         # Health is token-optional: both calls return 200, the brain call returns 200, then two 404s.
         self.assertEqual([l["status"] for l in lines], [200, 200, 200, 404, 404])
         self.assertEqual([l["op"] for l in lines][:3], ["health", "health", "brain"])
         self.assertEqual(lines[2]["brain"], NAME)
+        self.assertEqual([l["caller"] for l in lines], [None, None, "brain", "brain", "brain"])  # health has none
         for record in logs.records:
             for secret in (TOKEN, "wrong", "secret body text"):
                 self.assertNotIn(secret, record.getMessage())

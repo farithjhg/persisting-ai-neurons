@@ -4,12 +4,19 @@ Exposes a brain's deterministic graph query engine, episode lifecycle, hard-cons
 learning as MCP tools and resources over JSON-RPC 2.0 (stdio). Standard library only.
 
 Can run either directly against a brain directory (`--brain ./brain`) or as an HTTP client to a running
-`neurons.server` (`--url http://127.0.0.1:8000 --name cafe` with `NEURONS_BRAIN_TOKEN`). Admin mutation tools are
-disabled by default and enabled only when `--enable-admin` is passed.
+`neurons.server` (`--url http://127.0.0.1:8000 --name cafe` with `NEURONS_BRAIN_TOKEN`). With `--brain`, the
+server holds the brain's lock for its whole life; add `--shared` to open the brain for each tool call only, so several
+sessions (and hooks) can use one brain at once (a call waits up to 5 s for another's). Admin mutation tools are
+disabled by default and enabled only when `--enable-admin` is passed; among them `brain_compact` snapshots the brain
+and empties its event log, the only way deleted or forgotten data leaves the disk while the server runs.
 
 Trust tools (`brain_trust_capture`, `brain_trust_evidence`, `brain_trust_answer`, `brain_trust_claim`,
 `brain_trust_stats`) are always listed; `brain_trust_declare_key`, `brain_trust_ground_document` and
 `brain_trust_admin_evidence` are admin tools. Errors match the HTTP API's content-free codes.
+
+`--journal PATH` appends one JSON line per tool call (see ``Journal``), so an observer such as the Brain Console can
+watch an agent's interactions live, including what the brain stores nowhere: a vetoed commit, a suggestion's full
+ranking and the weights a close learned. It is off unless asked for; a journal failure never fails a tool call.
 """
 
 import argparse
@@ -18,6 +25,7 @@ import http.client
 import json
 import os
 import sys
+import time
 import urllib.parse
 
 from . import __version__
@@ -27,7 +35,10 @@ from .graph import FACT, ProtectedError, ReferencedError
 from .knowledge import KnowledgeBrain, KnowledgeError, _dispatch
 from .query import query_graph
 from .server import ADMIN_ENV, TOKEN_ENV
-from .store import BrainLockedError, open_brain
+from .store import BrainLockedError, compact, open_brain
+
+SHARED_WAIT = 5.0           # seconds a shared-brain call waits for another process's call to finish
+SHARED_COMPACT_AT = 5000    # events in the log after which a shared brain compacts itself after a call
 from .trust import TrustBrain
 from .trust import dispatch as trust_dispatch
 
@@ -212,6 +223,13 @@ class LocalBackend:
                 self.graph.unset_props(nid, *stale)
             return {"id": n.id, "type": n.type, "layer": n.layer, "props": copy.deepcopy(n.props)}
 
+    def _tool_brain_compact(self, args):
+        if args:
+            raise ValueError("brain_compact takes no arguments")
+        if getattr(self.graph, "directory", None) is None:
+            raise McpToolError("conflict", "this brain was not opened from a directory: nothing to compact")
+        return compact(self.graph)
+
     def _tool_brain_delete_fact(self, args):
         nid = args.get("id")
         if not isinstance(nid, str) or not nid:
@@ -259,6 +277,55 @@ class LocalBackend:
             src=args.get("src"),
         )
         return next(s for s in signals(self.graph) if s["id"] == nid)
+
+
+class SharedBackend:
+    """A brain several processes share: opened for each tool call and closed after it, so the directory's lock is held
+    for the length of one call rather than the whole session. Another process's call in progress makes this one wait
+    up to ``wait`` seconds, then answer ``busy``. ``prepare(graph)``, when given, runs under the first call's lock in
+    this process (a use case's idempotent seed). Opening replays the log, so once the log passes ``compact_at`` events
+    the brain is compacted after the call."""
+
+    def __init__(self, directory, name, prepare=None, wait=SHARED_WAIT, compact_at=SHARED_COMPACT_AT,
+                 sleep=time.sleep, clock=time.monotonic):
+        self.directory, self.name, self.prepare = directory, name, prepare
+        self.wait, self.compact_at, self.sleep, self.clock = wait, compact_at, sleep, clock
+
+    def open(self):
+        """The brain, opened and prepared: the caller closes ``graph.log``. ``McpToolError("busy")`` after ``wait``."""
+        deadline = self.clock() + self.wait
+        while True:
+            try:
+                graph = open_brain(self.directory)
+                break
+            except BrainLockedError:
+                if self.clock() >= deadline:
+                    raise McpToolError("busy", "the brain is in use by another process; retry shortly") from None
+                self.sleep(0.02)
+        try:
+            if self.prepare is not None:
+                self.prepare(graph)
+                self.prepare = None
+        except BaseException:
+            graph.log.close()
+            raise
+        return graph
+
+    def close(self, graph):
+        try:
+            with graph.lock:
+                graph.flush_activity()
+                if graph.log is not None and graph.log.count >= self.compact_at:
+                    compact(graph)
+        finally:
+            graph.log.close()
+
+    def call(self, tool, args):
+        graph = self.open()
+        try:
+            return LocalBackend(graph, name=self.name).call(tool, args)
+        finally:
+            self.close(graph)
 
 
 class HttpBackend:
@@ -415,6 +482,8 @@ class HttpBackend:
             sid = seg(args.get("id", ""))
             body = {k: v for k, v in args.items() if k != "id" and v is not None}
             return self._request("PUT", f"{self.prefix}/admin/signals/{sid}", body, admin=True)
+        if tool == "brain_compact":
+            return self._request("POST", f"{self.prefix}/admin/compact", {}, admin=True)
         raise McpToolError("not_found", f"unknown tool {tool!r}")
 
 
@@ -764,6 +833,11 @@ ADMIN_TOOLS = [
         },
     },
     {
+        "name": "brain_compact",
+        "description": "Snapshot the brain and empty its event log, so deleted and forgotten data no longer exists on disk.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
         "name": "brain_delete_fact",
         "description": "Delete a FACT neuron (with optional cascade).",
         "inputSchema": {
@@ -827,12 +901,67 @@ ADMIN_TOOLS = [
 ]
 
 
+# Tools whose arguments and results are written to a journal in full: the episode lifecycle and the brain's own
+# structure. Trust and knowledge tools can carry a person's data, so the journal keeps only their name and outcome.
+JOURNAL_DETAIL = {"brain_status", "brain_query", "brain_open_episode", "brain_get_episode", "brain_advance_episode",
+                  "brain_list_episodes", "brain_record", "brain_suggest", "brain_commit", "brain_withdraw",
+                  "brain_settle", "brain_close_episode", "brain_declare_fact", "brain_delete_fact",
+                  "brain_declare_synapse", "brain_declare_constraint", "brain_declare_signal", "brain_compact"}
+JOURNAL_LINE_LIMIT = 64 * 1024  # a larger result is replaced by {"truncated": <bytes>}; the arguments are kept
+
+
+class Journal:
+    """Append-only JSON Lines record of every MCP tool call, for observers; never read back by the brain.
+
+    One line per call: ``{"ts", "tool", "episode", "ok", "ms", "args", "result"}`` on success, ``"error"`` (the
+    tool's error dict, e.g. a veto with its ``item`` and ``reason``) instead of ``"result"`` on failure. ``episode`` is
+    the call's episode id (from the arguments, or the id an open returns) or null. Tools outside ``JOURNAL_DETAIL``
+    keep ``tool``, ``ok``, ``ms`` and an error's ``code`` only. No token or header is ever written. Each line is one
+    ``write`` to a file opened with ``O_APPEND``, so several processes (``--url`` sessions) can share a journal."""
+
+    def __init__(self, path, clock=time.time):
+        self.path = path
+        self.clock = clock
+        self._broken = False
+        directory = os.path.dirname(os.path.abspath(path))
+        os.makedirs(directory, exist_ok=True)
+
+    def write(self, tool, args, ok, payload, ms):
+        if self._broken:
+            return
+        detail = tool in JOURNAL_DETAIL
+        episode = args.get("episode") if isinstance(args.get("episode"), str) else None
+        if tool == "brain_open_episode" and ok and isinstance(payload, dict):
+            episode = payload.get("id")
+        entry = {"ts": self.clock(), "tool": tool, "episode": episode, "ok": ok, "ms": round(ms, 3)}
+        if detail:
+            entry["args"] = args
+            entry["result" if ok else "error"] = payload
+        elif not ok:
+            entry["error"] = {"code": payload.get("code", "error") if isinstance(payload, dict) else "error"}
+        line = json.dumps(entry, ensure_ascii=False, default=str)
+        if len(line.encode("utf-8")) > JOURNAL_LINE_LIMIT:
+            key = "result" if ok else "error"
+            entry[key] = {"truncated": len(json.dumps(entry.get(key), default=str))}
+            line = json.dumps(entry, ensure_ascii=False, default=str)
+        try:
+            fd = os.open(self.path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+            try:
+                os.write(fd, (line + "\n").encode("utf-8"))
+            finally:
+                os.close(fd)
+        except OSError as error:  # observability must never break the agent's tool call
+            self._broken = True
+            print(f"journal {self.path!r} disabled: {error}", file=sys.stderr, flush=True)
+
+
 class McpServer:
     """JSON-RPC 2.0 MCP server wrapping a ``LocalBackend`` or ``HttpBackend``."""
 
-    def __init__(self, backend, enable_admin=False):
+    def __init__(self, backend, enable_admin=False, journal=None):
         self.backend = backend
         self.enable_admin = bool(enable_admin)
+        self.journal = journal  # a ``Journal`` or None
         self._tools = list(AGENT_TOOLS) + TRUST_AGENT_TOOLS + (
             list(ADMIN_TOOLS) + TRUST_ADMIN_TOOLS if self.enable_admin else [])
         self._tool_names = {t["name"] for t in self._tools}
@@ -855,6 +984,10 @@ class McpServer:
         except ValueError as exc:
             return {"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32602, "message": str(exc)}}
 
+    def _journal(self, tool, args, ok, payload, started):
+        if self.journal is not None:
+            self.journal.write(tool, args, ok, payload, (time.perf_counter() - started) * 1000)
+
     def _dispatch(self, method, params):
         if method == "initialize":
             return {
@@ -875,20 +1008,26 @@ class McpServer:
             arguments = params.get("arguments") or {}
             if not isinstance(arguments, dict):
                 raise ValueError("tool 'arguments' must be an object")
+            started = time.perf_counter()
             try:
                 out = self.backend.call(name, arguments)
-                return {
-                    "content": [{"type": "text", "text": json.dumps(out, ensure_ascii=False)}],
-                    "structuredContent": out,
-                    "isError": False,
-                }
             except McpToolError as exc:
                 err = exc.to_dict()
+                self._journal(name, arguments, False, err, started)
                 return {
                     "content": [{"type": "text", "text": json.dumps(err, ensure_ascii=False)}],
                     "structuredContent": err,
                     "isError": True,
                 }
+            except Exception:
+                self._journal(name, arguments, False, {"code": "internal"}, started)
+                raise
+            self._journal(name, arguments, True, out, started)
+            return {
+                "content": [{"type": "text", "text": json.dumps(out, ensure_ascii=False)}],
+                "structuredContent": out,
+                "isError": False,
+            }
         if method == "resources/list":
             uri = f"neurons://{self.backend.name}/status"
             return {
@@ -928,20 +1067,40 @@ class McpServer:
                 out.flush()
 
 
-def main(argv=None, prepare=None, prog="python -m neurons.mcp", description=None):
+def main(argv=None, prepare=None, prog="python -m neurons.mcp", description=None, journal_name=None):
     """Run the stdio server. ``prepare(graph)``, when given, runs on a ``--brain`` directory after it is opened and
     before the first message is read: a use case seeds its curated knowledge, constraints and signals there, so an
     agent without admin tools still gets a brain it can suggest from and learn in. It never runs with ``--url``,
-    whose brain lives in the server."""
+    whose brain lives in the server. ``journal_name``, when given, turns the journal on by default for ``--brain``:
+    ``<brain>/<journal_name>`` unless ``--journal`` or ``--no-journal`` says otherwise."""
     parser = argparse.ArgumentParser(prog=prog, description=description or (__doc__ or "").split("\n\n")[0])
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--brain", help="local brain directory to open directly")
     group.add_argument("--url", help="base URL of a running neurons.server (e.g. http://127.0.0.1:8000)")
     parser.add_argument("--name", help="brain name (default: directory basename, or required with --url)")
     parser.add_argument("--enable-admin", action="store_true", help="expose admin declaration/deletion tools")
+    parser.add_argument("--journal", help="append one JSON line per tool call to this file (for observers)")
+    parser.add_argument("--no-journal", action="store_true", help="write no journal, even a use case's default")
+    parser.add_argument("--shared", action="store_true",
+                        help="with --brain: open the brain for each call only, so other processes can use it too")
     args = parser.parse_args(argv)
+    if args.shared and not args.brain:
+        parser.error("--shared needs --brain")
+    journal_path = None if args.no_journal else args.journal
+    if journal_path is None and not args.no_journal and journal_name and args.brain:
+        journal_path = os.path.join(args.brain, journal_name)
+    journal = Journal(journal_path) if journal_path else None
 
-    if args.brain:
+    if args.brain and args.shared:
+        name = args.name or os.path.basename(os.path.normpath(args.brain))
+        backend = SharedBackend(args.brain, name, prepare=prepare)
+        try:
+            backend.close(backend.open())  # seed now, and fail early on a brain that can't be opened
+        except McpToolError as error:
+            print(f"{args.brain}: {error}", file=sys.stderr, flush=True)
+            raise SystemExit(2) from None
+        McpServer(backend, enable_admin=args.enable_admin, journal=journal).serve_stdio()
+    elif args.brain:
         name = args.name or os.path.basename(os.path.normpath(args.brain))
         try:
             graph = open_brain(args.brain)
@@ -951,7 +1110,7 @@ def main(argv=None, prepare=None, prog="python -m neurons.mcp", description=None
         try:
             if prepare is not None:
                 prepare(graph)
-            server = McpServer(LocalBackend(graph, name=name), enable_admin=args.enable_admin)
+            server = McpServer(LocalBackend(graph, name=name), enable_admin=args.enable_admin, journal=journal)
             server.serve_stdio()
         finally:
             with graph.lock:
@@ -964,7 +1123,7 @@ def main(argv=None, prepare=None, prog="python -m neurons.mcp", description=None
         token = os.environ.get(TOKEN_ENV)
         admin_token = os.environ.get(ADMIN_ENV)
         backend = HttpBackend(args.url, args.name, token=token, admin_token=admin_token)
-        server = McpServer(backend, enable_admin=args.enable_admin)
+        server = McpServer(backend, enable_admin=args.enable_admin, journal=journal)
         server.serve_stdio()
 
 

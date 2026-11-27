@@ -157,8 +157,10 @@ class SnapshotFormatTest(unittest.TestCase):
         self.brain.close()
 
     def rewrite(self, **change):
+        """Edit the snapshot by hand as a snapshot from before checksums (an edited sealed one is refused)."""
         with open(self.path, encoding="utf-8") as f:
             snap = json.load(f)
+        snap.pop("checksum", None)
         snap.update(change)
         for k, v in change.items():
             if v is None:

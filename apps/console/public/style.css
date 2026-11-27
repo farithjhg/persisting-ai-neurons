@@ -571,3 +571,24 @@ html:fullscreen .live-demo-dialog { width: 100vw; height: 100dvh; max-width: non
   .knowledge-row { grid-template-columns: 1fr; gap: 8px; } .artifact { gap: 12px; } .artifact h2 { font-size: 14px; } .artifact-actions { gap: 6px; } .workspace-head { flex-wrap: wrap; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }
+
+/* Interactions: an agent's MCP calls on a local brain */
+.ix-source { margin: -14px 0 18px; font-size: 11px; }
+.ix .episode-row.selected { background: var(--tint); }
+.ix-timeline { list-style: none; margin: 0; padding: 0; }
+.ix-call { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.ix-call.vetoed { box-shadow: inset 3px 0 0 var(--amber); padding-left: 10px; }
+.ix-call.failed { box-shadow: inset 3px 0 0 var(--red); padding-left: 10px; }
+.ix-meta { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; font-size: 12px; }
+.ix-body { min-width: 0; font-size: 13px; }
+.ix-body p { margin: 0 0 6px; }
+.ix-body code { margin-right: 4px; }
+.ix-body details summary { cursor: pointer; color: var(--muted); font-size: 11px; }
+.ix-body pre { max-height: 260px; overflow: auto; font-size: 11px; }
+.ix-veto { border-left: 3px solid var(--amber); background: #fff7e8; padding: 6px 10px; margin: 4px 0; }
+.ix-veto strong { color: var(--amber); font-size: 12px; }
+.ix-veto p { margin: 2px 0 0; font-size: 12px; overflow-wrap: anywhere; }
+.ix-error { color: var(--red); }
+.ix-learned { margin-top: 28px; border-bottom: 0; }
+.ix-learned .data-table td { max-width: none; }
+@media (max-width: 900px) { .ix-call { grid-template-columns: 1fr; } }

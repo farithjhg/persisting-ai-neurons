@@ -27,10 +27,12 @@ from .query import query_graph
 from .knowledge import KnowledgeBrain, KnowledgeError
 from .consult import ConsultBrain, ConsultError
 from .trust import TrustBrain, TrustError
-from .store import BrainLockedError, ColdStorage, CorruptLogError, compact, open_brain
+from .store import (BrainLockedError, ColdStorage, CorruptLogError, CorruptSnapshotError, LogBrokenError, ReadOnlyError,
+                    compact, export_brain, import_brain, inspect, open_brain, read_export, repair, verify)
 
 __all__ = ["Graph", "open_brain", "compact", "ColdStorage", "mask", "edge_key", "ProtectedError", "ReferencedError",
            "FACT", "EPISODIC", "LEARNED", "LAYERS", "LEARNED_MIN", "LEARNED_MAX",
            "EpisodeBrain", "Vetoed", "EpisodeClosed", "AlreadySettled", "declare_constraint", "declare_signal",
            "constraints", "signals", "query_graph", "KnowledgeBrain", "KnowledgeError", "ConsultBrain", "ConsultError", "TrustBrain", "TrustError",
-           "CorruptLogError", "BrainLockedError", "__version__"]
+           "CorruptLogError", "BrainLockedError", "LogBrokenError", "ReadOnlyError", "CorruptSnapshotError", "inspect", "repair", "verify",
+           "export_brain", "import_brain", "read_export", "__version__"]

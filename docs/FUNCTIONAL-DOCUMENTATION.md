@@ -163,7 +163,8 @@ The first Neurons domain other than the restaurant: Claude Code working on this 
 | Learning which checks catch problems | ✅ Shipped | Settled check suggestions become LEARNED `verified_by` weights (+0.5 / -0.3), kept across restarts |
 | Harness procedure | ✅ Shipped | `.claude/harness/PROTOCOL.md`, "Brain" |
 | Enforcement through a `PreToolUse` hook | ❌ Not built | The brain advises; an edit without `brain_commit` isn't stopped |
-| Committed brain data | ❌ Not built | only `.neurons/**/brain.lock` is ignored; the brain's data files show as untracked and are left out of commits until its first use decides |
+| Committed brain data | ❌ Not built | the repo brain lives in the Git directory every worktree shares (`<git common dir>/neurons/repo-brain`), opened per tool call so every session uses and teaches the same brain; it is never committed, and `.neurons/` stays ignored |
+| Edit enforcement (repo brain) | ✅ Built | Claude Code hooks (`examples/repo_brain/hook.py`) open a session episode on the first edit, commit each area, and block an edit to a vetoed area; edits made through Bash are not seen |
 
 ---
 
@@ -241,9 +242,9 @@ These are honest gaps, not deferred "nice to haves." They are required for a pro
 
 | Gap | Description | Where to build |
 |---|---|---|
-| **Non-Human Identity (NHI)** | Authentication is by long-lived static bearer tokens per role, not per party. A stolen token is indistinguishable from the legitimate holder. No scoped short-lived credentials, no OAuth2.1/PKCE, no per-caller attribution in logs. | `neurons/server.py` auth layer, token issuance service |
+| **Non-Human Identity (NHI)** | Named callers are built: `NEURONS_CALLERS_FILE` gives each caller its own token (stored as a SHA-256 hash), every log line names the caller, and one caller is revoked by deleting its entry. Still missing: scoped short-lived credentials, OAuth2.1/PKCE, and named admins (the admin role is one token). | `neurons/server.py` auth layer, token issuance service |
 | **Rate limits and LLM budget caps** | No per-visit, per-tenant, or per-caller budget on the MISS/LLM path. An unconstrained client can exhaust quota silently. | `examples/waiter_brain/consult_api.py`, `neurons/server.py` middleware |
-| **Customer erasure (GDPR)** | Erasing one customer's episodic data, learned contributions, evidence, and WAL entries is not built. `.torn.<n>` forensic files are not auto-cleaned. | `neurons/store.py`, WAL lifecycle |
+| **Customer erasure (GDPR)** | Erasing one customer's episodic data, learned contributions and evidence is not built. Compaction now removes deleted and forgotten data from the WAL (`POST .../admin/compact`, MCP `brain_compact`, `python -m neurons.maintain compact`), but nothing schedules it, and `.torn.<n>` forensic files are not auto-cleaned. | `neurons/store.py`, WAL lifecycle |
 | **Restore drill + 15-min RPO** | Daily backups exist but no restore has been drilled. EFS advisory lock behavior on AWS is unverified. | Ops/infra |
 | **Pooled multi-tenant hosting** | One Fargate task per brain at $50–55/month does not scale to many small tenants. There is no shared brain server with namespace isolation. | New architecture decision |
 | **Allergen understanding beyond English** | The consult server's rule-based understander matches English intent words. Non-English allergen questions ("¿es seguro … para mí?") and declarations ("tengo alergia al gluten") become MISS and reach the resolver LLM, and the declared allergy is not recorded. Also, "soy celíaco" declares a **soy** allergy as well as gluten, because Spanish "soy" ("I am") matches the soy alias. A real restaurant's guests write in their own language: this is a safety gap, not a UX one. | `examples/waiter_brain/nlu.py` (multilingual intent words, alias collisions), or a host-side understander |

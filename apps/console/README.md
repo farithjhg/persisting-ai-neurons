@@ -49,9 +49,21 @@ The initial view is **API Explorer** (in client-demo mode, DEMO opens on top of 
 | Rules | List/read/PUT/DELETE constraints and list/PUT/DELETE learning signals (7) |
 | Episodes | List with status/kind/context filters; open; read; record; suggest; commit; withdraw; settle; advance; close (10) |
 | API Explorer | All 41 operations, including five reusable-knowledge operations, graph query, ten trust operations and optional negative authentication/malformed-JSON tests |
-| Activity | Stored episode history from the Brain Server |
+| Interactions | Live, read-only timeline of an agent's MCP calls on a local brain (see below); no Brain Server or token needed |
+| Activity | Stored episode history from the Brain Server, newest first |
 | Chat | Additional deterministic profile-based client, not the complete API |
 | Contracts | Downloadable OpenAPI, JSON Schemas, and examples |
+
+### Watching an agent's brain (Interactions)
+
+**Interactions** shows what an agent (Claude Code over MCP) does on a brain, call by call, while it works. It reads two files in a local brain directory, without a token, without the brain's lock and without writing:
+
+- `interactions.jsonl`, the MCP journal: one line per tool call, written by `python -m examples.repo_brain.mcp` (on by default) or `python -m neurons.mcp --journal <path>`. It includes what the brain itself never stores: a vetoed `brain_commit` with its constraint and reason, a suggestion's full ranking (prior, learned, score), and the weight changes a `brain_close_episode` learned. Trust and knowledge tools are journaled by name and outcome only.
+- the current learned weights, read by the brain itself (by default the repository's shared brain, `<git common dir>/neurons/repo-brain`; `CONSOLE_INTERACTIONS_BRAIN` points elsewhere): the console runs `python3 -m neurons.maintain inspect --brain <dir>` (read-only, no lock) when the brain's files change, and shows each weight as the brain ranks with it now (decayed by age) next to its stored value. `CONSOLE_PYTHON` picks the interpreter; if it can't run, the view says so and the journal still shows.
+
+Calls are grouped by episode, newest first; vetoes and errors are marked. The view polls every two seconds and can be paused. The directory is the repository's shared brain (`<git common dir>/neurons/repo-brain`, shared by every worktree) unless `CONSOLE_INTERACTIONS_BRAIN` (or `NEURONS_REPO_BRAIN`) names another, relative to the repository root. Client-demo mode turns the view off.
+
+The stdio MCP server holds the brain, so no `neurons.server` is needed: `npm --prefix apps/console start` with no Brain tokens configured starts the other views on the disposable demo Brains and keeps Interactions on the local brain. Calls made before the journal existed only appear in Activity (through a server) or the brain's `events.jsonl`. The journal is as private as the brain's data: it is created owner-only and ignored by Git with the rest of `.neurons/`. `CONSOLE_BRAIN_LABEL` renames the default connection.
 
 ### Client Demonstration
 

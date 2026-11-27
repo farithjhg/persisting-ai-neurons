@@ -1,7 +1,7 @@
 {
   "schema": "neurons.pack/1",
   "id": "repo",
-  "version": "1",
+  "version": "3",
   "description": "This repository's own development: areas, checks and the harness invariants.",
   "facts": [
     {
@@ -12,6 +12,29 @@
           "neurons/"
         ],
         "name": "the generic brain"
+      }
+    },
+    {
+      "id": "area:neurons-store",
+      "type": "area",
+      "props": {
+        "paths": [
+          "neurons/store.py",
+          "neurons/maintain.py",
+          "neurons/graph.py"
+        ],
+        "name": "the brain's storage: log, snapshot, lock, compaction, repair"
+      }
+    },
+    {
+      "id": "area:neurons-api",
+      "type": "area",
+      "props": {
+        "paths": [
+          "neurons/server.py",
+          "neurons/mcp.py"
+        ],
+        "name": "the brain's HTTP and MCP servers"
       }
     },
     {
@@ -115,6 +138,14 @@
       "type": "scope"
     },
     {
+      "id": "scope:neurons-store",
+      "type": "scope"
+    },
+    {
+      "id": "scope:neurons-api",
+      "type": "scope"
+    },
+    {
       "id": "scope:clients",
       "type": "scope"
     },
@@ -184,6 +215,13 @@
       "props": {
         "command": "bash .harness/dod.sh"
       }
+    },
+    {
+      "id": "check:console-tests",
+      "type": "check",
+      "props": {
+        "command": "npm --prefix apps/console test"
+      }
     }
   ],
   "synapses": [
@@ -191,6 +229,16 @@
       "src": "area:neurons",
       "rel": "in_scope",
       "dst": "scope:neurons"
+    },
+    {
+      "src": "area:neurons-store",
+      "rel": "in_scope",
+      "dst": "scope:neurons-store"
+    },
+    {
+      "src": "area:neurons-api",
+      "rel": "in_scope",
+      "dst": "scope:neurons-api"
     },
     {
       "src": "area:clients",
@@ -267,6 +315,42 @@
       "weight": 0.3
     },
     {
+      "src": "area:neurons-store",
+      "rel": "verified_by",
+      "dst": "check:brain-tests",
+      "weight": 0.6
+    },
+    {
+      "src": "area:neurons-store",
+      "rel": "verified_by",
+      "dst": "check:all-tests",
+      "weight": 0.5
+    },
+    {
+      "src": "area:neurons-store",
+      "rel": "verified_by",
+      "dst": "check:server-tests",
+      "weight": 0.4
+    },
+    {
+      "src": "area:neurons-api",
+      "rel": "verified_by",
+      "dst": "check:server-tests",
+      "weight": 0.7
+    },
+    {
+      "src": "area:neurons-api",
+      "rel": "verified_by",
+      "dst": "check:all-tests",
+      "weight": 0.5
+    },
+    {
+      "src": "area:neurons-api",
+      "rel": "verified_by",
+      "dst": "check:brain-tests",
+      "weight": 0.2
+    },
+    {
       "src": "area:clients",
       "rel": "verified_by",
       "dst": "check:all-tests",
@@ -289,6 +373,12 @@
       "rel": "verified_by",
       "dst": "check:dod",
       "weight": 0.5
+    },
+    {
+      "src": "area:apps",
+      "rel": "verified_by",
+      "dst": "check:console-tests",
+      "weight": 0.7
     },
     {
       "src": "area:apps",
