@@ -19,9 +19,9 @@ from neurons.mcp import LocalBackend, McpServer
 ROOT = Path(__file__).resolve().parents[2]
 PACK_FILE = ROOT / "examples" / "repo_brain" / "pack.json"
 MANIFEST = "pack:repo"
-AREAS = ["neurons", "clients", "infra", "deploy", "apps", "examples", "tests", "docs", "harness-spec", "harness-gate"]
+AREAS = ["neurons", "neurons-store", "neurons-api", "clients", "infra", "deploy", "apps", "examples", "tests", "docs", "harness-spec", "harness-gate"]
 RUNTIME = {".harness/active", ".harness/.approved"}  # created by approve.sh, never tracked
-CHECKS = ("check:brain-tests", "check:all-tests", "check:dod")
+CHECKS = ("check:brain-tests", "check:all-tests", "check:dod", "check:console-tests")
 TASK_SCOPE, HUMAN_ONLY = "constraint:task-scope", "constraint:human-only"
 CAUGHT, MISSED = "signal:check-caught", "signal:check-missed"
 ADMIN_TOOLS = ("brain_declare_fact", "brain_declare_synapse", "brain_declare_constraint", "brain_declare_signal")
@@ -86,6 +86,9 @@ class RepoBrainPackTest(unittest.TestCase):
         self.assertEqual(self.facts["check:all-tests"]["props"]["command"],
                          "python3 -m unittest discover -s tests -t tests")
         self.assertEqual(self.facts["check:dod"]["props"]["command"], "bash .harness/dod.sh")
+        self.assertEqual(self.facts["check:console-tests"]["props"]["command"], "npm --prefix apps/console test")
+        apps = {c["item"]: c["prior"] for c in area_checks(self.pack, "area:apps")}
+        self.assertEqual(max(apps, key=apps.get), "check:console-tests", "the console's own tests lead for area:apps")
         verified = [s for s in self.pack["synapses"] if s["rel"] == "verified_by"]
         self.assertTrue(verified)
         for s in verified:
@@ -169,9 +172,9 @@ class RepoBrainMcpTest(unittest.TestCase):
         self.assertEqual(self.g.stats(), before)
         self.call("brain_commit", {"episode": self.episode(), "item": "area:harness-gate"}, error="vetoed")
 
-    def bumped(self, version="2"):
+    def bumped(self, version=None):
         pack = copy.deepcopy(self.pack)
-        pack["version"] = version
+        pack["version"] = version or str(int(self.pack["version"]) + 1)
         return pack
 
     def test_an_upgrade_removes_what_the_new_pack_drops(self):
@@ -414,15 +417,18 @@ class RepoBrainWiringTest(unittest.TestCase):
         servers = json.loads((ROOT / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]
         rb = servers["repo-brain"]
         self.assertEqual(rb["args"][:2], ["-m", "examples.repo_brain.mcp"])
-        self.assertEqual(rb["args"][rb["args"].index("--brain") + 1], "./.neurons/repo-brain")
+        self.assertEqual(rb["args"], ["-m", "examples.repo_brain.mcp"], "no --brain: the shared brain, per call")
         self.assertNotIn("--enable-admin", rb["args"])
         self.assertEqual(servers["neurons"],
                          {"command": "python", "args": ["-m", "examples.waiter_brain.brain_mcp", "--brain", "./brain"]})
         self.assertEqual(servers["neurons-consult"]["args"], ["-m", "examples.waiter_brain.mcp"])
 
     def test_gitignore_ignores_brain_locks(self):
-        lines = (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
-        self.assertIn(".neurons/**/brain.lock", lines)
+        """The lock, and the brain's data and interaction journal, never show up to be committed."""
+        files = [f".neurons/repo-brain/{name}" for name in
+                 ("brain.lock", "events.jsonl", "snapshot.json", "interactions.jsonl")]
+        proc = subprocess.run(["git", "check-ignore", "--no-index", *files], cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(sorted(proc.stdout.split()), sorted(files), proc.stderr)
 
     def test_protocol_has_a_brain_section(self):
         protocol = (ROOT / ".claude" / "harness" / "PROTOCOL.md").read_text(encoding="utf-8")

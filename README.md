@@ -8,6 +8,7 @@ It's a design-validation prototype: the aim is to prove the design covers everyt
 
 ## Contents
 
+- [Quickstart: a brain for Claude Code in five minutes](docs/QUICKSTART.md) · [Stability contract](docs/STABILITY.md)
 - [Quick start](#quick-start)
 - [How the brain is organised](#how-the-brain-is-organised)
 - [Main flow](#main-flow)

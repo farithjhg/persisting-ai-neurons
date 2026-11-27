@@ -2,7 +2,7 @@
   "mcpServers": {
     "repo-brain": {
       "command": "python3",
-      "args": ["-m", "examples.repo_brain.mcp", "--brain", "./.neurons/repo-brain"]
+      "args": ["-m", "examples.repo_brain.mcp"]
     },
     "neurons-consult": {
       "type": "stdio",

@@ -10,5 +10,8 @@ readme = "neurons/README.md"
 requires-python = ">=3.10"
 dependencies = []
 
+[project.scripts]
+neurons-maintain = "neurons.maintain:main"
+
 [tool.setuptools]
 packages = ["neurons"]

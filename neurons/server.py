@@ -5,7 +5,7 @@ One brain per process, named at start. Every route lives under ``/v1`` and requi
 without one every route answers 403. The admin routes under ``/v1/brains/<name>/admin`` (facts and their synapses,
 constraints, signals) take their own token, from ``NEURONS_ADMIN_TOKEN``, and only it; the brain token opens no admin
 route and the admin token no other. Errors are ``{"error": "...", "code": "..."}``. Each request writes one JSON line
-to the ``neurons.server`` logger (brain, episode, op, status, ms, replayed), never a body, data or token.
+to the ``neurons.server`` logger (brain, episode, op, caller, status, ms, replayed), never a body, data or token.
 
 The wrapper adds no behaviour the library lacks: it authenticates, validates, maps errors to status codes and logs.
 
@@ -27,6 +27,17 @@ Refused personal data is 422 ``personal_data``. Independent evidence has its own
 ``POST /v1/brains/<name>/trust/verifier/evidence`` the verifier token (``NEURONS_VERIFIER_TOKEN``, E1 and E3); the brain
 token submits E0 and E4 only, with a weight of at most 0.25 unless the request is a signed report (HMAC-SHA256 with
 ``NEURONS_REPORT_KEY`` over method, path, timestamp, request id and body; 300 s window; request ids are single use).
+
+Compaction: ``POST /v1/brains/<name>/admin/compact`` (admin token, empty body) snapshots the brain and empties its event
+log, so a deleted fact or a forgotten answer no longer exists on disk; it answers ``{"seq", "events_removed",
+"snapshot_bytes"}``. Nothing compacts on its own.
+
+Callers: ``NEURONS_CALLERS_FILE`` names a JSON file of named callers, ``{"callers": {"<name>": {"role": "brain" |
+"connector" | "verifier", "sha256": "<hex SHA-256 of the caller's token>"}}}``. Each caller has its own token, the
+file holds only its hash (``python -m neurons.maintain token-hash`` computes it), each request's log line names the
+caller (``"caller"``), and deleting an entry revokes that caller alone: the file is read again when it changes. The
+shared tokens above keep working and log as ``brain``, ``admin``, ``connector`` or ``verifier``. The admin role stays a
+single token.
 
 Run:  NEURONS_BRAIN_TOKEN=... NEURONS_ADMIN_TOKEN=... python -m neurons.server --brain ./brain [--name cafe]
       [--host 127.0.0.1] [--port 8000]
@@ -58,7 +69,7 @@ from .episodes import (CONSTRAINT, COUNTER, EPISODE, OUTCOMES, OWNER, SIGNAL, SI
                        EpisodeBrain, EpisodeClosed, Vetoed, constraints, declare_constraint, declare_signal, signals)
 from .graph import EPISODIC, FACT, ProtectedError, ReferencedError, edge_key
 from .knowledge import KnowledgeBrain, KnowledgeError, _dispatch
-from .store import BrainLockedError, open_brain
+from .store import BrainLockedError, compact, open_brain
 from .trust import TrustBrain, TrustError
 from .trust import dispatch as trust_dispatch
 
@@ -67,6 +78,9 @@ ADMIN_ENV = "NEURONS_ADMIN_TOKEN"
 CONNECTOR_ENV = "NEURONS_CONNECTOR_TOKEN"
 VERIFIER_ENV = "NEURONS_VERIFIER_TOKEN"
 REPORT_ENV = "NEURONS_REPORT_KEY"
+CALLERS_ENV = "NEURONS_CALLERS_FILE"
+CALLER_NAME = re.compile(r"[A-Za-z0-9._-]{1,64}")
+CALLER_ROLES = ("brain", "connector", "verifier")
 ADMIN_PATH = re.compile(r"/v1/brains/[^/]+/admin(?:/.*)?")  # the routes the admin token opens, routed or not
 CREDENTIAL_PATHS = {"connector": re.compile(r"/v1/brains/[^/]+/trust/connector/evidence"),
                     "verifier": re.compile(r"/v1/brains/[^/]+/trust/verifier/evidence")}
@@ -195,6 +209,65 @@ def _props(body, reserved):
     return _finite(props, "'props'")
 
 
+class Callers:
+    """Named callers from a JSON file of token hashes (see the module), read again whenever the file changes. A file
+    that can't be read at start raises ``ValueError``; a bad edit later keeps the callers last read, and is logged."""
+
+    def __init__(self, path):
+        self.path = path
+        self.stamp = None
+        self.entries = ()
+        self.guard = threading.Lock()
+        self._load(strict=True)
+
+    @staticmethod
+    def parse(text):
+        data = json.loads(text)
+        callers = data.get("callers") if isinstance(data, dict) else None
+        if not isinstance(callers, dict):
+            raise ValueError('the callers file must be {"callers": {"<name>": {"role", "sha256"}}}')
+        entries = []
+        for name, entry in callers.items():
+            if not CALLER_NAME.fullmatch(name):
+                raise ValueError(f"caller name {name!r}: use 1 to 64 letters, digits, '.', '_' or '-'")
+            if not isinstance(entry, dict) or entry.get("role") not in CALLER_ROLES \
+                    or not re.fullmatch(r"[0-9a-f]{64}", str(entry.get("sha256", ""))):
+                raise ValueError(f"caller {name!r}: needs a role ({', '.join(CALLER_ROLES)}) and a sha256 of 64 "
+                                 f"lowercase hex digits")
+            entries.append((name, entry["role"], entry["sha256"].encode()))
+        return tuple(entries)
+
+    def _load(self, strict=False):
+        try:
+            st = os.stat(self.path)
+            stamp = (st.st_ino, st.st_size, st.st_mtime_ns)
+            if stamp == self.stamp:
+                return
+            with open(self.path, encoding="utf-8") as f:
+                entries = self.parse(f.read())
+        except (OSError, ValueError) as error:
+            if strict:
+                raise ValueError(f"{self.path}: {error}") from None
+            errors.error("callers file %s not reloaded: %s", self.path, error)
+            return
+        self.entries, self.stamp = entries, stamp
+
+    def roles(self):
+        return {role for _, role, _ in self.entries}
+
+    def find(self, role, token):
+        """The name of the caller with ``role`` whose token is ``token`` (bytes), or None."""
+        with self.guard:
+            self._load()
+            entries = self.entries
+        digest = hashlib.sha256(token).hexdigest().encode()
+        found = None
+        for name, caller_role, expected in entries:  # every entry compared, so the time doesn't say which matched
+            if secrets.compare_digest(digest, expected) and caller_role == role:
+                found = name
+        return found
+
+
 class Request:
     """What an operation needs from one HTTP request; ``line`` is its log line, filled as the request is understood."""
 
@@ -273,6 +346,7 @@ class Api:
             ("POST", r"/v1/brains/([^/]+)/trust/(capture|evidence|answer|claim)", "trust"),
             ("POST", r"/v1/brains/([^/]+)/trust/(connector|verifier)/evidence", "trust.credential"),
             ("GET", r"/v1/brains/([^/]+)/trust/stats", "trust.stats"),
+            ("POST", A + r"/compact", "admin.compact"),
             ("GET", A + r"/facts", "admin.facts.list"),
             ("GET", A + r"/facts/([^/]+)", "admin.facts.read"),
             ("PUT", A + r"/facts/([^/]+)", "admin.facts.declare"),
@@ -886,6 +960,16 @@ class Api:
             self._delete_rule(nid)
             return 200, {"deleted": nid, "existed": True}
 
+    def op_admin_compact(self, request):
+        """Snapshot the brain and empty its event log, so deleted and forgotten data leaves the disk."""
+        self._query(request, ())
+        request.key("admin.compact")
+        request.body()
+        with self._locked():
+            if getattr(self.graph, "directory", None) is None:
+                raise ApiError(409, "conflict", "this brain was not opened from a directory: nothing to compact")
+            return 200, compact(self.graph)
+
     # ------------------------------------------------------------------- routes
 
     def op_health(self, request):
@@ -1042,7 +1126,8 @@ class _TimedOut(Exception):
     """The client stopped sending before its request was complete."""
 
 
-def make_handler(api, token, request_timeout, admin_token=None, connector_token=None, verifier_token=None):
+def make_handler(api, token, request_timeout, admin_token=None, connector_token=None, verifier_token=None,
+                 callers=None):
     expected = {name: f"Bearer {value}".encode() if value else None
                 for name, value in (("brain", token), ("admin", admin_token), ("connector", connector_token),
                                     ("verifier", verifier_token))}
@@ -1073,7 +1158,8 @@ def make_handler(api, token, request_timeout, admin_token=None, connector_token=
             self.close_connection = True
             if self.request_version == "HTTP/0.9":  # an unreadable request line: answer with a status line anyway
                 self.request_version = "HTTP/1.0"
-            line = {"brain": None, "episode": None, "op": None, "replayed": False, "status": status, "ms": 0.0}
+            line = {"brain": None, "episode": None, "op": None, "caller": None, "replayed": False, "status": status,
+                    "ms": 0.0}
             log.info(json.dumps(line, sort_keys=True))
             try:
                 self._send(status, {"error": message or "the request could not be read", "code": code_name})
@@ -1082,15 +1168,22 @@ def make_handler(api, token, request_timeout, admin_token=None, connector_token=
 
         def _authorize(self, credential):
             """The admin token on an admin path, the connector or verifier token on its evidence route, the brain token
-            anywhere else; never another one. A route whose token is not configured answers 403 to everyone."""
+            anywhere else; never another one. A named caller's token opens its role's routes. A route with no token
+            and no caller configured answers 403 to everyone. Returns who the caller is, for the log."""
             wanted = expected[credential]
-            if wanted is None:
+            named = callers is not None and credential in CALLER_ROLES and credential in callers.roles()
+            if wanted is None and not named:
                 api_name = {"brain": "episode", "admin": "admin"}.get(credential, credential)
                 raise ApiError(403, "forbidden", f"the {api_name} API is disabled: set {CREDENTIAL_ENVS[credential]} "
                                                  f"for the server")
             given = (self.headers.get("Authorization") or "").encode("latin-1")  # http.server decodes as latin-1
-            if not secrets.compare_digest(given, wanted):
-                raise ApiError(401, "unauthorized", f"missing or wrong {credential} token")
+            if wanted is not None and secrets.compare_digest(given, wanted):
+                return credential
+            if callers is not None and credential in CALLER_ROLES and given.startswith(b"Bearer "):
+                name = callers.find(credential, given[len(b"Bearer "):])
+                if name is not None:
+                    return f"caller:{name}"
+            raise ApiError(401, "unauthorized", f"missing or wrong {credential} token")
 
 
         def _read_body(self, drain_limit):
@@ -1137,7 +1230,7 @@ def make_handler(api, token, request_timeout, admin_token=None, connector_token=
                     else:
                         credential = "admin" if ADMIN_PATH.fullmatch(url.path) else next(
                             (name for name, path in CREDENTIAL_PATHS.items() if path.fullmatch(url.path)), "brain")
-                        self._authorize(credential)
+                        line["caller"] = self._authorize(credential)
                         denied = None
                 except ApiError as exc:
                     denied = exc
@@ -1163,7 +1256,7 @@ def make_handler(api, token, request_timeout, admin_token=None, connector_token=
 
         def _handle(self, method):
             started = time.monotonic()
-            line = {"brain": None, "episode": None, "op": None, "replayed": False}
+            line = {"brain": None, "episode": None, "op": None, "caller": None, "replayed": False}
             status, payload, headers = self._respond(method, line)
             line["replayed"] = isinstance(payload, dict) and payload.get("replayed") is True
             # Logged before the response goes out, so a client that has its answer can rely on the line existing.
@@ -1219,7 +1312,8 @@ def _credential_problem(token, admin_token, connector_token=None, verifier_token
 
 
 def make_server(graph, token, name, host="127.0.0.1", port=0, lock_timeout=2.0, request_timeout=5.0,
-                admin_token=None, connector_token=None, verifier_token=None, report_key=None, clock=time.time):
+                admin_token=None, connector_token=None, verifier_token=None, report_key=None, clock=time.time,
+                callers=None):
     """A server for ``graph`` under ``/v1/brains/<name>``, not yet serving: call ``serve_forever``. ``token`` None or
     empty disables every episode route (403) and ``admin_token`` None or empty every admin route; a token must be
     printable ASCII. ``connector_token`` and ``verifier_token`` open the connector (E2) and verifier (E1, E3) evidence
@@ -1248,10 +1342,17 @@ def make_server(graph, token, name, host="127.0.0.1", port=0, lock_timeout=2.0, 
                                   report_key or None)
     if problem:
         raise ValueError(problem)
+    if isinstance(callers, (str, os.PathLike)):
+        callers = Callers(callers)
+    if callers is not None:
+        shared = {hashlib.sha256(v.encode()).hexdigest().encode() for v in (token, admin_token, connector_token,
+                                                                           verifier_token) if v}
+        if any(digest in shared for _, _, digest in callers.entries):
+            raise ValueError("a caller's token is one of the shared tokens: give each caller its own")
     api = Api(graph, name, lock_timeout, report_key=report_key or None, clock=clock)
     return BrainServer((host, port), make_handler(api, token, request_timeout, admin_token=admin_token,
                                                   connector_token=connector_token or None,
-                                                  verifier_token=verifier_token or None))
+                                                  verifier_token=verifier_token or None, callers=callers))
 
 
 def main(argv=None):
@@ -1299,6 +1400,13 @@ def main(argv=None):
     if problem:
         parser.error(f"{problem} (check {TOKEN_ENV}, {ADMIN_ENV}, {CONNECTOR_ENV}, {VERIFIER_ENV}, {REPORT_ENV})")
 
+    callers_file = os.environ.get(CALLERS_ENV) or None
+    callers = None
+    if callers_file:
+        try:
+            callers = Callers(callers_file)
+        except ValueError as error:
+            parser.error(str(error))
     if args.port:  # a taken port is reported as before, ahead of the brain's lock (a held brain is often the reason)
         BrainServer((args.host, args.port), BaseHTTPRequestHandler).server_close()
     try:
@@ -1309,7 +1417,8 @@ def main(argv=None):
     try:
         server = make_server(graph, token, name, host=args.host, port=args.port, lock_timeout=args.lock_timeout,
                              request_timeout=args.request_timeout, admin_token=admin_token,
-                             connector_token=connector_token, verifier_token=verifier_token, report_key=report_key)
+                             connector_token=connector_token, verifier_token=verifier_token, report_key=report_key,
+                             callers=callers)
     except BaseException:
         graph.log.close()  # the port is taken, or the like: leave the brain directory closed
         raise
