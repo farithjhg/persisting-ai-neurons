@@ -1,5 +1,5 @@
 State: IN_PROGRESS
-Step: 1/4 — Base: claude/neurons-in-claude-code-9d8b41@6c10d3c
+Step: 2/4 — Base: claude/neurons-in-claude-code-9d8b41@6c10d3c
 Task: a record that a path constraint reads is refused when it mentions a neuron of a type the constraint's paths never end at, and a refused `open_episode` writes nothing (bug fix in `neurons/episodes.py`).
 Previous task: absent-against-fix, COMPLETE, archived in .harness/archive/absent-against-fix/.
 Why: found by using the brain from Claude Code. See docs/validation/NEURONS_IN_CLAUDE_CODE.md, findings 1 and 2.
@@ -32,4 +32,16 @@ Last verify (step 1): `PYTHONPATH=.:tests .venv/bin/python -m unittest brain.tes
     - Failure reasons: "ValueError not raised" (wrong type accepted), "9 != 7" / "11 != 10" (graph.seq after a refused open), "'visit:0002' != 'visit:0001'" (the id was used up), and an HTTP record answered 200 instead of 400.
     - Passing on Base, as designed (they pin today's behaviour): a valid task opens; the right type vetoes; an expected type nothing reaches yet is accepted; kinds with no path rule are unchanged; the existence and case checks; with no synapse to judge by, mentions are accepted.
 Reviewer (step 1): APPROVE - rejections 0/3 - "The tests cover every test-covered part of AC1 to AC4. On Base they fail for the reasons STATUS.md gives. A minimal fix that matches GOAL's Definitions makes all 18 pass." Minor applied: the failing-test breakdown (6 brain wrong-type tests, not 7). Minor kept for step 2: the message test needs the types printed with repr (['scope'], 'area').
-Next action: step 2, the fix in neurons/episodes.py.
+Last verify (step 2):
+    - brain.test_record_reach + server.test_record_reach_api -> Ran 18 tests, OK.
+    - brain.test_episodes, brain.test_constraint_form, server.test_mcp, server.test_mcp_waiter, server.test_admin_rules -> Ran 148 tests, OK.
+    - Full suite under the repo venv -> "Ran 1111 tests in 192.791s / OK".
+    - bash .harness/dod.sh -> the scope and AST guards, the test counts, the unit tests and the behavioural probe pass. It stops at "DOD FAIL: neurons/README.md gains no line about the mention type rule" (step 3).
+    - The fix:
+        - a new `_expected_mention_types(graph, kind)` (rules whose record is the kind and that have paths, the last relation of each path, the types of that relation's FACT destinations);
+        - `record` refuses a mention of another type when that set is non-empty, printing the types with repr;
+        - `open_episode` checks `context.task` before it reads or writes the counter (the check also used to run after creating the counter neuron on a first open).
+Reviewer (step 2): APPROVE - rejections 0/3 - "The fix sits in the engine's `record` guard, the same place as the 0.3.0 existence check. ... Moving the task check cannot change any accepted call's result."
+    - Minors applied: destinations count only when they are FACT-layer neurons (as GOAL's Definitions say); the message names every wrong mention, not only the first. After them: dod.sh's 166 unit tests OK, and it stops at the README check as before.
+    - Minor left: the helper scans graph.edges once per constrained record with mentions (the same order of cost as `record`'s existing `constraint_record_kinds`). A per-relation index is a later optimisation.
+Next action: step 3, README and CHANGELOG.
