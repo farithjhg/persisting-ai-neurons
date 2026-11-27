@@ -71,6 +71,10 @@ brain no longer depends on the agent remembering the ceremony:
 - **After a shell command** (`bash`, `PostToolUse` on Bash) `git status` is compared with what the hook saw last (at
   session start, `start`, or the previous command): the areas of files the command changed are committed, and a change
   in a vetoed area is reported to the agent to revert. The command has run, so this catches rather than prevents.
+  `git status` never shows a gitignored file, and `.harness/active` and `.harness/.approved` are gitignored, so
+  `bash-pre` (a `PreToolUse` hook on Bash) also notes every single file an area names just before each command, and
+  `bash` compares those across that command only. A command that creates a gate file is caught; a gate file you create
+  between two commands (`approve.sh` in your own terminal) is not blamed on the agent's next command.
 - **At session end** (`end`, `SessionEnd`) the episode is closed with outcome `ended`: settled suggestions teach, a pending one
   lapses.
 - The hook never blocks an edit on its own failure (no Git, the brain busy for 5 s): it says so on stderr and lets the

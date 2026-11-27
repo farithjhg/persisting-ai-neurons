@@ -12,6 +12,7 @@ Exit status 0 when nothing is wrong, 1 otherwise.
 import argparse
 import json
 import os
+import re
 import sys
 
 from neurons import store
@@ -84,7 +85,8 @@ def diagnose(root):
         with open(os.path.join(root, ".claude", "settings.json"), encoding="utf-8") as f:
             hooks = json.load(f).get("hooks", {})
         commands = " ".join(h["command"] for entries in hooks.values() for e in entries for h in e.get("hooks", []))
-        missing = [m for m in ("pre", "post", "bash", "start", "end") if f"examples.repo_brain.hook {m}" not in commands]
+        missing = [m for m in ("pre", "post", "bash-pre", "bash", "start", "end")
+                   if not re.search(rf"examples\.repo_brain\.hook {re.escape(m)}(?![\w-])", commands)]
         results.append(_check("hooks", not missing, "edits, shell commands and the session go through the brain"
                               if not missing else f"missing: {', '.join(missing)}",
                               "restore the repo-brain hooks in .claude/settings.json"))

@@ -4,6 +4,7 @@
     python3 -m examples.repo_brain.hook post    PostToolUse (same tools): tells the agent its episode, once
     python3 -m examples.repo_brain.hook end     SessionEnd: closes the session's episode
     python3 -m examples.repo_brain.hook start   SessionStart: notes which files are already changed
+    python3 -m examples.repo_brain.hook bash-pre PreToolUse (Bash): notes the files an area names, just before
     python3 -m examples.repo_brain.hook bash    PostToolUse (Bash): catches files a shell command changed
 
 ``pre`` maps the edited file to its most specific area (``pack.json`` paths; a file in no area passes untouched),
@@ -17,6 +18,10 @@ A shell command (``sed``, a script, ``git checkout``) can change files the edit 
 ``bash`` compares ``git status`` with what it saw last (at session start, or the previous Bash call): every file the
 command changed is committed to its area like an edit, and a changed file in a vetoed area is reported to the agent
 (exit 2) with the brain's reason, to revert. The command has already run, so this catches rather than prevents.
+``git status`` never shows a gitignored file, and the harness gate files (``.harness/active``, ``.approved``) are
+gitignored, so ``bash-pre`` also notes every single file an area names just before each command, and ``bash``
+compares those across that command only: a gate file a command creates is caught, and one the human creates between
+two commands (``approve.sh`` in their own terminal) is not blamed on the next command.
 
 Every brain call goes through the MCP server code with the brain's journal, so the hook's opens, commits and vetoes
 show in the Brain Console's Interactions view like the agent's own. A small per-session state file in
@@ -176,12 +181,35 @@ def changed_files(root):
         status, path = entry[:2], entry[3:]
         if "R" in status or "C" in status:
             i += 1  # the rename's source follows
-        try:
-            st = os.stat(os.path.join(root, path))
-            files[path] = [st.st_size, st.st_mtime_ns]
-        except OSError:
-            files[path] = None
+        files[path] = _signature(os.path.join(root, path))
     return files
+
+
+def _signature(path):
+    """[size, mtime] of a file, or None when there is none."""
+    try:
+        st = os.stat(path)
+        return [st.st_size, st.st_mtime_ns]
+    except OSError:
+        return None
+
+
+def named_files(root, pack):
+    """{path: signature} of every single file an area names (a path not ending in '/'), whether Git shows it or not:
+    the harness gate files are gitignored, so ``git status`` never sees a command create them."""
+    return {p: _signature(os.path.join(root, p)) for fact in pack["facts"] if fact["type"] == "area"
+            for p in fact.get("props", {}).get("paths", []) if not p.endswith("/")}
+
+
+def bash_pre(event, root, directory):
+    """PreToolUse Bash: the named files just before the command, so ``bash`` blames on it only what it changed (a gate
+    file the human created between two commands is not the command's doing)."""
+    session = event.get("session_id", "")
+    if not SESSION_ID.fullmatch(session):
+        return
+    state = State(directory, session)
+    state.data["named"] = named_files(root, load_pack())
+    state.save()
 
 
 def start(event, root, directory):
@@ -200,17 +228,20 @@ def bash(event, root, directory):
     if not SESSION_ID.fullmatch(session):
         return 0, ""
     state = State(directory, session)
+    pack = load_pack()
     before, now = state.data.get("seen"), changed_files(root)
+    named_before, named_now = state.data.pop("named", None), named_files(root, pack)
     state.data["seen"] = now
-    if before is None:  # nothing to compare with yet: from now on there is
-        state.save()
-        return 0, ""
-    pack, touched = load_pack(), {}
-    for path, signature in now.items():
-        if before.get(path) != signature:
-            area = area_for(path, pack)
-            if area is not None and area not in state.data.get("areas", []):
-                touched.setdefault(area, []).append(path)
+    changed = set()
+    if before is not None:  # without a baseline, nothing to compare with yet: from now on there is
+        changed |= {path for path, signature in now.items() if before.get(path) != signature}
+    if named_before is not None:  # files Git may not show, compared only across this command (bash-pre)
+        changed |= {path for path, signature in named_now.items() if named_before.get(path) != signature}
+    touched = {}
+    for path in sorted(changed):
+        area = area_for(path, pack)
+        if area is not None and area not in state.data.get("areas", []):
+            touched.setdefault(area, []).append(path)
     if not touched:
         state.save()
         return 0, ""
@@ -327,6 +358,9 @@ def _dispatch(mode, event):
     if mode == "start":
         start(event, root, directory)
         return 0
+    if mode == "bash-pre":
+        bash_pre(event, root, directory)
+        return 0
     if not os.path.isdir(directory):
         return 0
     if mode == "post":
@@ -337,7 +371,7 @@ def _dispatch(mode, event):
     if mode == "end":
         end(event, directory)
         return 0
-    print(f"repo-brain hook: unknown mode {mode!r} (pre, post, end, start or bash)", file=sys.stderr)
+    print(f"repo-brain hook: unknown mode {mode!r} (pre, post, end, start, bash-pre or bash)", file=sys.stderr)
     return 0
 
 

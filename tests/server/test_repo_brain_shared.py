@@ -270,6 +270,38 @@ class BashTest(Temp):
         self.run_hook("bash")
         self.assertEqual(self.commits(), ["area:docs"])
 
+    def ignore_the_gate(self):
+        """The gate files are gitignored, as in this repository, so ``git status`` never shows them."""
+        Path(self.repo, ".gitignore").write_text(".harness/active\n.harness/.approved\n")
+
+    def test_an_ignored_gate_file_a_command_creates_is_reported_to_revert(self):
+        self.ignore_the_gate()
+        self.run_hook("start")
+        self.run_hook("bash-pre")
+        Path(self.repo, ".harness/active").write_text("")  # touch .harness/active
+        status, err = self.run_hook("bash")
+        self.assertEqual(status, 2, err)
+        self.assertIn(".harness/active (area:harness-gate)", err)
+        self.assertIn("constraint:human-only", err)
+
+    def test_a_gate_file_the_human_creates_between_commands_is_not_blamed_on_the_next_one(self):
+        self.ignore_the_gate()
+        self.run_hook("start")
+        self.run_hook("bash-pre")
+        self.assertEqual(self.run_hook("bash"), (0, ""))
+        Path(self.repo, ".harness/active").write_text("")  # the human runs approve.sh in their own terminal
+        Path(self.repo, ".harness/.approved").write_text("abc\n")
+        self.run_hook("bash-pre")
+        Path(self.repo, "docs/a.md").write_text("by the next command\n")
+        self.assertEqual(self.run_hook("bash"), (0, ""))
+        self.assertEqual(self.commits(), ["area:docs"])
+
+    def test_without_a_snapshot_before_the_command_an_ignored_file_is_not_judged(self):
+        self.ignore_the_gate()
+        self.run_hook("start")
+        Path(self.repo, ".harness/active").write_text("")
+        self.assertEqual(self.run_hook("bash"), (0, ""), "no bash-pre ran (an older settings.json): no guess")
+
 
 class DoctorTest(Temp):
     def diagnose(self):
@@ -296,9 +328,10 @@ class SettingsTest(unittest.TestCase):
     def test_the_hooks_are_registered_for_edits_commands_and_the_session(self):
         hooks = json.loads((ROOT / ".claude" / "settings.json").read_text(encoding="utf-8"))["hooks"]
         command = lambda entry: entry["hooks"][0]["command"]
-        [pre] = hooks["PreToolUse"]
-        self.assertEqual(set(pre["matcher"].split("|")), set(hook.TOOLS))
-        self.assertTrue(command(pre).endswith("examples.repo_brain.hook pre"))
+        pre = {e["matcher"]: command(e) for e in hooks["PreToolUse"]}
+        self.assertEqual(set(pre), {"|".join(hook.TOOLS), "Bash"})
+        self.assertTrue(pre["|".join(hook.TOOLS)].endswith("examples.repo_brain.hook pre"))
+        self.assertTrue(pre["Bash"].endswith("examples.repo_brain.hook bash-pre"))
         post = {e["matcher"]: command(e) for e in hooks["PostToolUse"]}
         self.assertTrue(post["|".join(hook.TOOLS)].endswith("hook post"))
         self.assertTrue(post["Bash"].endswith("hook bash"))
