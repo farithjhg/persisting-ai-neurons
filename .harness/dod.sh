@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Definition of Done: a Neurons brain for this repository's own development. Fails on Base eaf438e, passes when done.
+# Definition of Done: a Neurons brain for this repository's own development. Fails on Base 9905a64, passes when done.
 # Under 2 minutes.
 set -euo pipefail
 cd "${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel)}"
 
-BASE=eaf438e
+BASE=9905a64
 fail() { printf 'DOD FAIL: %s\n' "$*" >&2; exit 1; }
 
 if [ -n "${PYTHON:-}" ]; then
@@ -239,7 +239,7 @@ rb = servers.get("repo-brain")
 if not rb or rb.get("args", [])[:2] != ["-m", "examples.repo_brain.mcp"] \
         or "./.neurons/repo-brain" not in rb.get("args", []) or "--enable-admin" in rb.get("args", []):
     fail(f".mcp.json repo-brain entry is wrong: {rb}")
-base = json.loads(subprocess.run(["git", "show", "eaf438e:.mcp.json"], capture_output=True, text=True,
+base = json.loads(subprocess.run(["git", "show", "9905a64:.mcp.json"], capture_output=True, text=True,
                                  check=True).stdout)["mcpServers"]
 for name in ("neurons", "neurons-consult"):
     if servers.get(name) != base[name]:
