@@ -150,6 +150,21 @@ Consolidation runs when a visit **closes**. In the floor waiter a visit closes o
 | Allergen veto with safe alternatives | ✅ Shipped | Gluten-free guest → vetoes croque-madame, offers Huevos Rotos |
 | Real-model with degradation fallback | ✅ Shipped | Prefers claude-haiku-5-5; on failure, counting fallback + clear log |
 
+### 2.5 Repo brain for this repository's own development (`examples/repo_brain/`)
+
+The first Neurons domain other than the restaurant: Claude Code working on this repository gets the generic brain over MCP (`repo-brain` in `.mcp.json`), seeded from one pack. Details and limits: [`examples/repo_brain/README.md`](../examples/repo_brain/README.md).
+
+| Capability | Status | Notes |
+|---|---|---|
+| Pack of areas, scopes, checks and invariants (`neurons.pack/1`) | ✅ Shipped | `python3 -m neurons.pack check examples/repo_brain/pack.json` exits 0 |
+| Seeded on open, idempotent, upgrades and prunes | ✅ Shipped | `pack:repo` manifest with version and content hash; dropped rules are removed |
+| Task scope guard (`constraint:task-scope`) | ✅ Shipped | A `must_not_change` record of `scope:<area>` vetoes `brain_commit` of that area; a typo is `bad_request` |
+| Human-only gate files (`constraint:human-only`) | ✅ Shipped | `area:harness-gate` vetoed in every episode, with no record |
+| Learning which checks catch problems | ✅ Shipped | Settled check suggestions become LEARNED `verified_by` weights (+0.5 / -0.3), kept across restarts |
+| Harness procedure | ✅ Shipped | `.claude/harness/PROTOCOL.md`, "Brain" |
+| Enforcement through a `PreToolUse` hook | ❌ Not built | The brain advises; an edit without `brain_commit` isn't stopped |
+| Committed brain data | ❌ Not built | only `.neurons/**/brain.lock` is ignored; the brain's data files show as untracked and are left out of commits until its first use decides |
+
 ---
 
 ## Part 3 — The three structural security invariants
