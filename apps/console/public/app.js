@@ -84,7 +84,7 @@ function download(name, data) {
 function heading() {
   const labels = { explorer: 'API Explorer', connection: 'Connections', episodes: 'Episode workspace', rules: 'Rules and learning', chat: 'Conversation', knowledge: 'Knowledge', interactions: 'Agent interactions', activity: 'Episode history', contracts: 'Integration contracts' };
   return element('header', { class: 'topbar' },
-    element('div', {}, element('div', { class: 'eyebrow' }, `${state.brains.find(brain => brain.id === state.brain)?.label ?? 'Brain console'} / ${state.view}`), element('h1', {}, labels[state.view])),
+    element('div', {}, element('div', { class: 'eyebrow' }, `${state.view === 'interactions' ? 'Local brain (read from its directory)' : state.brains.find(brain => brain.id === state.brain)?.label ?? 'Brain console'} / ${state.view}`), element('h1', {}, labels[state.view])),
     element('div', { class: 'toolbar' }, button('play', 'DEMO', () => liveDemo.open(), { class: 'primary' }), badge(state.view === 'chat' ? 'Profile-based chat' : 'Native Brain API'), button('refresh-cw', 'Refresh connection', () => run(refresh), { iconOnly: true }), state.view === 'chat' && button('sliders-horizontal', 'Interaction profile', showProfile, { iconOnly: true, disabled: pending() })));
 }
 function sidebar() {
