@@ -604,7 +604,13 @@ html:fullscreen .live-demo-dialog { width: 100vw; height: 100dvh; max-width: non
 
 .ix-findings { margin: 0.5rem 0; padding-left: 1.1rem; display: grid; gap: 0.35rem; }
 .ix-findings li { line-height: 1.5; }
-.ix-hygiene h3 { display: flex; align-items: center; gap: 0.5rem; }
+.ix-hygiene h3, .ix-lessons h3 { display: flex; align-items: center; gap: 0.5rem; }
+.ix-lessons { margin-top: 28px; }
+.ix-lessons .data-table td { max-width: none; vertical-align: top; }
+.ix-check { display: block; margin-top: 0.2rem; }
+.ix-lessons td:nth-child(n+3) { white-space: nowrap; }
+.badge.ix-source-badge.program { color: var(--muted, #5b6470); background: #eceff3; }
+.ix-knowledge p { margin: 0.2rem 0; }
 
 /* Brain map: the local brain as a living graph */
 .bm-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }

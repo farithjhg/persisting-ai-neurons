@@ -912,14 +912,26 @@ JOURNAL_DETAIL = {"brain_status", "brain_query", "brain_open_episode", "brain_ge
                   "brain_settle", "brain_close_episode", "brain_declare_fact", "brain_delete_fact",
                   "brain_declare_synapse", "brain_declare_constraint", "brain_declare_signal", "brain_compact",
                   "initialize"}
+JOURNAL_KNOWLEDGE = {"brain_observe_knowledge", "brain_publish_knowledge", "brain_revoke_knowledge"}
 JOURNAL_LINE_LIMIT = 64 * 1024  # a larger result is replaced by {"truncated": <bytes>}; the arguments are kept
+
+
+def _knowledge_summary(args):
+    """What a journal keeps of a knowledge call's arguments: names and ids, never a claim's value or evidence."""
+    out = {k: args[k] for k in ("id", "subject", "valid_until", "scope", "supersedes") if k in args}
+    claim = (args.get("event") or {}).get("claim") if isinstance(args.get("event"), dict) else None
+    if isinstance(claim, dict):
+        out.update({k: claim[k] for k in ("key", "kind") if isinstance(claim.get(k), str)})
+    return out
 
 
 class Journal:
     """Append-only JSON Lines record of every MCP tool call, for observers; never read back by the brain.
 
     One line per call: ``{"ts", "tool", "episode", "ok", "ms", "args", "result"}`` on success, ``"error"`` (the
-    tool's error dict, e.g. a veto with its ``item`` and ``reason``) instead of ``"result"`` on failure. ``episode`` is
+    tool's error dict, e.g. a veto with its ``item`` and ``reason``) instead of ``"result"`` on failure. The knowledge
+    lifecycle tools (``JOURNAL_KNOWLEDGE``) keep a summary only: the claim's ``key`` and ``subject``, the item ``id``
+    and the resulting ``state``, never the claim's value or evidence. ``episode`` is
     the call's episode id (from the arguments, or the id an open returns) or null. Tools outside ``JOURNAL_DETAIL``
     keep ``tool``, ``ok``, ``ms`` and an error's ``code`` only. No token or header is ever written. Each line is one
     ``write`` to a file opened with ``O_APPEND``, so several processes (``--url`` sessions) can share a journal.
@@ -947,6 +959,12 @@ class Journal:
         if detail:
             entry["args"] = args
             entry["result" if ok else "error"] = payload
+        elif tool in JOURNAL_KNOWLEDGE:
+            entry["args"] = _knowledge_summary(args)
+            if ok and isinstance(payload, dict):
+                entry["result"] = {k: payload[k] for k in ("id", "state", "replayed") if k in payload}
+            elif not ok:
+                entry["error"] = {"code": payload.get("code", "error") if isinstance(payload, dict) else "error"}
         elif not ok:
             entry["error"] = {"code": payload.get("code", "error") if isinstance(payload, dict) else "error"}
         line = json.dumps(entry, ensure_ascii=False, default=str)

@@ -6,8 +6,8 @@
     python -m neurons.maintain verify --brain DIR           check every checksum and replay, read-only
     python -m neurons.maintain export --brain DIR --out F [--knowledge-only]   one compressed, checksummed file
     python -m neurons.maintain import --brain NEWDIR --from F                  restore it into an empty directory
-    python -m neurons.maintain hygiene --brain DIR          is what it knows still sound? findings, read-only
-    python -m neurons.maintain map --brain DIR              every neuron, synapse, episode and lesson, read-only
+    python -m neurons.maintain hygiene --brain DIR [--head SHA]   is what it knows still sound? findings, read-only
+    python -m neurons.maintain map --brain DIR                    every neuron, synapse, episode and lesson, read-only
     python -m neurons.maintain token-hash < token                              a caller's hash for NEURONS_CALLERS_FILE
 """
 
@@ -31,8 +31,10 @@ def main(argv=None):
     cmd = sub.add_parser("inspect", help="print the brain's stats and learned weights as JSON, read-only (no lock)")
     cmd.add_argument("--brain", required=True, help="the brain directory")
     cmd.add_argument("--hygiene", action="store_true", help="add the hygiene report under \"hygiene\"")
+    cmd.add_argument("--head", help="the repository's current commit: a lesson proven at another is stale")
     cmd = sub.add_parser("hygiene", help="is what the brain knows still sound? findings only, read-only (no lock)")
     cmd.add_argument("--brain", required=True, help="the brain directory")
+    cmd.add_argument("--head", help="the repository's current commit: a lesson proven at another is stale")
     cmd = sub.add_parser("map", help="every neuron, synapse, episode and lesson as JSON, read-only (no lock)")
     cmd.add_argument("--brain", required=True, help="the brain directory")
     cmd = sub.add_parser("verify", help="check every checksum and replay the brain, read-only (no lock)")
@@ -81,12 +83,12 @@ def main(argv=None):
         journal = os.path.join(args.brain, "interactions.jsonl")
         journal = journal if os.path.exists(journal) else None
         if args.command == "hygiene":
-            found = hygiene.report(graph, journal=journal)
+            found = hygiene.report(graph, journal=journal, head=args.head)
             print(json.dumps(found, sort_keys=True))
             return 0 if found["ok"] else 1
         out = inspect(graph)
         if args.hygiene:
-            out["hygiene"] = hygiene.report(graph, journal=journal)
+            out["hygiene"] = hygiene.report(graph, journal=journal, head=args.head)
         print(json.dumps(out, sort_keys=True))
         return 0
     if args.command == "repair":

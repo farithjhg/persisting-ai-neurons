@@ -126,6 +126,10 @@ The A/B showed the agent never calls the brain's tools on its own, so lessons go
 - **Recall** (`prompt`, `UserPromptSubmit`): on a session's first prompt, and whenever a lesson was published since, the
   proven lessons are added to the agent's context, each resolved by the knowledge core; one confirmed at an older
   commit says so. `python3 -m examples.repo_brain.learn list` shows them.
+- **Recheck** (`python3 -m examples.repo_brain.learn recheck`): every stale lesson (proven at a commit other than
+  `HEAD`, or expiring within 7 days, as `neurons.hygiene` finds it) has its check run again: a check that still holds
+  publishes the lesson again at `HEAD`; one that no longer holds revokes it (`brain_revoke_knowledge`, admin, called
+  by this code only). The console's Interactions view lists every lesson, its commit, expiry and state.
 
 ## Changing the pack: replay before promoting
 

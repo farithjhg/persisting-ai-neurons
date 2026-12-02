@@ -86,6 +86,19 @@ class JournalInProcessTest(unittest.TestCase):
         self.assertEqual(set(refused["error"]), {"code"})
         self.assertNotIn("personal data", Path(self.path).read_text(encoding="utf-8"))
 
+    def test_knowledge_calls_keep_the_key_and_state_never_the_value(self):
+        event = {"event_id": "e1", "source": {"id": "t", "revision": "abc"}, "observed_at": 1.0,
+                 "claim": {"key": "verify:x", "kind": "fact", "value": {"text": "SECRET-VALUE", "check": "true"}}}
+        item = self.call("brain_observe_knowledge", {"event": event, "subject": "repo"})["structuredContent"]["id"]
+        self.call("brain_observe_knowledge", {"event": "not an event", "subject": "repo"})
+        [observed, refused] = lines(self.path)
+        self.assertEqual(observed["args"], {"subject": "repo", "key": "verify:x", "kind": "fact"})
+        self.assertEqual((observed["result"]["id"], observed["result"]["state"]), (item, "candidate"))
+        self.assertEqual((refused["ok"], refused["args"]), (False, {"subject": "repo"}))
+        self.assertIn("code", refused["error"])
+        with open(self.path, encoding="utf-8") as f:
+            self.assertNotIn("SECRET-VALUE", f.read())
+
     def test_a_journal_that_cannot_be_written_never_fails_a_call(self):
         os.makedirs(self.path)  # a directory where the file should be: every write fails
         reply = self.call("brain_open_episode", {"kind": "harness_task"})
