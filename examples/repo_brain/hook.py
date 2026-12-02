@@ -6,6 +6,8 @@
     python3 -m examples.repo_brain.hook start   SessionStart: notes which files are already changed
     python3 -m examples.repo_brain.hook bash-pre PreToolUse (Bash): notes the files an area names, just before
     python3 -m examples.repo_brain.hook bash    PostToolUse (Bash): catches files a shell command changed
+    python3 -m examples.repo_brain.hook prompt  UserPromptSubmit: recalls the lessons earlier sessions proved
+    python3 -m examples.repo_brain.hook stop    Stop: once per session that did work, asks for a lesson to prove
 
 ``pre`` maps the edited file to its most specific area (``pack.json`` paths; a file in no area passes untouched),
 opens one episode per Claude Code session on the first edit (kind ``session``, context ``{"session": <id>}``),
@@ -66,9 +68,9 @@ class Brain:
 
     total = 0  # brain calls made in this process, for the trace
 
-    def __init__(self, directory, source="hook"):
+    def __init__(self, directory, source="hook", admin=False):
         self.directory = directory
-        self.server = McpServer(SharedBackend(directory, "repo-brain", prepare=seed, wait=WAIT),
+        self.server = McpServer(SharedBackend(directory, "repo-brain", prepare=seed, wait=WAIT), enable_admin=admin,
                                 journal=Journal(os.path.join(directory, "interactions.jsonl"), source=source))
         self.calls = 0
 
@@ -229,6 +231,7 @@ def bash(event, root, directory):
         return 0, ""
     state = State(directory, session)
     pack = load_pack()
+    state.data["commands"] = state.data.get("commands", 0) + 1
     before, now = state.data.get("seen"), changed_files(root)
     named_before, named_now = state.data.pop("named", None), named_files(root, pack)
     state.data["seen"] = now
@@ -301,6 +304,46 @@ def post(event, directory):
             + " The episode closes when the session ends.")
 
 
+LEARN_AFTER_COMMANDS = 3  # a session that ran this many shell commands, or edited a file, did work worth a lesson
+LEARN = ("Repo brain: before you finish, did this session find something a later session should know that no code "
+         "search shows, and that a command can prove? A test already broken on HEAD, the command that really verifies "
+         "an area, a trap in this machine's setup. If so, propose it (one lesson per call):\n"
+         "python3 -m examples.repo_brain.learn propose --key <short-name> --text \"<one sentence>\" "
+         "--check \"<shell command>\" --expect pass|fail|fail-on-head\n"
+         "It is kept only if the command does what you say. Nothing worth keeping? Then just finish; you are asked "
+         "once per session.")
+
+
+def prompt(event, root, directory):
+    """Context for a UserPromptSubmit: the proven lessons, on a session's first prompt and when new ones appear."""
+    session = event.get("session_id", "")
+    if not SESSION_ID.fullmatch(session):
+        return None
+    from .learn import recall, recall_text
+    lessons = recall(directory, root)
+    state = State(directory, session)
+    told = sorted(key for key, _, _ in lessons)
+    if not lessons or state.data.get("recalled") == told:
+        return None
+    state.data["recalled"] = told
+    state.save()
+    return recall_text(lessons)
+
+
+def stop(event, directory):
+    """The reason to block a Stop once, asking for a lesson; None to let it stop."""
+    session = event.get("session_id", "")
+    if not SESSION_ID.fullmatch(session) or event.get("stop_hook_active"):
+        return None
+    state = State(directory, session)
+    worked = state.data.get("areas") or state.data.get("commands", 0) >= LEARN_AFTER_COMMANDS
+    if not worked or state.data.get("asked_to_learn"):
+        return None
+    state.data["asked_to_learn"] = True
+    state.save()
+    return LEARN
+
+
 def end(event, directory):
     session = event.get("session_id", "")
     if not SESSION_ID.fullmatch(session):
@@ -371,7 +414,18 @@ def _dispatch(mode, event):
     if mode == "end":
         end(event, directory)
         return 0
-    print(f"repo-brain hook: unknown mode {mode!r} (pre, post, end, start, bash-pre or bash)", file=sys.stderr)
+    if mode == "prompt":
+        context = prompt(event, root, directory)
+        if context:
+            print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": context}}))
+        return 0
+    if mode == "stop":
+        reason = stop(event, directory)
+        if reason:
+            print(json.dumps({"decision": "block", "reason": reason}))
+        return 0
+    print(f"repo-brain hook: unknown mode {mode!r} (pre, post, end, start, bash-pre, bash, prompt or stop)",
+          file=sys.stderr)
     return 0
 
 

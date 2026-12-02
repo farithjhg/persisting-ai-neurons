@@ -102,6 +102,21 @@ tasks whose priors are wrong for some areas: told only about catches, the brain 
 defects caught, the same as the priors); told about misses too, it gets close to the best check (72.0% when every miss
 is reported, against an oracle's 75.0%); with the runner's cross-check and no reviewer, 55.5%.
 
+## Lessons a command proves: propose, confirm, recall
+
+The A/B showed the agent never calls the brain's tools on its own, so lessons go through the hooks:
+
+- **Stop** (`stop`): once per session that edited a file or ran a few commands, the hook holds the stop once and asks
+  whether the session found something a later one should know that no code search shows, with the exact command to
+  propose it.
+- **Propose and confirm** (`python3 -m examples.repo_brain.learn propose --key K --text T --check CMD --expect
+  pass|fail|fail-on-head`): the lesson is observed as a knowledge candidate, then this code, not the model, runs the
+  check (`fail-on-head` on a clean checkout of `HEAD`). Only a lesson whose check does what it says is published, for
+  30 days, replacing the previous lesson with the same key. The rest stay candidates and are never served.
+- **Recall** (`prompt`, `UserPromptSubmit`): on a session's first prompt, and whenever a lesson was published since, the
+  proven lessons are added to the agent's context, each resolved by the knowledge core; one confirmed at an older
+  commit says so. `python3 -m examples.repo_brain.learn list` shows them.
+
 ## Changing the pack: replay before promoting
 
 ```bash

@@ -5,7 +5,13 @@
   },
   "hooks": {
     "Stop": [
-      { "hooks": [{ "type": "command", "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/harness/gate.sh\"" }] }
+      { "hooks": [{ "type": "command", "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/harness/gate.sh\"" }] },
+      { "hooks": [{ "type": "command", "timeout": 15,
+                    "command": "cd \"$CLAUDE_PROJECT_DIR\" && python3 -m examples.repo_brain.hook stop" }] }
+    ],
+    "UserPromptSubmit": [
+      { "hooks": [{ "type": "command", "timeout": 15,
+                    "command": "cd \"$CLAUDE_PROJECT_DIR\" && python3 -m examples.repo_brain.hook prompt" }] }
     ],
     "SessionStart": [
       { "matcher": "compact|resume",
