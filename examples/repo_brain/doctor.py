@@ -85,7 +85,7 @@ def diagnose(root):
         with open(os.path.join(root, ".claude", "settings.json"), encoding="utf-8") as f:
             hooks = json.load(f).get("hooks", {})
         commands = " ".join(h["command"] for entries in hooks.values() for e in entries for h in e.get("hooks", []))
-        missing = [m for m in ("pre", "post", "bash-pre", "bash", "start", "end")
+        missing = [m for m in ("pre", "post", "bash-pre", "bash", "start", "end", "prompt", "stop")
                    if not re.search(rf"examples\.repo_brain\.hook {re.escape(m)}(?![\w-])", commands)]
         results.append(_check("hooks", not missing, "edits, shell commands and the session go through the brain"
                               if not missing else f"missing: {', '.join(missing)}",

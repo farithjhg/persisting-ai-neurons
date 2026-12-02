@@ -605,3 +605,51 @@ html:fullscreen .live-demo-dialog { width: 100vw; height: 100dvh; max-width: non
 .ix-findings { margin: 0.5rem 0; padding-left: 1.1rem; display: grid; gap: 0.35rem; }
 .ix-findings li { line-height: 1.5; }
 .ix-hygiene h3 { display: flex; align-items: center; gap: 0.5rem; }
+
+/* Brain map: the local brain as a living graph */
+.bm-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+.bm-stats { display: flex; flex-wrap: wrap; gap: 18px; }
+.bm-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 12px; }
+.bm-toggle { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+.bm-replay { display: inline-flex; align-items: center; gap: 6px; }
+.bm-replay.active { background: var(--green); color: #fff; }
+.bm-progress-track { height: 2px; background: var(--line); margin-bottom: 8px; }
+.bm-progress { height: 2px; width: 0; background: var(--green); transition: width 0.3s linear; }
+.bm-grid { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 14px; align-items: start; }
+.bm-stage { position: relative; border-radius: 6px; overflow: hidden; background: #070b09; box-shadow: inset 0 0 0 1px #1d2a24; }
+.bm-canvas { display: block; cursor: grab; touch-action: none; }
+.bm-tip { position: absolute; pointer-events: none; display: grid; gap: 2px; max-width: 280px; padding: 6px 9px; border-radius: 4px; background: rgba(12, 20, 16, 0.92); color: #e6eee9; font-size: 11px; box-shadow: 0 0 0 1px #2b3b33; }
+.bm-tip strong { font-family: "IBM Plex Mono", monospace; overflow-wrap: anywhere; }
+.bm-tip span { color: #9fb0a7; }
+.bm-legend { position: absolute; left: 10px; bottom: 8px; display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 0; padding: 0; list-style: none; color: #a9b8b0; font-size: 10px; max-width: calc(100% - 20px); }
+.bm-legend li { display: inline-flex; align-items: center; gap: 5px; }
+.bm-swatch { display: inline-block; width: 9px; height: 9px; border-radius: 50%; box-shadow: 0 0 6px currentColor; }
+.bm-swatch.lesson { border-radius: 1px; transform: rotate(45deg); }
+.bm-line { display: inline-block; width: 16px; height: 3px; border-radius: 2px; }
+.bm-line.plus { background: #3ddc97; } .bm-line.minus { background: #ff6b6b; }
+.bm-side { display: grid; gap: 10px; min-width: 0; }
+.bm-side h3 { margin: 6px 0 0; font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.bm-detail { border: 1px solid var(--line); border-radius: 6px; padding: 12px; font-size: 12px; max-height: 360px; overflow: auto; }
+.bm-detail p { margin: 0 0 6px; }
+.bm-title { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; overflow-wrap: anywhere; }
+.bm-text { border-left: 3px solid #d9a521; padding-left: 8px; }
+.bm-links { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.bm-link { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 2px 8px; padding: 4px 0; border-bottom: 1px solid var(--line); }
+.bm-link .muted { grid-column: 2; font-size: 11px; }
+.bm-link.learned .bm-rel { color: var(--green); font-weight: 600; }
+.bm-rel { color: var(--muted); font-family: "IBM Plex Mono", monospace; font-size: 11px; }
+.linklike { border: 0; background: none; padding: 0; color: var(--cyan); text-align: left; cursor: pointer; font: inherit; overflow-wrap: anywhere; }
+.bm-ticker { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; font-size: 11px; max-height: 300px; overflow: auto; }
+.bm-tick { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 4px 6px; border-left: 3px solid var(--line); animation: bm-in 0.5s ease-out; }
+.bm-tick time { color: var(--muted); font-family: "IBM Plex Mono", monospace; font-size: 10px; }
+.bm-tick span { overflow-wrap: anywhere; }
+.bm-tick.red { border-left-color: var(--red); } .bm-tick.green { border-left-color: var(--green); } .bm-tick.cyan { border-left-color: var(--cyan); } .bm-tick.gold { border-left-color: #d9a521; }
+.bm-foot { font-size: 11px; margin-top: 8px; }
+@keyframes bm-in { from { background: var(--tint); transform: translateX(-4px); } to { background: transparent; transform: none; } }
+@media (max-width: 1100px) { .bm-grid { grid-template-columns: 1fr; } }
+.bm-notice[hidden], .bm-tip[hidden] { display: none; }
+.bm-swatch { background: #cfd8d3; color: #cfd8d3; }
+.bm-swatch.area { background: #3ddc97; color: #3ddc97; } .bm-swatch.check { background: #4cc9f0; color: #4cc9f0; }
+.bm-swatch.guard, .bm-swatch.constraint { background: #f4a261; color: #f4a261; } .bm-swatch.signal { background: #c77dff; color: #c77dff; }
+.bm-swatch.scope { background: #6f7d76; color: #6f7d76; } .bm-swatch.episode { background: #a7b3ad; color: #a7b3ad; } .bm-swatch.lesson { background: #ffd166; color: #ffd166; }
+.bm .bm-replay.active, .bm .bm-replay.active:disabled { background: var(--green); color: #fff; border-color: var(--green); opacity: 1; }

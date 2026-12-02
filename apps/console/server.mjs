@@ -14,6 +14,7 @@ import { createDemoRuntime } from './demo-runtime.mjs';
 import { createAnthropicClient, createAnthropicModel, createLiveChat, defaultDemoModel } from './live-chat.mjs';
 import { createReuseChat, inputObject } from './reuse-chat.mjs';
 import { readJournal, readLearned, JOURNAL } from './interactions.mjs';
+import { readBrainMap } from './brain-map.mjs';
 
 const directory = fileURLToPath(new URL('.', import.meta.url));
 const repository = resolve(directory, '../..');
@@ -214,6 +215,10 @@ export function createApp(connections, { demoRuntime = null, anthropic = null, d
     });
   });
   // Read-only: the MCP journal and learned weights of a local brain directory. No token, no lock, no write.
+  app.get('/api/brain-map', async (request, response) => {
+    if (!interactionsBrain) return response.json({ configured: false, map: null });
+    response.json({ configured: true, ...(await readBrainMap(interactionsBrain)) });
+  });
   app.get('/api/interactions', async (request, response) => {
     if (!interactionsBrain) return response.json({ configured: false, entries: [], learned: [], next: 0 });
     const after = Number(request.query.after ?? 0);

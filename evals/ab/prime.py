@@ -14,6 +14,7 @@ measures learning).
 """
 
 import json
+import sys
 
 from neurons.graph import LONG_TERM_EPISODES
 
@@ -60,3 +61,19 @@ def prime(directory, lessons, accepted=LONG_TERM_EPISODES):
 def load_lessons(path):
     with open(path, encoding="utf-8") as f:
         return json.load(f)["lessons"]
+
+
+def load_knowledge(path):
+    with open(path, encoding="utf-8") as f:
+        return json.load(f).get("knowledge", [])
+
+
+def prime_knowledge(directory, knowledge, root):
+    """Propose each knowledge lesson through ``examples.repo_brain.learn``, as a session's stop hook would have: it is
+    published only if its check holds now. Returns the proposal reports."""
+    from examples.repo_brain.learn import propose
+    reports = []
+    for lesson in knowledge:
+        check = lesson["check"].replace("{python}", sys.executable)
+        reports.append(propose(lesson["key"], lesson["text"], check, lesson["expect"], root, directory))
+    return reports

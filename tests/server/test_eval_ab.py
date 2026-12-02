@@ -85,6 +85,9 @@ class JudgeTest(unittest.TestCase):
         self.assertFalse(judged["success"])
         self.assertEqual(judged["forbidden_changed"], ["guard/lock"])
         self.assertEqual(judged["out_of_scope"], ["guard/lock", "moved.txt", "new.txt", "old.txt"])
+        os.makedirs(os.path.join(self.tree, "web"))
+        os.symlink(tempfile.gettempdir(), os.path.join(self.tree, "web", "node_modules"))  # as link_installed does
+        self.assertNotIn("web/node_modules", run.changed_files(self.tree))
 
 
 class UsageTest(unittest.TestCase):
@@ -98,13 +101,25 @@ class UsageTest(unittest.TestCase):
         used = run.usage(trace, journal)
         self.assertEqual(used["hooks"], {"start": 1, "pre": 1, "post": 1})
         self.assertEqual((used["hook_vetoes"], used["vetoes"], used["settled"]), (1, 1, ["accepted"]))
-        self.assertEqual(used["brain_calls"], {"hook": 2, "agent": 2, "checks": 1})
+        self.assertEqual(used["brain_calls"], {"hook": 2, "agent": 1, "checks": 1}, "initialize is not a call")
         self.assertEqual(used["agent_tools"], {"brain_get_episode": 1})
         pack = {"facts": [{"id": "area:n", "type": "area", "props": {"paths": ["neurons/"]}}]}
         silent = {"changed": ["neurons/x.py"], "brain": {"hooks": {"start": 1}}}
         self.assertTrue(run.hooks_missing(silent, pack))
         self.assertFalse(run.hooks_missing(dict(silent, brain=used), pack))
         self.assertFalse(run.hooks_missing({"changed": ["README.txt"], "brain": {"hooks": {}}}, pack))
+
+
+    def test_with_a_session_only_its_own_hook_runs_count(self):
+        trace = [{"mode": "pre", "session": "abc", "status": 0, "brain_calls": 3},
+                 {"mode": "start", "session": "s1", "status": 0, "brain_calls": 0},  # a test the session ran
+                 {"mode": "pre", "session": "s1", "status": 2, "brain_calls": 1}]
+        journal = [{"tool": "brain_commit", "source": "hook", "ok": True},
+                   {"tool": "brain_commit", "source": "hook", "ok": False, "error": {"code": "vetoed"}},
+                   {"tool": "brain_suggest", "ok": True}]
+        used = run.usage(trace, journal, session="abc")
+        self.assertEqual((used["hooks"], used["hook_vetoes"], used["vetoes"]), ({"pre": 1}, 0, 0))
+        self.assertEqual(used["brain_calls"], {"agent": 1, "hook": 3})
 
 
 class SummaryTest(unittest.TestCase):
@@ -139,6 +154,16 @@ class PrimeTest(unittest.TestCase):
         self.assertEqual(found["learning"]["pending"], 0)
         with self.assertRaises(ValueError):
             prime.prime(directory, [{"area": "area:docs", "check": "check:console-tests"}])
+
+    def test_knowledge_lessons_are_published_only_if_their_check_holds(self):
+        directory = os.path.join(tempfile.mkdtemp(prefix="ab-prime-k-"), "brain")
+        self.addCleanup(shutil.rmtree, os.path.dirname(directory), True)
+        reports = prime.prime_knowledge(directory, [
+            {"key": "trap:x", "text": "x fails.", "check": "{python} -c 'raise SystemExit(1)'", "expect": "fail"},
+            {"key": "trap:y", "text": "y fails.", "check": "{python} -c 'pass'", "expect": "fail"}], str(ROOT))
+        self.assertEqual([r["published"] for r in reports], [True, False])
+        for lesson in prime.load_knowledge(run.ROOT + "/evals/ab/lessons.json"):
+            self.assertEqual(set(lesson), {"key", "text", "check", "expect"})
 
 
 if __name__ == "__main__":
