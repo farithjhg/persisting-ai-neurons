@@ -53,6 +53,21 @@ class HookTraceTest(unittest.TestCase):
         self.assertEqual({e.get("source") for e in journal}, {"hook"})
         self.assertIn("brain_suggest", [e["tool"] for e in journal])
 
+    def test_a_worktree_session_is_seen_in_its_own_checkout(self):
+        tree = os.path.join(self.root, "wt")
+        subprocess.run(["git", "worktree", "add", "--detach", "-q", tree, "HEAD"], cwd=ROOT, check=True)
+        self.addCleanup(subprocess.run, ["git", "worktree", "remove", "--force", tree], cwd=ROOT, capture_output=True)
+        gate = {"session_id": "w1", "cwd": tree, "tool_name": "Write",
+                "tool_input": {"file_path": os.path.join(tree, ".harness", "active")}}
+        vetoed = self.hook("pre", gate)  # CLAUDE_PROJECT_DIR is the main checkout, as in a worktree session
+        self.assertEqual(vetoed.returncode, 2, vetoed.stderr)
+        self.assertIn(".harness/active is in area:harness-gate", vetoed.stderr)
+        edit = {"session_id": "w2", "tool_name": "Edit",
+                "tool_input": {"file_path": os.path.join(tree, "neurons", "graph.py")}}
+        self.assertEqual(self.hook("pre", edit).returncode, 0)
+        journal = Path(self.brain, "interactions.jsonl").read_text()
+        self.assertIn('"item": "area:neurons-store"', journal, "the worktree's edit is committed to its area")
+
     def test_no_trace_unless_asked_and_a_bad_event_is_traced_not_raised(self):
         self.hook("start", {"session_id": "s1"}, trace=False)
         self.assertFalse(os.path.exists(self.trace))

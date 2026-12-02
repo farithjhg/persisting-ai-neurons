@@ -134,7 +134,9 @@ def pre(event, root, directory):
     target = args.get("file_path") or args.get("notebook_path")
     if tool not in TOOLS or not target or not SESSION_ID.fullmatch(session):
         return 0, ""
-    path = os.path.relpath(os.path.realpath(os.path.join(root, target)), os.path.realpath(root))
+    target = os.path.realpath(os.path.join(root, target))
+    root = toplevel(os.path.dirname(target)) or root  # the checkout the file is in: a worktree is its own root
+    path = os.path.relpath(target, os.path.realpath(root))
     if path.startswith(".." + os.sep) or path == "..":
         return 0, ""  # outside the repository
     area = area_for(path.replace(os.sep, "/"), load_pack())
@@ -166,6 +168,22 @@ def _commit(brain, state, session, area):
             break
         state.data = {k: v for k, v in state.data.items() if k == "seen"}
     raise RuntimeError(f"brain_commit of {area}: {result.get('code')}: {result.get('error', '')}")
+
+
+def toplevel(path):
+    """The top of the Git checkout (a worktree's own folder, not the main one) that holds ``path``, which may not exist
+    yet; None outside Git."""
+    while path and not os.path.isdir(path):
+        parent = os.path.dirname(path)
+        if parent == path:
+            return None
+        path = parent
+    try:
+        out = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=path, capture_output=True, text=True,
+                             timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return os.path.realpath(out.stdout.strip()) if out.returncode == 0 and out.stdout.strip() else None
 
 
 def changed_files(root):
@@ -391,7 +409,10 @@ def main(argv=None):
 
 
 def _dispatch(mode, event):
-    root = os.environ.get("CLAUDE_PROJECT_DIR") or event.get("cwd") or os.getcwd()
+    # The session's own checkout: CLAUDE_PROJECT_DIR is the main one even when the session works in a worktree inside
+    # it, where every path would then fall outside the pack's areas and pass unseen.
+    project = os.environ.get("CLAUDE_PROJECT_DIR")
+    root = toplevel(event.get("cwd") or "") or project or event.get("cwd") or os.getcwd()
     directory = shared_brain(root)
     if mode in ("pre", "bash"):
         status, message = (pre if mode == "pre" else bash)(event, root, directory)
