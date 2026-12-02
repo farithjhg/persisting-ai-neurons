@@ -15,8 +15,6 @@ import time
 from urllib.parse import quote, urlsplit
 from uuid import uuid4
 
-from dotenv import load_dotenv
-
 
 BASE_URL = "http://127.0.0.1:8001"
 BRAIN_NAME = "demo-support"
@@ -218,7 +216,12 @@ def main(argv=None):
     parser.add_argument("--timeout", type=float, default=TIMEOUT)
     parser.add_argument("--verbose", action="store_true", help="print synthetic JSON request and response bodies")
     args = parser.parse_args(argv)
-    load_dotenv(Path(__file__).with_name(".env"), override=False)
+    try:  # python-dotenv is optional: without it, the tokens come from the environment alone
+        from dotenv import load_dotenv
+    except ImportError:
+        pass
+    else:
+        load_dotenv(Path(__file__).with_name(".env"), override=False)
     try:
         client = DemoClient(args.url, args.brain, os.environ.get("NEURONS_BRAIN_TOKEN"),
                             os.environ.get("NEURONS_ADMIN_TOKEN"), args.timeout, args.verbose)
