@@ -16,6 +16,18 @@
       "text": "The console reads the hygiene report and inspect --hygiene output: after changing neurons/hygiene.py or neurons/maintain.py, run npm --prefix apps/console test, not only the Python tests.",
       "check": "npm --prefix apps/console test",
       "expect": "pass"
+    },
+    {
+      "key": "trap:console-csp",
+      "text": "The console's CSP is style-src 'self': inline style attributes (element(..., { style })) are silently blocked and its unit tests don't render, so they still pass; put styles in public/style.css classes.",
+      "check": "grep -q \"style-src 'self'\" apps/console/server.mjs",
+      "expect": "pass"
+    },
+    {
+      "key": "verify:neurons-readme-examples",
+      "text": "tests/brain/test_packaging.py runs every python block of neurons/README.md, joined, outside the repository and asserts what they print: after changing a README example, run python3 -m unittest -v discover -s tests/brain -t tests -p test_packaging.py and update its assertions.",
+      "check": "grep -q readme_blocks tests/brain/test_packaging.py",
+      "expect": "pass"
     }
   ]
 }
