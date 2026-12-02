@@ -1,5 +1,7 @@
-"""Claude Code hooks that put every file edit through the repo brain, so an agent no longer has to remember to:
+"""Claude Code hooks that put every action through the repo brain, so an agent no longer has to remember to:
 
+    python3 -m examples.repo_brain.hook gate    PreToolUse (every tool): classify, log, gate; runs pre / bash-pre
+    python3 -m examples.repo_brain.hook observe PostToolUse and PostToolUseFailure (every tool): runs post / bash
     python3 -m examples.repo_brain.hook pre     PreToolUse  (Edit|Write|MultiEdit|NotebookEdit)
     python3 -m examples.repo_brain.hook post    PostToolUse (same tools): tells the agent its episode, once
     python3 -m examples.repo_brain.hook end     SessionEnd: closes the session's episode
@@ -13,8 +15,17 @@
 opens one episode per Claude Code session on the first edit (kind ``session``, context ``{"session": <id>}``),
 and commits the area there unless it already is. A vetoed commit blocks the edit (exit 2, the brain's reason on
 stderr, which Claude Code shows the agent); ``constraint:human-only`` makes that true of the harness gate files in
-every session. Anything else that goes wrong (no Git, the brain busy for 5 s, a bad input) never blocks an edit: the
-hook says so on stderr and lets it through.
+every session.
+
+**The gate** (``gate``, docs/ORCHESTRATOR_CONTRACT.md step 2) sees every tool call. It classifies it: a **read** (no
+side effect outside the session: Read, Grep, Glob, a search, the task list) or an **act** (an edit, a command, a web
+fetch, another MCP server's tool, a subagent, anything unknown), and the brain's own MCP tools as **brain**. Every call
+is logged to ``<brain>/gate.jsonl`` with its class and the decision, and ``observe`` logs its result. Edits and
+commands then go through ``pre`` and ``bash-pre`` as before. **It fails closed:** when an act needed the brain and
+the brain could not answer (busy for 5 s, broken, a bad input), the act is refused with the reason (exit 2); a read
+still runs and is logged ``unchecked``. A human who must work while the brain is down starts Claude Code with
+``NEURONS_FAIL_OPEN=1``; an agent can't set its own hooks' environment. The modes ``pre``, ``bash-pre``, ``post`` and
+``bash`` on their own keep their old behavior: what goes wrong never blocks.
 
 A shell command (``sed``, a script, ``git checkout``) can change files the edit tools never see. After each Bash call
 ``bash`` compares ``git status`` with what it saw last (at session start, or the previous Bash call): every file the
@@ -518,6 +529,89 @@ def end(event, directory):
     state.remove()
 
 
+READ_TOOLS = frozenset({"Read", "Glob", "Grep", "LS", "NotebookRead", "WebSearch", "ToolSearch", "TodoWrite", "TodoRead",
+                        "TaskCreate", "TaskUpdate", "TaskGet", "TaskList", "AskUserQuestion", "EnterPlanMode",
+                        "ExitPlanMode", "ListMcpResourcesTool", "ReadMcpResourceTool"})
+BRAIN_TOOL_PREFIX = "mcp__repo-brain__"
+FAIL_OPEN = "NEURONS_FAIL_OPEN"
+GATE_LOG = "gate.jsonl"
+
+
+def classify(tool):
+    """``read`` (no side effect outside the session), ``brain`` (the brain's own MCP tools, journaled by the brain) or
+    ``act`` (everything else, an unknown tool included: a side effect is assumed until shown otherwise)."""
+    if tool in READ_TOOLS:
+        return "read"
+    if tool.startswith(BRAIN_TOOL_PREFIX):
+        return "brain"
+    return "act"
+
+
+def _target(event):
+    args = event.get("tool_input") or {}
+    for key in ("file_path", "notebook_path", "path", "url", "pattern", "query"):
+        if isinstance(args.get(key), str):
+            return args[key][:300]
+    command = args.get("command")
+    return command[:300] if isinstance(command, str) else None
+
+
+def _gate_log(directory, row):
+    """One JSON line per gate decision or result in ``<brain>/gate.jsonl`` (O_APPEND, so sessions can share it)."""
+    try:
+        os.makedirs(directory, mode=0o700, exist_ok=True)
+        fd = os.open(os.path.join(directory, GATE_LOG), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        try:
+            os.write(fd, (json.dumps(row) + "\n").encode("utf-8"))
+        finally:
+            os.close(fd)
+    except OSError as error:
+        print(f"repo-brain gate: could not log ({error})", file=sys.stderr)
+
+
+def _refused(tool, error):
+    return (f"Repo brain could not check this {tool} call ({type(error).__name__}: {error}), so it is refused: the "
+            f"gate fails closed. Retry shortly. If the brain stays down, a human can start Claude Code with "
+            f"{FAIL_OPEN}=1 to let actions through unchecked.")
+
+
+def gate(event, root, directory):
+    """PreToolUse for every tool: (exit status, message). See the module docstring."""
+    tool = event.get("tool_name") or ""
+    kind = classify(tool)
+    try:
+        if tool in TOOLS:
+            status, message = pre(event, root, directory)
+        elif tool == "Bash":
+            bash_pre(event, root, directory)
+            status, message = 0, ""
+        else:
+            status, message = 0, ""
+        decision = "veto" if status == 2 else "allow"
+    except Exception as error:
+        if kind == "act" and not os.environ.get(FAIL_OPEN):
+            status, message, decision = 2, _refused(tool, error), "refused"
+        else:
+            status, message, decision = 0, f"repo-brain gate: {type(error).__name__}: {error}; the {tool} call runs unchecked", "unchecked"
+    _gate_log(directory, {"ts": round(time.time(), 3), "phase": "gate", "session": event.get("session_id"),
+                          "tool": tool, "class": kind, "target": _target(event), "decision": decision})
+    return status, message
+
+
+def observe(event, root, directory):
+    """PostToolUse / PostToolUseFailure for every tool: (exit status, message, additional context or None)."""
+    tool = event.get("tool_name") or ""
+    failed = event.get("hook_event_name") == "PostToolUseFailure"
+    _gate_log(directory, {"ts": round(time.time(), 3), "phase": "result", "session": event.get("session_id"),
+                          "tool": tool, "class": classify(tool), "ok": not failed})
+    if tool == "Bash":
+        status, message = bash(event, root, directory)
+        return status, message, None
+    if tool in TOOLS and not failed and os.path.isdir(directory):
+        return 0, "", post(event, directory)
+    return 0, "", None
+
+
 TRACE = "NEURONS_HOOK_TRACE"
 
 
@@ -540,6 +634,17 @@ def _trace(mode, event, status, started):
         pass  # a trace never changes what the hook does
 
 
+def _trace_mode(mode, event):
+    """The mode a trace line names: ``gate`` and ``observe`` report the edit or command step they ran (``pre``,
+    ``bash-pre``, ``post``, ``bash``), so evaluations that look for those still see them."""
+    tool = event.get("tool_name") if isinstance(event, dict) else None
+    if mode == "gate":
+        return "pre" if tool in TOOLS else "bash-pre" if tool == "Bash" else "gate"
+    if mode == "observe":
+        return "post" if tool in TOOLS else "bash" if tool == "Bash" else "observe"
+    return mode
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     mode = argv[0] if argv else ""
@@ -547,9 +652,13 @@ def main(argv=None):
     try:
         event = json.load(sys.stdin)
         status = _dispatch(mode, event)
-    except Exception as error:  # never block an edit on the hook's own failure
-        print(f"repo-brain hook ({mode}): {type(error).__name__}: {error}; the edit is not checked", file=sys.stderr)
-    _trace(mode, event if isinstance(event, dict) else {}, status, started)
+    except Exception as error:
+        if mode == "gate" and not os.environ.get(FAIL_OPEN):  # an unreadable call can't be shown to be a read
+            print(_refused("tool", error), file=sys.stderr)
+            status = 2
+        else:  # every other mode never blocks on the hook's own failure
+            print(f"repo-brain hook ({mode}): {type(error).__name__}: {error}; the edit is not checked", file=sys.stderr)
+    _trace(_trace_mode(mode, event), event if isinstance(event, dict) else {}, status, started)
     return status
 
 
@@ -559,6 +668,18 @@ def _dispatch(mode, event):
     project = os.environ.get("CLAUDE_PROJECT_DIR")
     root = toplevel(event.get("cwd") or "") or project or event.get("cwd") or os.getcwd()
     directory = shared_brain(root)
+    if mode == "gate":
+        status, message = gate(event, root, directory)
+        if message:
+            print(message, file=sys.stderr)
+        return status
+    if mode == "observe":
+        status, message, context = observe(event, root, directory)
+        if message:
+            print(message, file=sys.stderr)
+        if context:
+            print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": context}}))
+        return status
     if mode in ("pre", "bash"):
         status, message = (pre if mode == "pre" else bash)(event, root, directory)
         if message:
@@ -592,7 +713,8 @@ def _dispatch(mode, event):
         if reason:
             print(json.dumps({"decision": "block", "reason": reason}))
         return 0
-    print(f"repo-brain hook: unknown mode {mode!r} (pre, post, end, start, bash-pre, bash, prompt or stop)",
+    print(f"repo-brain hook: unknown mode {mode!r} (gate, observe, pre, post, end, start, bash-pre, bash, prompt or "
+          "stop)",
           file=sys.stderr)
     return 0
 

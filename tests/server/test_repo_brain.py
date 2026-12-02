@@ -19,7 +19,7 @@ from neurons.mcp import LocalBackend, McpServer
 ROOT = Path(__file__).resolve().parents[2]
 PACK_FILE = ROOT / "examples" / "repo_brain" / "pack.json"
 MANIFEST = "pack:repo"
-AREAS = ["neurons", "neurons-store", "neurons-api", "apps", "project", "examples", "tests", "docs", "harness-spec", "harness-gate"]
+AREAS = ["neurons", "neurons-store", "neurons-api", "apps", "project", "examples", "tests", "docs", "harness-spec", "harness-gate", "wiring"]
 RUNTIME = {".harness/active", ".harness/.approved"}  # created by approve.sh, never tracked
 CHECKS = ("check:brain-tests", "check:all-tests", "check:dod", "check:console-tests")
 TASK_SCOPE, HUMAN_ONLY = "constraint:task-scope", "constraint:human-only"
@@ -77,7 +77,8 @@ class RepoBrainPackTest(unittest.TestCase):
         self.assertIn("guard:human-only", self.facts)
         self.assertIn(("area:harness-gate", "guarded_as", "guard:human-only"), self.synapses)
         guarded = {s for s, r, _ in self.synapses if r == "guarded_as"}
-        self.assertEqual(guarded, {"area:harness-gate"})  # this task's choice: GOAL guards only the gate files
+        self.assertEqual(guarded, {"area:harness-gate", "area:wiring"})  # the gate files and the hooks' wiring
+        self.assertEqual(self.facts["area:wiring"]["props"]["paths"], [".claude/settings.json"])
         for cid in CHECKS:
             self.assertEqual(self.facts[cid]["type"], "check")
             self.assertTrue(self.facts[cid]["props"].get("command"), cid)

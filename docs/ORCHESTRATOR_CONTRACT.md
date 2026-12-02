@@ -1,7 +1,7 @@
 # Orchestrator contract
 
-**Status:** draft 1, 2026-12-02. Nothing here is implemented beyond what the table in "What exists today" marks as
-existing.
+**Status:** draft 2, 2026-12-02. Implemented: what the table in "What exists today" marks as existing, including the
+gate on every tool, fail closed, and the guarded wiring.
 
 ## Purpose
 
@@ -147,19 +147,37 @@ Each obligation is a MUST and is tested.
 | Step | Claude Code event | Neurons call | Today |
 | --- | --- | --- | --- |
 | 1 Open | `UserPromptSubmit`, `SessionStart` | `open_episode`, `resolve` | One episode per **session**, opened on the first edit; a briefing at session start and recall on prompts. **New:** one episode per interaction, opened at the prompt. |
-| 2 Gate | `PreToolUse` | `commit`, constraints, `suggest` | Edit tools and Bash only. **New:** every tool (`matcher: "*"`), read/act classification, fail closed. |
-| 3 Observe | `PostToolUse`, `PostToolUseFailure` | `record`, `settle` | Bash and edit tools, settle from real exit status. **New:** every tool, `record` of each result. |
+| 2 Gate | `PreToolUse` (`*`) | `commit`, constraints, `suggest` | **Exists:** every tool goes through `hook gate`, classified read, act or brain and logged to `<brain>/gate.jsonl`; edits commit their area; fail closed for acts. |
+| 3 Observe | `PostToolUse`, `PostToolUseFailure` (`*`) | `record`, `settle` | **Exists:** every tool's result is logged by `hook observe`; Bash and edits settle from real exit status. **New:** `record` of each result in the episode. |
 | 4 Extract | `Stop`, `PreCompact` | `observe` | The stop hook asks the agent once per session to propose a lesson. **New:** an extractor proposes candidates every interaction. |
 | 5 Admit | none (orchestrator) | `publish` | A1 exists (`learn propose`, `recheck`, CI `verify`). A2 exists in `neurons/trust.py`, not wired to this flow. **New:** A3, and A2 wiring. |
 | 6 Outcome | `Stop`, the user's next prompt | `settle` | Only when a check goes red then green. **New:** an explicit outcome every interaction. |
 | 7 Close | `Stop`, `SessionEnd` | `close_episode` | At session end. **New:** at the end of each interaction. |
 
-**Gaps that break the invariant today**, in the order to close them:
+**Closed** (2026-12-02):
 
-1. `.claude/settings.json` belongs to no area, so an agent can edit the hooks away (obligation 9).
-2. The gate sees only edit tools and Bash: reads, web calls and MCP calls pass unseen (obligation 1).
-3. The hooks fail open on any error (obligation 2).
+1. ~~`.claude/settings.json` belongs to no area~~: it is `area:wiring`, guarded by `constraint:human-only` like the
+   harness gate. An edit of it is refused; a shell command that changes it is caught after it ran and reported to
+   revert (obligation 9).
+2. ~~The gate sees only edit tools and Bash~~: `PreToolUse`, `PostToolUse` and `PostToolUseFailure` match every tool
+   (obligation 1).
+3. ~~The hooks fail open~~: an act the brain could not check is refused; a read runs, logged `unchecked`;
+   `NEURONS_FAIL_OPEN=1`, set by the human who starts Claude Code, opens it (obligation 2).
+
+**Still open:**
+
 4. Outcomes are recorded only by chance, when a check goes red and then green (obligation 6).
+5. One episode per session, not per interaction (step 1).
+6. No extractor (step 4), A2 not wired, no A3 (step 5).
+
+**Limits of the gate as built:**
+
+- A shell command is checked before it runs only for what the brain can know then: it does not name the files it
+  will change, so its areas are committed after it ran, and a change to a vetoed area is reported to revert, not
+  prevented. A busy brain therefore does not refuse a command; it refuses an edit.
+- Read, act and brain are classified by tool name. A tool not on the read list is an act, which errs toward checking.
+- If the hook process itself does not answer within Claude Code's hook timeout (15 s), what Claude Code does is
+  outside the gate's control.
 
 ## How to test the contract
 

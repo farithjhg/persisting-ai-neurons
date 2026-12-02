@@ -1,7 +1,7 @@
 {
   "schema": "neurons.pack/1",
   "id": "repo",
-  "version": "5",
+  "version": "6",
   "description": "This repository's own development: areas, checks and the harness invariants.",
   "facts": [
     {
@@ -118,6 +118,16 @@
       }
     },
     {
+      "id": "area:wiring",
+      "type": "area",
+      "props": {
+        "paths": [
+          ".claude/settings.json"
+        ],
+        "name": "the hooks' wiring: what makes every action pass through the brain, changed by the human only"
+      }
+    },
+    {
       "id": "scope:neurons",
       "type": "scope"
     },
@@ -151,6 +161,10 @@
     },
     {
       "id": "scope:harness-gate",
+      "type": "scope"
+    },
+    {
+      "id": "scope:wiring",
       "type": "scope"
     },
     {
@@ -247,7 +261,17 @@
       "dst": "scope:harness-gate"
     },
     {
+      "src": "area:wiring",
+      "rel": "in_scope",
+      "dst": "scope:wiring"
+    },
+    {
       "src": "area:harness-gate",
+      "rel": "guarded_as",
+      "dst": "guard:human-only"
+    },
+    {
+      "src": "area:wiring",
       "rel": "guarded_as",
       "dst": "guard:human-only"
     },

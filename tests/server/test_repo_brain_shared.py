@@ -129,7 +129,7 @@ class FinerAreasTest(unittest.TestCase):
         self.assertEqual(hook.area_for("README.md", pack), "area:docs")
         self.assertEqual(hook.area_for("docs/x.md", pack), "area:docs")
         self.assertEqual(hook.area_for(".harness/active", pack), "area:harness-gate")
-        self.assertIsNone(hook.area_for(".claude/settings.json", pack))
+        self.assertEqual(hook.area_for(".claude/settings.json", pack), "area:wiring")
         self.assertIsNone(hook.area_for("neurons", pack))
         priors = {(s["src"], s["dst"]): s["weight"] for s in pack["synapses"] if s["rel"] == "verified_by"}
         api = {dst: w for (src, dst), w in priors.items() if src == "area:neurons-api"}
@@ -174,7 +174,7 @@ class HookTest(Temp):
         self.assertIn("constraint:task-scope", err)
 
     def test_files_in_no_area_other_tools_and_bad_input_pass_untouched(self):
-        for kwargs in ({"path": ".claude/settings.json"}, {"path": "/etc/hosts"}, {"tool": "Read"},
+        for kwargs in ({"path": "notes.txt"}, {"path": "/etc/hosts"}, {"tool": "Read"},
                        {"session": "../escape"}):
             self.assertEqual(self.run_hook("pre", **kwargs)[0], 0, kwargs)
         self.assertFalse(os.path.exists(self.brain), "nothing touched the brain")
@@ -323,18 +323,25 @@ class DoctorTest(Temp):
         self.assertEqual(found["brain integrity"]["status"], "fail")
         self.assertIn("neurons.maintain repair", found["brain integrity"]["fix"])
 
+    def test_a_gate_that_does_not_see_every_tool_fails(self):
+        from examples.repo_brain import doctor
+        root = os.path.join(self.root, "checkout")
+        os.makedirs(os.path.join(root, ".claude"))
+        settings = json.loads((ROOT / ".claude" / "settings.json").read_text(encoding="utf-8"))
+        settings["hooks"]["PreToolUse"][0]["matcher"] = "Edit"
+        Path(root, ".claude", "settings.json").write_text(json.dumps(settings))
+        with mock.patch.dict(os.environ, {"NEURONS_REPO_BRAIN": self.brain}):
+            found = {r["check"]: r for r in doctor.diagnose(root)}
+        self.assertEqual(found["hooks"]["status"], "fail")
+        self.assertIn("gate on PreToolUse for every tool", found["hooks"]["detail"])
+
 
 class SettingsTest(unittest.TestCase):
-    def test_the_hooks_are_registered_for_edits_commands_and_the_session(self):
+    def test_every_tool_call_goes_through_the_gate_and_the_session_is_hooked(self):
         hooks = json.loads((ROOT / ".claude" / "settings.json").read_text(encoding="utf-8"))["hooks"]
         command = lambda entry: entry["hooks"][0]["command"]
-        pre = {e["matcher"]: command(e) for e in hooks["PreToolUse"]}
-        self.assertEqual(set(pre), {"|".join(hook.TOOLS), "Bash"})
-        self.assertTrue(pre["|".join(hook.TOOLS)].endswith("examples.repo_brain.hook pre"))
-        self.assertTrue(pre["Bash"].endswith("examples.repo_brain.hook bash-pre"))
-        post = {e["matcher"]: command(e) for e in hooks["PostToolUse"]}
-        self.assertTrue(post["|".join(hook.TOOLS)].endswith("hook post"))
-        self.assertTrue(post["Bash"].endswith("hook bash"))
+        for event, mode in (("PreToolUse", "gate"), ("PostToolUse", "observe"), ("PostToolUseFailure", "observe")):
+            self.assertEqual([(e["matcher"], command(e).rsplit(" ", 1)[1]) for e in hooks[event]], [("*", mode)], event)
         self.assertTrue(any(command(e).endswith("hook start") and "matcher" not in e for e in hooks["SessionStart"]))
         self.assertTrue(hooks["SessionEnd"][0]["hooks"][0]["command"].endswith("examples.repo_brain.hook end"))
         self.assertIn("Stop", hooks, "the harness gate hook is kept")

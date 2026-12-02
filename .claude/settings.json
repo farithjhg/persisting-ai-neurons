@@ -20,25 +20,19 @@
                     "command": "cd \"$CLAUDE_PROJECT_DIR\" && python3 -m examples.repo_brain.hook start" }] }
     ],
     "PreToolUse": [
-      { "matcher": "Edit|Write|MultiEdit|NotebookEdit",
+      { "matcher": "*",
         "hooks": [{ "type": "command", "timeout": 15,
-                    "command": "cd \"$CLAUDE_PROJECT_DIR\" && python3 -m examples.repo_brain.hook pre" }] },
-      { "matcher": "Bash",
-        "hooks": [{ "type": "command", "timeout": 15,
-                    "command": "cd \"$CLAUDE_PROJECT_DIR\" && python3 -m examples.repo_brain.hook bash-pre" }] }
+                    "command": "cd \"$CLAUDE_PROJECT_DIR\" && python3 -m examples.repo_brain.hook gate" }] }
     ],
     "PostToolUse": [
-      { "matcher": "Edit|Write|MultiEdit|NotebookEdit",
-        "hooks": [{ "type": "command", "timeout": 15,
-                    "command": "cd \"$CLAUDE_PROJECT_DIR\" && python3 -m examples.repo_brain.hook post" }] },
-      { "matcher": "Bash",
+      { "matcher": "*",
         "hooks": [{ "type": "command", "timeout": 30,
-                    "command": "cd \"$CLAUDE_PROJECT_DIR\" && python3 -m examples.repo_brain.hook bash" }] }
+                    "command": "cd \"$CLAUDE_PROJECT_DIR\" && python3 -m examples.repo_brain.hook observe" }] }
     ],
     "PostToolUseFailure": [
-      { "matcher": "Bash",
+      { "matcher": "*",
         "hooks": [{ "type": "command", "timeout": 30,
-                    "command": "cd \"$CLAUDE_PROJECT_DIR\" && python3 -m examples.repo_brain.hook bash" }] }
+                    "command": "cd \"$CLAUDE_PROJECT_DIR\" && python3 -m examples.repo_brain.hook observe" }] }
     ],
     "SessionEnd": [
       { "hooks": [{ "type": "command", "timeout": 15,
