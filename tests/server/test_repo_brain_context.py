@@ -52,7 +52,7 @@ class ContextTest(unittest.TestCase):
 
     def test_a_check_that_goes_red_then_green_is_accepted_and_briefed_to_the_next_session(self):
         self.work("s1")
-        self.command("s1", f"PATH=/opt/homebrew/bin:$PATH {BRAIN_TESTS} 2>&1 | tail", red=True)
+        self.command("s1", f"cd {ROOT} && PATH=/opt/homebrew/bin:$PATH {BRAIN_TESTS} > /tmp/log 2>&1", red=True)
         self.assertEqual(self.settles(), [], "red alone settles nothing")
         self.command("s1", BRAIN_TESTS, red=False)
         self.assertEqual(self.settles(), ["accepted"])
@@ -72,6 +72,20 @@ class ContextTest(unittest.TestCase):
         self.command("s1", SERVER_TESTS, red=False)
         self.assertEqual(self.settles(), ["rejected"])
 
+    def test_a_run_whose_exit_status_is_not_the_checks_is_not_counted(self):
+        """A piped run reports the pipe's last status, a narrower run is another suite, and a command that only
+        mentions the check runs something else: none of them is a red or a green of the check."""
+        self.work("s1")
+        for command in (f"{BRAIN_TESTS} 2>&1 | tail -3", f"{BRAIN_TESTS} -p test_store.py", f"{BRAIN_TESTS}; echo done",
+                        f"python3 -m examples.repo_brain.learn propose --key k --text t --check \"{BRAIN_TESTS}\" "
+                        "--expect pass"):
+            self.command("s1", command, red=True)
+        self.command("s1", BRAIN_TESTS, red=False)
+        self.assertEqual(self.settles(), [], "no red of the check was seen, so its green caught nothing")
+        self.command("s1", BRAIN_TESTS, red=True)
+        self.command("s1", BRAIN_TESTS, red=False)
+        self.assertEqual(self.settles(), ["accepted"])
+
     def test_a_check_that_only_stays_red_or_green_settles_nothing(self):
         self.work("s1")
         self.command("s1", BRAIN_TESTS, red=True)
@@ -80,7 +94,7 @@ class ContextTest(unittest.TestCase):
         self.assertEqual(self.settles(), [])
 
     def test_the_briefing_carries_lessons_the_open_episode_and_after_a_summary_asks_for_lessons(self):
-        learn.propose("trap:context", "A lesson every session should start with.", "true", "pass", str(ROOT), self.brain)
+        learn.propose("trap:context", "A lesson every session should start with.", "true", "pass", str(ROOT), self.brain, record=False)
         brief = self.hook("start", {"session_id": "s1", "source": "startup"})
         self.assertIn("A lesson every session should start with. [trap:context]", brief)
         self.assertNotIn("context was just summarized", brief)
@@ -92,8 +106,18 @@ class ContextTest(unittest.TestCase):
         self.assertIn("context was just summarized", resumed)
         self.assertIn("examples.repo_brain.learn propose", resumed)
 
-    def test_no_brain_no_briefing(self):
-        self.assertIsNone(self.hook("start", {"session_id": "s1", "source": "compact"}))
+    def test_no_brain_briefs_only_the_committed_lessons_as_unproven(self):
+        """A fresh clone or cloud session has no brain: it is told what lessons.jsonl commits, marked as not proved by
+        this brain, and nothing else (no rankings, no episode, no request for lessons)."""
+        told = self.hook("start", {"session_id": "s1", "source": "compact"})
+        committed = learn.read_file(str(ROOT))
+        if not committed:
+            self.assertIsNone(told)
+            return
+        self.assertTrue(told.startswith("Repo lessons committed in lessons.jsonl that this brain has not proved yet"))
+        for key in committed:
+            self.assertIn(f"[{key}", told)
+        self.assertNotIn("propose it now", told)
 
 
 if __name__ == "__main__":

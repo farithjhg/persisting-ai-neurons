@@ -1,0 +1,1 @@
+{"key": "trap:console-csp", "text": "The console's CSP is style-src 'self': inline style attributes are silently blocked; put styles in style.css classes.", "check": "grep -q \"style-src 'self'\" apps/console/server.mjs", "expect": "pass", "proven_at": "11b0fa0416e89f803b9d799bcd8f0ea0e08beb50"}

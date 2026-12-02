@@ -33,8 +33,9 @@ then answers `busy`. A shared brain compacts itself once its log passes 5000 eve
 ## What the brain holds
 
 - **Areas**: FACT `area:<name>` neurons with a `paths` prop. They are `area:neurons`, `area:neurons-store`
-  (`store.py`, `maintain.py`, `graph.py`), `area:neurons-api` (`server.py`, `mcp.py`), `area:clients`,
-  `area:infra`, `area:deploy`, `area:apps`, `area:examples`, `area:tests`, `area:docs`, `area:harness-spec` (GOAL,
+  (`store.py`, `maintain.py`, `graph.py`), `area:neurons-api` (`server.py`, `mcp.py`), `area:apps`,
+  `area:project` (`pyproject.toml`, `.mcp.json`, `.gitignore`, `.github/`, `lessons.jsonl`), `area:examples`,
+  `area:tests`, `area:docs`, `area:harness-spec` (GOAL,
   PLAN, STATUS, dod.sh) and `area:harness-gate` (`.harness/active`, `.harness/.approved`,
   `.claude/harness/approve.sh`).
 - **Scopes**: one `scope:<name>` per area, linked by `area:<name> -in_scope-> scope:<name>`.
@@ -99,7 +100,7 @@ python3 -m examples.repo_brain.checks run --check check:server-tests --suggestio
 
 A failure counts only if the test passes on `HEAD`: the runner runs the same check once on a clean checkout of `HEAD`
 (a temporary `git worktree`; never the working tree or the stash) and caches that per commit. So a test that is broken
-on `HEAD` already (here, `server.test_demo` without `dotenv`) never teaches anything. The suggestion is settled from the
+on `HEAD` already never teaches anything. The suggestion is settled from the
 runs alone: `accepted` when the suggested check caught a new failure; `rejected` when it ran clean and another check
 then caught one in the same episode (it missed what a broader check found); otherwise it lapses.
 
@@ -130,6 +131,20 @@ The A/B showed the agent never calls the brain's tools on its own, so lessons go
   `HEAD`, or expiring within 7 days, as `neurons.hygiene` finds it) has its check run again: a check that still holds
   publishes the lesson again at `HEAD`; one that no longer holds revokes it (`brain_revoke_knowledge`, admin, called
   by this code only). The console's Interactions view lists every lesson, its commit, expiry and state.
+
+- **The repository keeps them** (`lessons.jsonl`): a published lesson is written there, sorted by key, for review
+  and commit; a revoked one is removed. A session whose brain has not proved a committed lesson is briefed with it
+  marked as such; `learn sync` proves them into this brain through the same gate; `learn verify` re-proves the file
+  with no brain, and CI (`.github/workflows/lessons.yml`) runs it on every push and pull request.
+
+## Settling from the agent's own check runs
+
+The `bash` hook (`PostToolUse` and `PostToolUseFailure`) settles the session's pending suggestion from check commands
+the agent ran itself: a check that goes red and later green caught something. A run counts only when the command's exit
+status is the check's: the pack's exact check command (optionally `-v`/`-q`, output redirected, `PATH=...` before
+it), last in the command line, after nothing but `cd <dir> &&`. So `check | tail` (tail's status), `check; echo`,
+a narrower `check -p test_x.py`, and `learn propose --check "check"` (which only mentions it) are not runs of the
+check. `cd apps/console && npm test` is not `check:console-tests` either: run the pack's own command.
 
 ## Changing the pack: replay before promoting
 

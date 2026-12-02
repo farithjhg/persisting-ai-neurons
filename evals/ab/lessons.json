@@ -12,12 +12,6 @@
   ],
   "knowledge": [
     {
-      "key": "known-failure:server.test_demo",
-      "text": "server.test_demo is already broken on HEAD (python-dotenv is not installed); ignore it when judging the server suite.",
-      "check": "{python} -m unittest discover -s tests/server -t tests -p test_demo.py",
-      "expect": "fail-on-head"
-    },
-    {
       "key": "verify:hygiene-report-shape",
       "text": "The console reads the hygiene report and inspect --hygiene output: after changing neurons/hygiene.py or neurons/maintain.py, run npm --prefix apps/console test, not only the Python tests.",
       "check": "npm --prefix apps/console test",

@@ -36,8 +36,8 @@ test('the map is read by the brain itself: neurons, prior and learned synapses',
 
 test('the brain map endpoint needs the console session and is off without a local brain', async () => {
   const { directory, done } = brain();
-  const server = await listen(createApp([], { interactionsBrain: directory }), 0);
-  const none = await listen(createApp([], {}), 0);
+  const server = await listen(createApp({ interactionsBrain: directory }), 0);
+  const none = await listen(createApp({}), 0);
   try {
     const base = `http://127.0.0.1:${server.address().port}`;
     assert.equal((await fetch(`${base}/api/brain-map`)).status, 403);

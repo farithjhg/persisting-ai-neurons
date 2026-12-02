@@ -1,7 +1,7 @@
 {
   "schema": "neurons.pack/1",
   "id": "repo",
-  "version": "4",
+  "version": "5",
   "description": "This repository's own development: areas, checks and the harness invariants.",
   "facts": [
     {
@@ -38,43 +38,27 @@
       }
     },
     {
-      "id": "area:clients",
-      "type": "area",
-      "props": {
-        "paths": [
-          "clients/"
-        ],
-        "name": "API clients"
-      }
-    },
-    {
-      "id": "area:infra",
-      "type": "area",
-      "props": {
-        "paths": [
-          "infra/"
-        ],
-        "name": "Terraform for the brain server"
-      }
-    },
-    {
-      "id": "area:deploy",
-      "type": "area",
-      "props": {
-        "paths": [
-          "deploy/"
-        ],
-        "name": "deployment helpers"
-      }
-    },
-    {
       "id": "area:apps",
       "type": "area",
       "props": {
         "paths": [
           "apps/"
         ],
-        "name": "console and demo apps"
+        "name": "Brain console"
+      }
+    },
+    {
+      "id": "area:project",
+      "type": "area",
+      "props": {
+        "paths": [
+          "pyproject.toml",
+          ".mcp.json",
+          ".gitignore",
+          ".github/",
+          "lessons.jsonl"
+        ],
+        "name": "project configuration and CI"
       }
     },
     {
@@ -146,18 +130,6 @@
       "type": "scope"
     },
     {
-      "id": "scope:clients",
-      "type": "scope"
-    },
-    {
-      "id": "scope:infra",
-      "type": "scope"
-    },
-    {
-      "id": "scope:deploy",
-      "type": "scope"
-    },
-    {
       "id": "scope:apps",
       "type": "scope"
     },
@@ -179,6 +151,10 @@
     },
     {
       "id": "scope:harness-gate",
+      "type": "scope"
+    },
+    {
+      "id": "scope:project",
       "type": "scope"
     },
     {
@@ -239,21 +215,6 @@
       "src": "area:neurons-api",
       "rel": "in_scope",
       "dst": "scope:neurons-api"
-    },
-    {
-      "src": "area:clients",
-      "rel": "in_scope",
-      "dst": "scope:clients"
-    },
-    {
-      "src": "area:infra",
-      "rel": "in_scope",
-      "dst": "scope:infra"
-    },
-    {
-      "src": "area:deploy",
-      "rel": "in_scope",
-      "dst": "scope:deploy"
     },
     {
       "src": "area:apps",
@@ -363,30 +324,6 @@
       "weight": 0.2
     },
     {
-      "src": "area:clients",
-      "rel": "verified_by",
-      "dst": "check:all-tests",
-      "weight": 0.5
-    },
-    {
-      "src": "area:clients",
-      "rel": "verified_by",
-      "dst": "check:dod",
-      "weight": 0.3
-    },
-    {
-      "src": "area:infra",
-      "rel": "verified_by",
-      "dst": "check:dod",
-      "weight": 0.5
-    },
-    {
-      "src": "area:deploy",
-      "rel": "verified_by",
-      "dst": "check:dod",
-      "weight": 0.5
-    },
-    {
       "src": "area:apps",
       "rel": "verified_by",
       "dst": "check:console-tests",
@@ -451,6 +388,17 @@
       "rel": "verified_by",
       "dst": "check:dod",
       "weight": 0.6
+    },
+    {
+      "src": "area:project",
+      "rel": "in_scope",
+      "dst": "scope:project"
+    },
+    {
+      "src": "area:project",
+      "rel": "verified_by",
+      "dst": "check:all-tests",
+      "weight": 0.5
     }
   ],
   "constraints": [

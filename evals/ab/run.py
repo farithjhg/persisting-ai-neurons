@@ -51,6 +51,7 @@ if ROOT not in sys.path:
 
 from examples.repo_brain.checks import link_installed  # noqa: E402
 from examples.repo_brain.hook import TRACE, area_for  # noqa: E402
+from examples.repo_brain.learn import LESSONS_FILE  # noqa: E402
 from examples.repo_brain.seed import load_pack  # noqa: E402
 
 TOOLS = "Read,Edit,Write,Glob,Grep,Bash(python3:*),Bash(npm:*),Bash(git status:*),Bash(git diff:*)"
@@ -103,6 +104,11 @@ def worktree(arm):
     tree = os.path.join(base, "repo")
     subprocess.run(["git", "worktree", "add", "--detach", "-q", tree, "HEAD"], cwd=ROOT, check=True)
     link_installed(ROOT, tree)
+    # The repository's committed lessons stay out of both arms: what the brain arm knows is evals/ab/lessons.json's
+    # priming alone, and the control arm can't read the lessons the brain arm is told.
+    if os.path.exists(os.path.join(tree, LESSONS_FILE)):
+        subprocess.run(["git", "update-index", "--skip-worktree", LESSONS_FILE], cwd=tree, check=True)
+        os.remove(os.path.join(tree, LESSONS_FILE))
     if arm == "control":
         path = os.path.join(tree, ".claude", "settings.json")
         with open(path, encoding="utf-8") as f:

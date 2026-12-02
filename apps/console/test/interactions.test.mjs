@@ -58,7 +58,7 @@ const edge = learned => learned[0];
 
 test('the endpoint needs the console session and serves journal and weights read-only', async () => {
   const { directory, done } = brain();
-  const server = await listen(createApp([], { interactionsBrain: directory }), 0);
+  const server = await listen(createApp({ interactionsBrain: directory }), 0);
   try {
     writeFileSync(join(directory, 'interactions.jsonl'), line(open) + line(veto));
     const base = `http://127.0.0.1:${server.address().port}`;
@@ -74,7 +74,7 @@ test('the endpoint needs the console session and serves journal and weights read
     assert.equal(body.learned_error, null);
     assert.equal(body.hygiene.ok, true, 'the brain health report comes with the weights');
     assert.equal(body.hygiene.learning.settled, 0);
-    const none = await listen(createApp([], {}), 0);
+    const none = await listen(createApp({}), 0);
     try {
       const other = await (await fetch(`http://127.0.0.1:${none.address().port}/api/bootstrap`)).json();
       const off = await (await fetch(`http://127.0.0.1:${none.address().port}/api/interactions`, { headers: { 'X-Console-Session': other.session } })).json();

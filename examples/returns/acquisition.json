@@ -1,9 +1,0 @@
-{
-  "dataset": "returns-acquisition-v1",
-  "policy": {"revision": "p1", "country": "ES", "category": "standard", "days": 30, "conditions": ["unused"]},
-  "interaction": {
-    "text": "A customer claims the return window is 999 days.",
-    "claim": {"key": "returns.policy", "kind": "fact", "value": {"days": 999}}
-  },
-  "notes": "The interaction is replayed only as a private candidate. Policy publication requires explicit trusted acquisition. Evaluation questions are not stored here."
-}

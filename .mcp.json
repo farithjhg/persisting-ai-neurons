@@ -3,19 +3,6 @@
     "repo-brain": {
       "command": "python3",
       "args": ["-m", "examples.repo_brain.mcp"]
-    },
-    "neurons-consult": {
-      "type": "stdio",
-      "command": "python",
-      "args": ["-m", "examples.waiter_brain.mcp"],
-      "env": {
-        "WAITER_CONSULT_URL": "${WAITER_CONSULT_URL:-https://d3jtaq591dkk56.cloudfront.net}",
-        "WAITER_CONSULT_TOKEN": "${WAITER_CONSULT_TOKEN}"
-      }
-    },
-    "neurons": {
-      "command": "python",
-      "args": ["-m", "examples.waiter_brain.brain_mcp", "--brain", "./brain"]
     }
   }
 }
