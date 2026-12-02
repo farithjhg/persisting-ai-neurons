@@ -168,8 +168,8 @@ class HookTest(Temp):
         self.run_hook("pre")
         episode = json.loads(Path(self.brain, "sessions", "s-1.json").read_text())["episode"]
         server = McpServer(SharedBackend(self.brain, "repo-brain"))
-        call(server, "brain_record", {"episode": episode, "kind": "must_not_change", "mentions": ["scope:infra"]})
-        status, _, err = self.run_hook("pre", path="infra/main.tf")
+        call(server, "brain_record", {"episode": episode, "kind": "must_not_change", "mentions": ["scope:apps"]})
+        status, _, err = self.run_hook("pre", path="apps/main.mjs")
         self.assertEqual(status, 2)
         self.assertIn("constraint:task-scope", err)
 
@@ -216,7 +216,7 @@ class BashTest(Temp):
     def setUp(self):
         super().setUp()
         self.repo = os.path.join(self.root, "repo")
-        for path in ("docs/a.md", "infra/main.tf", ".harness/PLAN.md", "notes.txt"):
+        for path in ("docs/a.md", "apps/main.mjs", ".harness/PLAN.md", "notes.txt"):
             os.makedirs(os.path.dirname(os.path.join(self.repo, path)) or self.repo, exist_ok=True)
             Path(self.repo, path).write_text("v1\n")
         git = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid", GIT_COMMITTER_NAME="t",
@@ -238,7 +238,7 @@ class BashTest(Temp):
         return [(json.loads(x).get("args") or {}).get("item") for x in lines if '"brain_commit"' in x]
 
     def test_a_changed_file_commits_its_area_and_one_changed_before_the_session_does_not(self):
-        Path(self.repo, "infra/main.tf").write_text("changed before the session\n")
+        Path(self.repo, "apps/main.mjs").write_text("changed before the session\n")
         self.run_hook("start")
         Path(self.repo, "docs/a.md").write_text("by sed\n")
         Path(self.repo, "docs/new.md").write_text("by a script\n")
@@ -253,12 +253,12 @@ class BashTest(Temp):
         self.run_hook("bash")
         episode = json.loads(Path(self.brain, "sessions", "b-1.json").read_text())["episode"]
         call(McpServer(SharedBackend(self.brain, "repo-brain")), "brain_record",
-             {"episode": episode, "kind": "must_not_change", "mentions": ["scope:infra"]})
-        Path(self.repo, "infra/main.tf").write_text("changed by a command\n")
+             {"episode": episode, "kind": "must_not_change", "mentions": ["scope:apps"]})
+        Path(self.repo, "apps/main.mjs").write_text("changed by a command\n")
         Path(self.repo, "notes.txt").write_text("in no area\n")
         status, err = self.run_hook("bash")
         self.assertEqual(status, 2)
-        self.assertIn("infra/main.tf (area:infra)", err)
+        self.assertIn("apps/main.mjs (area:apps)", err)
         self.assertIn("constraint:task-scope", err)
         self.assertNotIn("notes.txt", err)
 

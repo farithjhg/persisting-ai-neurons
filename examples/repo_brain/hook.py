@@ -34,6 +34,7 @@ no brain call.
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -244,11 +245,16 @@ def briefing(event, root, directory, state):
     """What the brain knows, for the agent's context at session start: the proven lessons, the strongest learned
     check rankings, this session's open episode on a resume, and, right after the context was summarized, a request
     to propose what the summary's errors and fixes taught. None when the brain has nothing to say."""
-    if not os.path.isdir(directory):
-        return None
-    from neurons import open_brain, store
-    from .learn import recall, recall_text
+    from .learn import LESSONS_FILE, recall, recall_text, unproven
     parts = []
+    committed = unproven(root, directory)
+    if committed:
+        lines = [f"- {text} [{key}" + (f", proven at {sha[:7]}" if sha else "") + "]" for key, text, sha in committed]
+        parts.append(f"Repo lessons committed in {LESSONS_FILE} that this brain has not proved yet (CI keeps them true "
+                     "on main; python3 -m examples.repo_brain.learn sync proves them here):\n" + "\n".join(lines))
+    if not os.path.isdir(directory):
+        return "\n\n".join(parts) or None
+    from neurons import open_brain, store
     lessons = recall(directory, root)
     if lessons:
         parts.append(recall_text(lessons))
@@ -316,15 +322,66 @@ def bash(event, root, directory):
                "delete a new file) unless the user asked for it: " + "; ".join(vetoed))
 
 
+OPERATORS = {"&&", "||", ";", "|", "&", "|&", ";;"}
+REDIRECTS = {">", ">>", "<", ">&", "&>", "<&", ">|", "&>>"}
+VERBOSITY = {"-v", "-q", "--verbose", "--quiet", "-b", "--buffer"}
+ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
+
+
+def _segments(command):
+    """[(operator before it, [words])] of a shell command, with env assignments and redirections removed; None when it
+    can't be parsed (unbalanced quotes) or uses substitution, so it is never taken for a check."""
+    if "`" in command or "$(" in command:
+        return None
+    lexer = shlex.shlex(command.replace("\n", " ; "), posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    try:
+        tokens = list(lexer)
+    except ValueError:
+        return None
+    segments, words, before, skip = [], [], None, False
+    for token in tokens:
+        if skip:
+            skip = False
+        elif token in OPERATORS:
+            segments.append((before, words))
+            words, before = [], token
+        elif token in REDIRECTS:
+            if words and words[-1].isdigit():
+                words.pop()  # the fd of 2>file
+            skip = True  # the redirection's target
+        elif not words and ASSIGNMENT.match(token):
+            continue  # PATH=... before the command
+        else:
+            words.append(token)
+    segments.append((before, words))
+    return [(op, w) for op, w in segments if w or op is None]
+
+
 def check_in(command, pack):
-    """The pack check whose command ``command`` runs (the longest match, so a narrower suite is not taken for the
-    whole one), or None. A prefix such as ``PATH=... `` or ``cd x &&`` does not hide it."""
-    found, length = None, 0
+    """The pack check that ``command`` runs so that the command's exit status is the check's, or None.
+
+    The check must be the last thing the command runs (no ``| tail``, which reports tail's status, nor ``; x`` or
+    ``|| x``), may follow only ``cd <dir> &&``, and must be the check's own command: optionally with -v/-q, with its
+    output redirected, or after ``PATH=...``. A narrower run (``-p test_x.py``) is another command, and a command that
+    merely mentions the check (``learn propose --check "..."``) runs something else."""
+    segments = _segments(command)
+    if not segments:
+        return None
+    *prefix, (before, words) = segments
+    if prefix and before != "&&":
+        return None
+    for i, (op, prior) in enumerate(prefix):
+        if prior[:1] != ["cd"] or len(prior) > 2 or (i and op != "&&"):
+            return None
     for fact in pack["facts"]:
         own = (fact.get("props") or {}).get("command")
-        if fact["type"] == "check" and own and own in command and len(own) > length:
-            found, length = fact["id"], len(own)
-    return found
+        if fact["type"] != "check" or not own:
+            continue
+        expected = shlex.split(own)
+        if words[:len(expected)] == expected and set(words[len(expected):]) <= VERBOSITY:
+            return fact["id"]
+    return None
 
 
 def _watch_check(event, state, pack, directory):

@@ -12,7 +12,6 @@ import shutil
 import tempfile
 import unittest
 
-from examples.pilot.report import clopper_pearson_upper as pilot_upper
 from neurons import ConsultBrain, ConsultError, open_brain
 from neurons.stats import clopper_pearson_upper
 from neurons.trust import NEGATIVE_WINDOW
@@ -297,15 +296,11 @@ class MetricsTest(EvidenceTestCase):
             self.assertEqual((m["audits"], m["audit_disagreements"], m["answers_withdrawn"], m["outcomes_confirmed"],
                               m["outcomes_wrong"]), (2, 0, 1, 2, 2))
             self.assertAlmostEqual(m["wrong_rate"], 0.5)
-            self.assertAlmostEqual(m["wrong_rate_upper_95"], pilot_upper(0, 2), places=9)
+            self.assertAlmostEqual(m["wrong_rate_upper_95"], clopper_pearson_upper(0, 2), places=9)
 
     def test_empty_metrics(self):
         m = self.brain.metrics()
         self.assertEqual((m["wrong_rate"], m["wrong_rate_upper_95"], m["audits"]), (0.0, 1.0, 0))
-
-    def test_the_core_bound_matches_the_pilot_replay(self):
-        for wrong, n in ((0, 0), (0, 1), (0, 30), (1, 10), (3, 40), (7, 7), (12, 500)):
-            self.assertAlmostEqual(clopper_pearson_upper(wrong, n), pilot_upper(wrong, n), places=9)
 
 
 if __name__ == "__main__":

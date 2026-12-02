@@ -1,7 +1,0 @@
-{
-  "task_id": "task-priority-fixes-2026-10-28",
-  "task_description": "Five targeted fixes: propagate on_fail from constraint engine to callers; remove allergen hardcoding from generic graph; add E4 total unsigned weight cap in trust core; fix documentation drift across 5 files; make /v1/health token-optional.",
-  "status": "pending",
-  "feature_order": ["FEAT-001", "FEAT-002", "FEAT-003"],
-  "blocked_reason": null
-}

@@ -63,6 +63,21 @@ An export is one gzip file: the whole brain (or `--knowledge-only`: facts, rules
 episodes), sealed with SHA-256. Every log line carries a CRC-32 and the snapshot a SHA-256, so a changed byte is
 refused rather than loaded; `repair` moves a damaged tail aside.
 
+## 5. Lessons: what one session proves, the next one is told
+
+```bash
+python3 -m examples.repo_brain.learn propose --key <short-name> --text "<one sentence>" \
+  --check "<shell command>" --expect pass|fail|fail-on-head
+python3 -m examples.repo_brain.learn list      # what this brain proved
+python3 -m examples.repo_brain.learn sync      # prove the lessons committed in lessons.jsonl into this brain
+python3 -m examples.repo_brain.learn recheck   # after commits: publish again at HEAD, or revoke
+python3 -m examples.repo_brain.learn verify    # re-prove lessons.jsonl with no brain (what CI runs)
+```
+
+A lesson is published only if its command does what it says, and then written to `lessons.jsonl` for review. The
+brain itself never leaves this machine; the committed file carries the lessons to other clones, cloud sessions and
+people, and CI fails the build when one stops being true.
+
 ## Next
 
 - [`examples/repo_brain/README.md`](../examples/repo_brain/README.md): the pack, the hooks, the outcome rule, limits.

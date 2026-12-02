@@ -13,7 +13,7 @@ after a restart knowing what it learned.
 
 ## Install
 
-The current working tree also contains an additive knowledge-reuse pilot: `KnowledgeBrain(graph)` exposes `observe`, `publish`, `revoke`, `resolve` and `feedback`. It keeps candidate evidence separate from approved, scoped, fresh knowledge and returns `answer`, `refresh`, `clarify` or `reason` without calling a model. HTTP/MCP and TypeScript expose the same lifecycle with separate publication authority. See [the contract and readiness report](../docs/KNOWLEDGE_REUSE.md). This unreleased pilot is not implied to be present in the pinned tag below; live economics and production readiness are not established.
+The current working tree also contains an additive knowledge-reuse pilot: `KnowledgeBrain(graph)` exposes `observe`, `publish`, `revoke`, `resolve` and `feedback`. It keeps candidate evidence separate from approved, scoped, fresh knowledge and returns `answer`, `refresh`, `clarify` or `reason` without calling a model. HTTP and MCP expose the same lifecycle with separate publication authority; the repo brain's lessons (`examples/repo_brain/learn.py`) are built on it. This unreleased pilot is not implied to be present in the pinned tag below; live economics and production readiness are not established.
 
 Pin a tag, so a later change on the default branch never reaches you by surprise:
 
@@ -196,7 +196,7 @@ python -m neurons.pack load my-domain.json --url http://localhost:8000 --brain d
 
 A pack holds facts, synapses, constraints, signals, consult catalogues and the consult learn policy. Loading the same
 pack again writes nothing, and `plan` shows the difference without writing. Changing or removing a rule needs
-`--allow-rule-changes`, and one pack can't take over what another owns. Examples are in `examples/packs`.
+`--allow-rule-changes`, and one pack can't take over what another owns. `examples/repo_brain/pack.json` is one.
 
 The host asks the brain before its own model with `POST /v1/brains/<b>/consult/recall`:
 - **HIT:** a learned answer comes back, with no model call.
@@ -393,91 +393,7 @@ NEURONS_BRAIN_TOKEN="$(openssl rand -hex 32)" NEURONS_ADMIN_TOKEN="$(openssl ran
   a client needs no Python to set a brain up or to build its candidates and priors. Seeding with the library before
   the server starts (`open_brain`, `declare_constraint`, `declare_signal`, then `graph.log.close()`) still works.
 
-For TypeScript and Node.js there is a client: [`clients/typescript`](../clients/typescript/README.md) in the repository.
-
-### Local launchers
-
-From a repository checkout, use [`run-brain.ps1`](../run-brain.ps1) (PowerShell) or
-[`run-brain.sh`](../run-brain.sh) (Bash). Both have an editable configuration section at the top and load the
-repository's local `.env` through `python-dotenv` (included in `requirements.txt`). Set distinct, random
-`NEURONS_BRAIN_TOKEN` and `NEURONS_ADMIN_TOKEN` values there or in the environment; existing environment values win.
-The launchers require both tokens and never print them. Keep `.env` out of version control.
-
-**Named callers.** Instead of one brain token shared by every client, give each caller its own:
-`NEURONS_CALLERS_FILE=callers.json`, holding `{"callers": {"<name>": {"role": "brain" | "connector" | "verifier",
-"sha256": "<hash>"}}}`, where the hash comes from `python -m neurons.maintain token-hash` (the token on stdin; the file
-never holds a token). Every request's log line names its caller (`"caller": "caller:<name>"`, or the shared token's
-role); deleting an entry revokes that caller alone, since the file is read again when it changes, and a bad edit keeps
-the callers last read. A caller's token can't be one of the shared tokens. The admin role stays one token.
-
-```powershell
-./run-brain.ps1
-./run-brain.ps1 -BrainName support -Port 8001
-```
-
-```bash
-bash ./run-brain.sh
-BRAIN_NAME=support PORT=8001 bash ./run-brain.sh
-```
-
-Run one command for each server you need. Each name defaults to its own `brain/<name>` directory; assign a different
-port to each concurrent server, and never point two processes at the same directory. A new directory starts empty,
-with no domain-specific knowledge; seed it through the admin API. Restarting reopens the stored brain.
-
-Paths are relative to the repository, regardless of the shell's working directory. PowerShell defaults to
-`.venv/Scripts/python.exe` (`-PythonExecutable` overrides it). Bash checks `.venv/bin/python`, then the Windows venv,
-then `python3` (`PYTHON_EXECUTABLE` overrides it). The default listener is `http://127.0.0.1:8000`; these launchers do
-not provide HTTPS or public hosting. Stop a foreground server with Ctrl-C.
-
-### HTTP learning demo
-
-[`demo-brain-server.py`](../demo-brain-server.py) demonstrates the generic server using technical support, not
-the waiter. It seeds facts, expert priors, outcome signals and an incompatibility rule entirely through HTTP.
-Five sessions with explicitly scripted feedback change the preferred solution from restarting an application to
-rebuilding its cache. A final offline session vetoes the learned favorite: experience cannot override the rule.
-
-Start a dedicated demo server in one terminal (choose PowerShell or Bash):
-
-```powershell
-./run-brain.ps1 -BrainName demo-support -Port 8001
-```
-
-```bash
-BRAIN_NAME=demo-support PORT=8001 bash ./run-brain.sh
-```
-
-With the repository's virtual environment activated, run the demo in another terminal:
-
-```sh
-python demo-brain-server.py
-```
-
-The variables at the top configure the URL, Brain name, iterations, timeout and scenario data. Command-line
-overrides include `--url`, `--brain`, `--iterations` (at least 3), `--timeout` and `--verbose`. For example:
-
-```sh
-python demo-brain-server.py --url http://127.0.0.1:8002 --brain demo-support-2 --iterations 5 --verbose
-```
-
-Credentials come from the environment or the repository's `.env`, with the environment taking precedence.
-Each request prints its method, route, status and elapsed time; rankings show `prior`, `learned` and `score`;
-closing a training episode prints its reinforcement deltas. `--verbose` additionally prints the synthetic JSON
-request and response bodies, never authorization headers. The script verifies the changed winner, unchanged
-curated priors, and refusal of the forbidden commitment, exiting nonzero on a failed check.
-
-The Brain must be empty and reserved for the demo: do not run concurrent writers. The script refuses existing
-facts or episode history before seeding, never deletes knowledge, and never automatically retries writes. Failed
-or completed runs leave their data on the server for inspection. To repeat from scratch, launch another Brain
-with a new name and directory (and a different port if the first is still running); set matching demo arguments.
-
-This is deterministic Brain observability, not LLM tracing: the demo makes no model calls and sends no data to a
-tracing service. Its feedback is synthetic, and demonstrates graph-weight learning rather than model training.
-
-**Web reference client.** The [Brain Console](../apps/console/README.md) selects existing Brain Servers, previews
-and imports JSON knowledge, runs deterministic Brain-only chat, and shows evidence and learning results. It also
-publishes the [Brain OpenAPI contract](../apps/console/public/contracts/brain.openapi.json), a seed JSON Schema,
-an interaction-profile schema, and a separate chat-adapter API contract. Start it from the repository root with
-`npm --prefix apps/console install` then `npm --prefix apps/console start`. It adds no dependencies to `neurons`.
+**Console.** The [Brain console](../apps/console/README.md) is a read-only view of the repo brain's directory (Interactions and Brain map); it adds no dependencies to `neurons`.
 
 **Authentication.** Every route, the health route included, needs `Authorization: Bearer <token>`. The token comes
 from the `NEURONS_BRAIN_TOKEN` environment variable only (never the command line, where other users could read it),

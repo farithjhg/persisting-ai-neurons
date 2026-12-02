@@ -75,5 +75,5 @@ def prime_knowledge(directory, knowledge, root):
     reports = []
     for lesson in knowledge:
         check = lesson["check"].replace("{python}", sys.executable)
-        reports.append(propose(lesson["key"], lesson["text"], check, lesson["expect"], root, directory))
+        reports.append(propose(lesson["key"], lesson["text"], check, lesson["expect"], root, directory, record=False))
     return reports

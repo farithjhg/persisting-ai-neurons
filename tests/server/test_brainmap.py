@@ -39,7 +39,7 @@ class BrainMapTest(unittest.TestCase):
                                                  "candidates": checks_for("area:apps", load_pack())})
         brain.call("brain_settle", {"episode": episode, "suggestion": found["suggestion"], "outcome": "accepted"})
         brain.call("brain_close_episode", {"episode": episode, "outcome": "done"})
-        learn.propose("trap:map", "A lesson the map shows.", "true", "pass", str(ROOT), self.brain)
+        learn.propose("trap:map", "A lesson the map shows.", "true", "pass", str(ROOT), self.brain, record=False)
         before = {name: Path(self.brain, name).stat().st_mtime_ns for name in os.listdir(self.brain)}
 
         snapshot = self.map()

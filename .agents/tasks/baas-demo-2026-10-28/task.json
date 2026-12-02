@@ -1,7 +1,0 @@
-{
-  "task_id": "task-baas-demo-2026-10-28",
-  "task_description": "Build a standalone 'Brain as a Service' demo web app at apps/demo/ in the baas-demo worktree. Three-panel UI: brain setup, live chat with LLM fallback, and a live trust-learning feed showing the brain answer without calling the LLM once E4 weight reaches 3.0.",
-  "status": "pending",
-  "feature_order": ["FEAT-001", "FEAT-002"],
-  "blocked_reason": null
-}

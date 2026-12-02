@@ -22,7 +22,7 @@ class LearnTest(unittest.TestCase):
         self.brain = os.path.join(self.root, "brain")
 
     def propose(self, key, text, check, expect):
-        return learn.propose(key, text, check, expect, str(ROOT), self.brain)
+        return learn.propose(key, text, check, expect, str(ROOT), self.brain, record=False)
 
     def test_only_a_reproduced_lesson_is_published_and_recalled(self):
         kept = self.propose("trap:shell", "The shell's python3 may be 3.9.", "exit 3", "fail")
@@ -115,12 +115,12 @@ class HookTest(unittest.TestCase):
     def test_the_prompt_hook_recalls_once_per_change(self):
         self.hook("start", {"session_id": "s1"})
         self.assertEqual(self.hook("prompt", {"session_id": "s1"}).stdout, "", "nothing proven yet")
-        learn.propose("trap:shell", "The shell's python3 may be 3.9.", "false", "fail", str(ROOT), self.brain)
+        learn.propose("trap:shell", "The shell's python3 may be 3.9.", "false", "fail", str(ROOT), self.brain, record=False)
         told = json.loads(self.hook("prompt", {"session_id": "s1"}).stdout)["hookSpecificOutput"]
         self.assertEqual(told["hookEventName"], "UserPromptSubmit")
         self.assertIn("python3 may be 3.9. [trap:shell]", told["additionalContext"])
         self.assertEqual(self.hook("prompt", {"session_id": "s1"}).stdout, "", "told once")
-        learn.propose("verify:x", "true verifies x.", "true", "pass", str(ROOT), self.brain)
+        learn.propose("verify:x", "true verifies x.", "true", "pass", str(ROOT), self.brain, record=False)
         self.assertIn("verify:x", self.hook("prompt", {"session_id": "s1"}).stdout, "told again when one is added")
 
     def test_the_stop_hook_asks_once_and_only_after_work(self):

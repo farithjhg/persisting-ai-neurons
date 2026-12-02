@@ -47,8 +47,8 @@ class JournalInProcessTest(unittest.TestCase):
 
     def test_a_task_is_journaled_with_its_veto_ranking_and_learning(self):
         ep = self.call("brain_open_episode", {"kind": "harness_task"})["structuredContent"]["id"]
-        self.call("brain_record", {"episode": ep, "kind": "must_not_change", "mentions": ["scope:infra"]})
-        self.assertTrue(self.call("brain_commit", {"episode": ep, "item": "area:infra"})["isError"])
+        self.call("brain_record", {"episode": ep, "kind": "must_not_change", "mentions": ["scope:docs"]})
+        self.assertTrue(self.call("brain_commit", {"episode": ep, "item": "area:docs"})["isError"])
         self.call("brain_commit", {"episode": ep, "item": "area:apps"})
         sug = self.call("brain_suggest", {"episode": ep, "need": "checks", "for": "area:apps",
                                           "candidates": [{"item": "check:all-tests", "prior": 0.4},
@@ -66,7 +66,7 @@ class JournalInProcessTest(unittest.TestCase):
         veto = journal[2]
         self.assertFalse(veto["ok"])
         self.assertEqual(veto["error"]["code"], "vetoed")
-        self.assertEqual(veto["error"]["item"], "area:infra")
+        self.assertEqual(veto["error"]["item"], "area:docs")
         self.assertIn("constraint:task-scope", veto["error"]["reason"])
         self.assertNotIn("result", veto)
 

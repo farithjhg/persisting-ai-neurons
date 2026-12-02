@@ -1,0 +1,48 @@
+name: lessons
+
+# Every lesson in lessons.jsonl claims something a command proves. This re-proves all of them on every push and pull
+# request, so a lesson that stopped being true fails the build instead of misleading the next session.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install the console (a lesson may run its tests)
+        run: npm --prefix apps/console ci
+      - name: Re-prove every committed lesson
+        run: python3 -m examples.repo_brain.learn verify
+
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm --prefix apps/console ci
+      - name: Brain tests
+        run: python3 -m unittest discover -s tests/brain -t tests
+      - name: Server tests
+        run: python3 -m unittest discover -s tests/server -t tests
+      - name: Console tests
+        run: npm --prefix apps/console test

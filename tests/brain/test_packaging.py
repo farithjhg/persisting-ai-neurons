@@ -96,7 +96,7 @@ class PackagingTest(unittest.TestCase):
                        "git+ssh://git@github.com/farithjhg/persisting-ai-neurons", "Semantic Versioning",
                        '"format": 1', "EpisodeBrain", "CHANGELOG.md",
                        "python -m neurons.server", "NEURONS_BRAIN_TOKEN", "NEURONS_ADMIN_TOKEN", "Idempotency-Key",
-                       "Retry-After", "clients/typescript", "/admin/facts", "/admin/constraints", "/admin/signals",
+                       "Retry-After", "/admin/facts", "/admin/constraints", "/admin/signals",
                        "constraint/v1"):
             self.assertIn(needed, text)
         for code in ("bad_request", "unauthorized", "forbidden", "not_found", "vetoed", "episode_closed",

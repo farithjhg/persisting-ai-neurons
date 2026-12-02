@@ -19,7 +19,7 @@ from neurons.mcp import LocalBackend, McpServer
 ROOT = Path(__file__).resolve().parents[2]
 PACK_FILE = ROOT / "examples" / "repo_brain" / "pack.json"
 MANIFEST = "pack:repo"
-AREAS = ["neurons", "neurons-store", "neurons-api", "clients", "infra", "deploy", "apps", "examples", "tests", "docs", "harness-spec", "harness-gate"]
+AREAS = ["neurons", "neurons-store", "neurons-api", "apps", "project", "examples", "tests", "docs", "harness-spec", "harness-gate"]
 RUNTIME = {".harness/active", ".harness/.approved"}  # created by approve.sh, never tracked
 CHECKS = ("check:brain-tests", "check:all-tests", "check:dod", "check:console-tests")
 TASK_SCOPE, HUMAN_ONLY = "constraint:task-scope", "constraint:human-only"
@@ -257,7 +257,7 @@ class RepoBrainMcpTest(unittest.TestCase):
         self.assertEqual([r["item"] for r in got["ranked"]], ["area:docs"])
 
     def test_an_area_in_scope_commits(self):
-        ep = self.episode("scope:neurons", "scope:clients")
+        ep = self.episode("scope:neurons", "scope:project")
         self.call("brain_commit", {"episode": ep, "item": "area:docs"})
         self.call("brain_commit", {"episode": ep, "item": "area:tests"})
         self.assertEqual([c["item"] for c in self.call("brain_get_episode", {"episode": ep})["commitments"]],
@@ -413,15 +413,13 @@ class RepoBrainProcessTest(unittest.TestCase):
 
 
 class RepoBrainWiringTest(unittest.TestCase):
-    def test_mcp_json_serves_the_repo_brain_without_admin_and_keeps_the_other_servers(self):
+    def test_mcp_json_serves_only_the_repo_brain_without_admin(self):
         servers = json.loads((ROOT / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]
         rb = servers["repo-brain"]
         self.assertEqual(rb["args"][:2], ["-m", "examples.repo_brain.mcp"])
         self.assertEqual(rb["args"], ["-m", "examples.repo_brain.mcp"], "no --brain: the shared brain, per call")
         self.assertNotIn("--enable-admin", rb["args"])
-        self.assertEqual(servers["neurons"],
-                         {"command": "python", "args": ["-m", "examples.waiter_brain.brain_mcp", "--brain", "./brain"]})
-        self.assertEqual(servers["neurons-consult"]["args"], ["-m", "examples.waiter_brain.mcp"])
+        self.assertEqual(sorted(servers), ["repo-brain"])
 
     def test_gitignore_ignores_brain_locks(self):
         """The lock, and the brain's data and interaction journal, never show up to be committed."""
@@ -441,7 +439,7 @@ class RepoBrainWiringTest(unittest.TestCase):
         self.assertIn("## Phase 2 — Execute (gate armed)", parts[0])  # the existing protocol is still there
 
     def test_the_docs_describe_the_repo_brain_and_its_limits(self):
-        for doc in ("README.md", "docs/FUNCTIONAL-DOCUMENTATION.md"):
+        for doc in ("README.md",):
             self.assertIn("examples/repo_brain", (ROOT / doc).read_text(encoding="utf-8"), doc)
         readme = (ROOT / "examples" / "repo_brain" / "README.md").read_text(encoding="utf-8")
         for word in ("must_not_change", "constraint:human-only", "constraint:task-scope", "PreToolUse",
