@@ -232,13 +232,50 @@ def bash_pre(event, root, directory):
     state.save()
 
 
+HARVEST = ("Repo brain: your context was just summarized. Its errors and fixes are where lessons hide: for each one a "
+           "later session needs, that no code search shows and that a command can prove, propose it now (one per "
+           "call):\npython3 -m examples.repo_brain.learn propose --key <short-name> --text \"<one sentence>\" "
+           "--check \"<shell command>\" --expect pass|fail|fail-on-head\nIt is kept only if the command does what "
+           "you say; one already listed above needs no proposal.")
+BRIEF_LEARNED = 3
+
+
+def briefing(event, root, directory, state):
+    """What the brain knows, for the agent's context at session start: the proven lessons, the strongest learned
+    check rankings, this session's open episode on a resume, and, right after the context was summarized, a request
+    to propose what the summary's errors and fixes taught. None when the brain has nothing to say."""
+    if not os.path.isdir(directory):
+        return None
+    from neurons import open_brain, store
+    from .learn import recall, recall_text
+    parts = []
+    lessons = recall(directory, root)
+    if lessons:
+        parts.append(recall_text(lessons))
+        state.data["recalled"] = sorted(key for key, _, _ in lessons)
+    learned = [e for e in store.inspect(open_brain(directory, read_only=True))["learned"] if e["rel"] == "verified_by"]
+    if learned:
+        lines = [f"- {e['src']}: {e['dst']} {e['effective']:+.2f} ({e['evidence'].get('+', 0)} caught, "
+                 f"{e['evidence'].get('-', 0)} missed)" for e in learned[:BRIEF_LEARNED]]
+        parts.append("Repo brain, what past sessions taught it about which check verifies an area:\n" + "\n".join(lines))
+    if state.data.get("episode"):
+        areas = ", ".join(state.data.get("areas") or []) or "no area yet"
+        parts.append(f"Repo brain: this session's episode {state.data['episode']} is still open (committed: {areas}).")
+    if event.get("source") == "compact":
+        parts.append(HARVEST)
+    return "\n\n".join(parts) or None
+
+
 def start(event, root, directory):
+    """SessionStart: the baseline for the Bash hook's change detection, and the brain's briefing (or None)."""
     session = event.get("session_id", "")
     if not SESSION_ID.fullmatch(session):
-        return
+        return None
     state = State(directory, session)
     state.data["seen"] = changed_files(root)
+    context = briefing(event, root, directory, state)
     state.save()
+    return context
 
 
 def bash(event, root, directory):
@@ -250,6 +287,7 @@ def bash(event, root, directory):
     state = State(directory, session)
     pack = load_pack()
     state.data["commands"] = state.data.get("commands", 0) + 1
+    _watch_check(event, state, pack, directory)
     before, now = state.data.get("seen"), changed_files(root)
     named_before, named_now = state.data.pop("named", None), named_files(root, pack)
     state.data["seen"] = now
@@ -278,6 +316,50 @@ def bash(event, root, directory):
                "delete a new file) unless the user asked for it: " + "; ".join(vetoed))
 
 
+def check_in(command, pack):
+    """The pack check whose command ``command`` runs (the longest match, so a narrower suite is not taken for the
+    whole one), or None. A prefix such as ``PATH=... `` or ``cd x &&`` does not hide it."""
+    found, length = None, 0
+    for fact in pack["facts"]:
+        own = (fact.get("props") or {}).get("command")
+        if fact["type"] == "check" and own and own in command and len(own) > length:
+            found, length = fact["id"], len(own)
+    return found
+
+
+def _watch_check(event, state, pack, directory):
+    """Settle the session's pending suggestion from check commands the agent ran itself, by their exit status alone
+    (a failed command arrives as ``PostToolUseFailure``). A check that goes red and later green in this session caught
+    something and the agent fixed it: if it is the suggested check, the suggestion is ``accepted``; if the suggested
+    check had already run green, it missed what this one caught, so ``rejected``. A check that stays red, or only ever
+    ran green, settles nothing (a failure that is never fixed may be one HEAD already has). Returns the outcome
+    settled, or None."""
+    command = (event.get("tool_input") or {}).get("command") or ""
+    check = check_in(command, pack)
+    if check is None:
+        return None
+    red = event.get("hook_event_name") == "PostToolUseFailure"
+    runs = state.data.setdefault("runs", {})
+    history = runs.setdefault(check, [])
+    history.append("red" if red else "green")
+    del history[:-20]
+    pending = state.data.get("suggestion")
+    caught = not red and "red" in history[:-1]
+    if not caught or not pending or pending.get("settled") or not state.data.get("episode"):
+        return None
+    winner = pending["winner"]
+    if check == winner:
+        outcome = "accepted"
+    elif "green" in runs.get(winner, []) and "red" not in runs.get(winner, []):
+        outcome = "rejected"
+    else:
+        return None
+    ok, _ = Brain(directory).call("brain_settle", {"episode": state.data["episode"], "suggestion": pending["id"],
+                                                   "outcome": outcome})
+    pending["settled"] = outcome if ok else "failed"
+    return outcome if ok else None
+
+
 def checks_for(area, pack):
     """The area's checks as ``brain_suggest`` candidates, with the pack's ``verified_by`` priors."""
     return [{"item": syn["dst"], "prior": syn.get("weight", 0.0)} for syn in pack["synapses"]
@@ -285,19 +367,22 @@ def checks_for(area, pack):
 
 
 def _suggest(brain, episode, area):
-    """The brain's check ranking for ``area`` (prior + learned) as one line for the agent, or None."""
+    """The brain's check ranking for ``area`` (prior + learned) as one line for the agent, and the pending suggestion
+    ``{"id", "for", "winner"}``; ``(None, None)`` when there is nothing to rank."""
     candidates = checks_for(area, load_pack())
     if not candidates:
-        return None
+        return None, None
     ok, found = brain.call("brain_suggest", {"episode": episode, "need": "checks", "for": area,
                                              "candidates": candidates})
     if not ok or not found.get("suggestion"):
-        return None
+        return None, None
     winner = found["winner"]["item"] if isinstance(found.get("winner"), dict) else found.get("winner")
     ranked = ", ".join(f"{r['item']} ({r['score']:+.2f})" for r in found.get("ranked", []))
     return (f"For {area} the brain ranks the checks: {ranked}. Before you finish, run the first with "
             f"python3 -m examples.repo_brain.checks run --check {winner} --suggestion {found['suggestion']} "
-            f"(it is judged against HEAD and teaches the brain); run another too if you doubt it.")
+            f"(it is judged against HEAD and teaches the brain); run another too if you doubt it. Running a "
+            f"check's own command teaches it too: a check that goes red and then green in this session caught "
+            f"something."), {"id": found["suggestion"], "for": area, "winner": winner}
 
 
 def post(event, directory):
@@ -312,7 +397,10 @@ def post(event, directory):
     state.save()
     episode = state.data["episode"]
     areas = state.data.get("areas") or []
-    checks = _suggest(Brain(directory), episode, areas[0]) if areas else None
+    checks, pending = _suggest(Brain(directory), episode, areas[0]) if areas else (None, None)
+    if pending:
+        state.data["suggestion"] = pending
+        state.save()
     return (f"Repo brain: this session's episode is {episode}, opened by the edit hook. Each edit commits its area "
             f"there and an edit to a vetoed area is refused. To protect an area, brain_record kind must_not_change "
             f"with its scope: mention on {episode}. "
@@ -420,7 +508,9 @@ def _dispatch(mode, event):
             print(message, file=sys.stderr)
         return status
     if mode == "start":
-        start(event, root, directory)
+        context = start(event, root, directory)
+        if context:
+            print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": context}}))
         return 0
     if mode == "bash-pre":
         bash_pre(event, root, directory)

@@ -75,6 +75,12 @@ brain no longer depends on the agent remembering the ceremony:
   `bash-pre` (a `PreToolUse` hook on Bash) also notes every single file an area names just before each command, and
   `bash` compares those across that command only. A command that creates a gate file is caught; a gate file you create
   between two commands (`approve.sh` in your own terminal) is not blamed on the agent's next command.
+- **A check's own command** (`bash` on `PostToolUse` and `PostToolUseFailure` for Bash): when the agent runs a pack
+  check's command directly (`npm --prefix apps/console test`, ...) instead of the check runner, its exit status (a
+  failed command arrives as `PostToolUseFailure`) settles the session's pending suggestion. A check that goes red and
+  later green in the session caught something: `accepted` if it is the suggested check, `rejected` if the suggested
+  check had already run clean (it missed it). A check that stays red, or only ran green, settles nothing: a failure
+  never fixed may be one `HEAD` already has, which only the check runner can tell.
 - **At session end** (`end`, `SessionEnd`) the episode is closed with outcome `ended`: settled suggestions teach, a pending one
   lapses.
 - The hook never blocks an edit on its own failure (no Git, the brain busy for 5 s): it says so on stderr and lets the
@@ -113,6 +119,10 @@ The A/B showed the agent never calls the brain's tools on its own, so lessons go
   pass|fail|fail-on-head`): the lesson is observed as a knowledge candidate, then this code, not the model, runs the
   check (`fail-on-head` on a clean checkout of `HEAD`). Only a lesson whose check does what it says is published, for
   30 days, replacing the previous lesson with the same key. The rest stay candidates and are never served.
+- **Briefing** (`start`, `SessionStart`, including after a resume or a context summary): the proven lessons, the three
+  strongest learned check rankings, and this session's episode if it is still open, so a session that lost its context
+  does not lose the brain. Right after the context was summarized (`source: compact`) it also asks the agent to propose
+  what the summary's errors and fixes taught, through the same proof gate.
 - **Recall** (`prompt`, `UserPromptSubmit`): on a session's first prompt, and whenever a lesson was published since, the
   proven lessons are added to the agent's context, each resolved by the knowledge core; one confirmed at an older
   commit says so. `python3 -m examples.repo_brain.learn list` shows them.

@@ -35,6 +35,11 @@
         "hooks": [{ "type": "command", "timeout": 30,
                     "command": "cd \"$CLAUDE_PROJECT_DIR\" && python3 -m examples.repo_brain.hook bash" }] }
     ],
+    "PostToolUseFailure": [
+      { "matcher": "Bash",
+        "hooks": [{ "type": "command", "timeout": 30,
+                    "command": "cd \"$CLAUDE_PROJECT_DIR\" && python3 -m examples.repo_brain.hook bash" }] }
+    ],
     "SessionEnd": [
       { "hooks": [{ "type": "command", "timeout": 15,
                     "command": "cd \"$CLAUDE_PROJECT_DIR\" && python3 -m examples.repo_brain.hook end" }] }
