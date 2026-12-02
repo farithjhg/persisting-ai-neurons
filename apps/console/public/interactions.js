@@ -9,10 +9,15 @@ const stamp = ts => new Date(ts * 1000).toLocaleString([], { month: 'short', day
 const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
 // A suggestion teaches the brain only once settled: accepted / rejected can teach, pending may still, lapsed never will.
 const FATE = { accepted: ['settled: accepted', ''], rejected: ['settled: rejected', ''], pending: ['not settled yet', 'warn'], lapsed: ['lapsed: taught nothing', 'error'] };
+const day = ts => ts ? new Date(ts * 1000).toLocaleDateString([], { year: 'numeric', month: 'short', day: 'numeric' }) : '';
+const LESSON_KINDS = new Set(['stale_lesson', 'unproven_candidate']);
+const KNOWLEDGE_TOOLS = new Set(['brain_observe_knowledge', 'brain_publish_knowledge', 'brain_revoke_knowledge']);
+const SOURCES = { hook: 'hook', checks: 'checks', learn: 'learn', prime: 'prime' };
+const count = value => typeof value === 'number' ? String(value) : value; // an integer count, not a 3-decimal weight
 const fixed = value => typeof value === 'number' ? value.toFixed(3) : String(value ?? '');
 
 export function createInteractions({ element, icon, badge, api, table }) {
-  const state = { entries: [], learned: [], hygiene: null, learnedError: null, next: 0, source: null, exists: false, configured: true, selected: null, live: true, error: '', timer: null, container: null };
+  const state = { entries: [], learned: [], hygiene: null, lessons: [], head: null, learnedError: null, next: 0, source: null, exists: false, configured: true, selected: null, live: true, error: '', timer: null, container: null };
 
   async function poll() {
     if (state.inflight) return;
@@ -23,8 +28,10 @@ export function createInteractions({ element, icon, badge, api, table }) {
       state.source = result.brain ? `${result.brain}/${result.journal}` : null;
       state.exists = !!result.exists;
       if (result.reset) state.entries = [];
-      const changed = result.entries.length > 0 || result.reset || JSON.stringify(result.learned) !== JSON.stringify(state.learned) || JSON.stringify(result.hygiene ?? null) !== JSON.stringify(state.hygiene) || state.error;
+      const changed = result.entries.length > 0 || result.reset || JSON.stringify(result.learned) !== JSON.stringify(state.learned) || JSON.stringify(result.hygiene ?? null) !== JSON.stringify(state.hygiene) || JSON.stringify(result.lessons ?? []) !== JSON.stringify(state.lessons) || state.error;
       state.hygiene = result.hygiene ?? null;
+      state.lessons = result.lessons ?? [];
+      state.head = result.head ?? null;
       state.entries.push(...result.entries);
       state.learned = result.learned ?? [];
       if (result.learned_error !== state.learnedError) { state.learnedError = result.learned_error ?? null; draw(); }
@@ -49,6 +56,7 @@ export function createInteractions({ element, icon, badge, api, table }) {
   }
   function summary(entry, group) {
     const args = entry.args ?? {}; const result = entry.result ?? {}; const error = entry.error ?? {};
+    if (KNOWLEDGE_TOOLS.has(entry.tool)) return knowledgeRow(entry);
     if (!entry.ok) {
       if (error.code === 'vetoed') return element('div', { class: 'ix-veto' }, element('strong', {}, `${error.item ?? args.item} vetoed`), element('p', {}, error.reason ?? error.error ?? ''));
       return element('p', { class: 'ix-error' }, `${error.code ?? 'error'}${error.error ? `: ${error.error}` : ''}`);
@@ -73,9 +81,30 @@ export function createInteractions({ element, icon, badge, api, table }) {
       default: return entry.args ? element('p', { class: 'muted' }, code(JSON.stringify(entry.args).slice(0, 160))) : element('p', { class: 'muted' }, 'Details not journaled for this tool.');
     }
   }
+  // A lesson's lifecycle: observed as a candidate, published once its check held, revoked once it no longer did. The
+  // journal keeps the key and the item id, never the claim's value; the lesson's text and current state come from the
+  // Lessons section, matched by id.
+  function knowledgeRow(entry) {
+    const args = entry.args ?? {}; const result = entry.result ?? {};
+    const id = result.id ?? args.id;
+    const lesson = state.lessons.find(item => item.id === id);
+    const key = args.key ?? lesson?.key;
+    const verb = { brain_observe_knowledge: 'Observed', brain_publish_knowledge: 'Published', brain_revoke_knowledge: 'Revoked' }[entry.tool];
+    const outcome = !entry.ok ? badge(`refused: ${entry.error?.code ?? 'error'}`, 'error')
+      : entry.tool === 'brain_observe_knowledge' ? badge(result.state ?? 'candidate', 'warn')
+      : entry.tool === 'brain_publish_knowledge' ? badge('confirmed, published') : badge('revoked', 'warn');
+    return element('div', { class: 'ix-knowledge' },
+      element('p', {}, `${verb} lesson `, key ? code(key) : element('em', {}, 'unknown key'), args.subject ? ` (subject ${args.subject})` : '', ' ', outcome),
+      lesson ? element('p', { class: 'muted' }, lesson.text ?? '', ' ', badge(`now ${lesson.state}`, lesson.state === 'published' ? '' : 'warn')) : null);
+  }
+  // Who made the call: a hook or program acting on the agent's behalf (enforcement), or the agent itself over MCP.
+  function sourceBadge(entry) {
+    const source = entry.source ? (SOURCES[entry.source] ?? entry.source) : 'agent';
+    return element('span', { class: `badge ix-source-badge ${entry.source ? 'program' : 'agent'}`, title: entry.source ? `made by ${source} on the agent's behalf` : "the agent's own MCP call", 'data-source': source }, source);
+  }
   function call(entry, group) {
     return element('li', { class: `ix-call ${entry.ok ? '' : entry.error?.code === 'vetoed' ? 'vetoed' : 'failed'}` },
-      element('div', { class: 'ix-meta' }, element('span', { class: 'mono' }, clock(entry.ts)), badge(short(entry.tool), entry.ok ? '' : entry.error?.code === 'vetoed' ? 'warn' : 'error'), element('small', { class: 'mono muted' }, `${fixed(entry.ms).replace(/0+$/, '').replace(/\.$/, '')} ms`), entry.source ? badge(`by ${entry.source}`, 'source') : null),
+      element('div', { class: 'ix-meta' }, element('span', { class: 'mono' }, clock(entry.ts)), badge(short(entry.tool), entry.ok ? '' : entry.error?.code === 'vetoed' ? 'warn' : 'error'), sourceBadge(entry), element('small', { class: 'mono muted' }, `${fixed(entry.ms).replace(/0+$/, '').replace(/\.$/, '')} ms`)),
       element('div', { class: 'ix-body' }, summary(entry, group), element('details', {}, element('summary', {}, 'Raw'), element('pre', {}, JSON.stringify(entry, null, 2)))));
   }
 
@@ -103,6 +132,7 @@ export function createInteractions({ element, icon, badge, api, table }) {
           element('p', { class: 'muted' }, `${stamp(selected.first)} · ${duration(selected.duration)} · ${sourceLabel(selected.sources)}`),
           element('ol', { class: 'ix-timeline' }, selected.calls.map(entry => call(entry, selected)))] : null)),
       hygieneSection(),
+      lessonsSection(),
       element('section', { class: 'section ix-learned' }, element('h3', {}, 'Learned weights'),
         state.learnedError ? element('div', { class: 'notice', role: 'alert' }, element('p', {}, state.learnedError)) : null,
         state.learned.length ? table(['Link', 'Weight now', 'Stored', 'Evidence', 'Updated'], state.learned.map(edge => [`${edge.src} -${edge.rel}-> ${edge.dst}`, fixed(edge.effective), fixed(edge.weight), edge.evidence ? `+${edge.evidence['+'] ?? 0} / -${edge.evidence['-'] ?? 0}` : '', edge.updated_at ? clock(edge.updated_at) : '']))
@@ -124,13 +154,31 @@ export function createInteractions({ element, icon, badge, api, table }) {
     return element('section', { class: 'section ix-hygiene' },
       element('h3', {}, 'Brain health ', badge(report.ok ? 'sound' : 'needs attention', report.ok ? '' : 'warn')),
       element('p', {}, `Learning: ${share} (accepted ${l.accepted ?? 0}, rejected ${l.rejected ?? 0}, lapsed ${l.lapsed ?? 0}, pending ${l.pending ?? 0}).`),
-      report.findings.length ? element('ul', { class: 'ix-findings' }, report.findings.map(f => element('li', {},
-        badge(f.kind.replace(/_/g, ' '), f.severity === 'warn' ? 'warn' : ''), ' ', code(f.subject), ` ${f.detail}`)))
-        : element('p', { class: 'muted' }, 'No findings.'),
+      findingList(report.findings.filter(f => !LESSON_KINDS.has(f.kind))) ?? element('p', { class: 'muted' }, report.findings.length ? 'No findings outside Lessons.' : 'No findings.'),
       report.tools && Object.keys(report.tools.tools).length ? element('div', {}, element('h4', {}, `Tools (${report.tools.sessions} sessions recorded)`),
-        table(['Tool', 'Offered in sessions', 'Calls', 'Errors'], Object.entries(report.tools.tools).map(([name, t]) => [name, String(t.offered), String(t.calls),
+        table(['Tool', 'Offered in sessions', 'Calls', 'Errors'], Object.entries(report.tools.tools).map(([name, t]) => [name, count(t.offered), count(t.calls),
           Object.entries(t.errors).map(([code, n]) => `${code} ${n}`).join(', ')]))) : null,
       element('p', { class: 'muted' }, 'Read-only checks of what the brain holds and how its tools are used (neurons/hygiene.py); nothing is changed.'));
+  }
+  function findingList(findings) {
+    return findings.length ? element('ul', { class: 'ix-findings' }, findings.map(f => element('li', {},
+      badge(f.kind.replace(/_/g, ' '), f.severity === 'warn' ? 'warn' : ''), ' ', code(f.subject), ` ${f.detail}`))) : null;
+  }
+  function lessonsSection() {
+    if (!state.hygiene && !state.lessons.length) return null;
+    const lessons = state.lessons;
+    const findings = (state.hygiene?.findings ?? []).filter(f => LESSON_KINDS.has(f.kind));
+    const published = lessons.filter(lesson => lesson.state === 'published').length;
+    const tone = lesson => lesson.state === 'published' ? (lesson.stale.length ? 'warn' : '') : lesson.state === 'candidate' ? 'warn' : 'error';
+    const stateCell = lesson => element('span', { class: 'toolbar' }, badge(lesson.state, tone(lesson)), lesson.stale.length ? badge(`stale: ${lesson.stale.join(', ')}`, 'warn') : null);
+    return element('section', { class: 'section ix-lessons' },
+      element('h3', {}, 'Lessons ', badge(`${published} published`), lessons.length > published ? badge(`${lessons.length - published} other`, 'warn') : null),
+      lessons.length ? table(['Key', 'Lesson', 'Proven at', 'Expires', 'State'], lessons.map(lesson => [
+        code(lesson.key), element('span', {}, lesson.text ?? '', lesson.check ? element('small', { class: 'muted mono ix-check' }, ` ${lesson.expect}: ${lesson.check}`) : null),
+        code((lesson.revision ?? '').slice(0, 7)), day(lesson.valid_until), stateCell(lesson)]))
+        : element('p', { class: 'muted' }, 'No lessons yet: python3 -m examples.repo_brain.learn propose publishes one when its check holds.'),
+      findingList(findings),
+      element('p', { class: 'muted' }, `Knowledge under the subject repo, each proven by a command (examples/repo_brain/learn.py)${state.head ? `; HEAD is ${state.head.slice(0, 7)}` : ''}. Stale lessons: python3 -m examples.repo_brain.learn recheck proves them again or revokes them.`));
   }
   function draw() {
     if (!state.container) return;

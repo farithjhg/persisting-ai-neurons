@@ -48,22 +48,31 @@ let cache = { key: null, value: null };
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const run = promisify(execFile);
 
+// The repository's current commit, so a lesson proven at another one is found stale. null outside a Git checkout.
+export async function repositoryHead(cwd = root) {
+  try { return (await run('git', ['rev-parse', 'HEAD'], { cwd, timeout: 5000 })).stdout.trim() || null; } catch { return null; }
+}
+
 // Current learned-layer weights, read by the brain itself: `python -m neurons.maintain inspect` opens the brain read-only
 // (no lock, nothing written) and reports each LEARNED synapse with its stored weight, the weight it ranks with now
-// (decayed by age) and its evidence, and the hygiene report (neurons/hygiene.py). Run again only when the brain's files
-// change. Returns { learned, hygiene, error }.
-export async function readLearned(directory, { python = process.env.CONSOLE_PYTHON ?? 'python3' } = {}) {
+// (decayed by age) and its evidence, and the hygiene report (neurons/hygiene.py), which lists the brain's lessons
+// (knowledge under the subject `repo`, judged against `head`). Run again only when the brain's files or HEAD change.
+// Returns { learned, hygiene, lessons, head, error }.
+export async function readLearned(directory, { python = process.env.CONSOLE_PYTHON ?? 'python3', head } = {}) {
+  if (head === undefined) head = await repositoryHead();
   const stamp = path => existsSync(path) ? `${statSync(path).size}:${statSync(path).mtimeMs}` : '-';
-  const key = `${python}|${directory}|${stamp(join(directory, 'snapshot.json'))}|${stamp(join(directory, 'events.jsonl'))}`;
+  const key = `${python}|${directory}|${head}|${stamp(join(directory, 'snapshot.json'))}|${stamp(join(directory, 'events.jsonl'))}`;
   if (cache.key === key) return cache.value;
   let value;
   try {
-    const { stdout } = await run(python, ['-m', 'neurons.maintain', 'inspect', '--hygiene', '--brain', directory], { cwd: root, timeout: 15000, maxBuffer: 16 * 1024 * 1024 });
+    const args = ['-m', 'neurons.maintain', 'inspect', '--hygiene', '--brain', directory, ...(head ? ['--head', head] : [])];
+    const { stdout } = await run(python, args, { cwd: root, timeout: 15000, maxBuffer: 16 * 1024 * 1024 });
     const report = JSON.parse(stdout);
-    value = { learned: report.learned.map(edge => ({ src: edge.src, rel: edge.rel, dst: edge.dst, weight: edge.weight, effective: edge.effective, evidence: edge.evidence, updated_at: edge.updated_at })), hygiene: report.hygiene ?? null, error: null };
+    const { lessons = [], ...hygiene } = report.hygiene ?? {};
+    value = { learned: report.learned.map(edge => ({ src: edge.src, rel: edge.rel, dst: edge.dst, weight: edge.weight, effective: edge.effective, evidence: edge.evidence, updated_at: edge.updated_at })), hygiene: report.hygiene ? hygiene : null, lessons, head, error: null };
   } catch (error) {
     const reason = (error.stderr ?? '').trim().split('\n').at(-1) || error.message;
-    return { learned: [], hygiene: null, error: `Learned weights unavailable: ${reason}` }; // not cached: the next poll tries again
+    return { learned: [], hygiene: null, lessons: [], head, error: `Learned weights unavailable: ${reason}` }; // not cached: the next poll tries again
   }
   cache = { key, value };
   return value;

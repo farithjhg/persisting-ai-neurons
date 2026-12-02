@@ -1,7 +1,8 @@
 """What a session learned, kept only if a command proves it: propose, confirm, recall.
 
     python3 -m examples.repo_brain.learn propose --key KEY --text TEXT --check CMD --expect pass|fail|fail-on-head
-    python3 -m examples.repo_brain.learn list [--all]
+    python3 -m examples.repo_brain.learn list [--json]
+    python3 -m examples.repo_brain.learn recheck [--json]
 
 A session finds things a later one would want and that no code search shows: a test already broken on ``HEAD``, the
 command that really verifies an area, a trap in this machine's setup. The model may **propose** such a lesson, with a
@@ -17,6 +18,11 @@ The proposal is observed as a knowledge **candidate** (``brain_observe_knowledge
 code, not the model, runs the command: only if it does what the lesson says is the candidate **published**
 (``brain_publish_knowledge``, valid ``VALID_DAYS``), superseding an earlier lesson with the same key. A lesson whose
 command doesn't reproduce stays a candidate, and the proposer is told why.
+
+**Recheck** (``recheck``) re-runs the check of every *stale* lesson, as ``neurons.hygiene`` finds them: proven at a
+commit other than ``HEAD``, or expiring within a week. A check that still holds publishes the lesson again at ``HEAD``
+(superseding the old one); one that no longer holds revokes it (``brain_revoke_knowledge``, admin, called by this code
+only), so a session is never told what is no longer true.
 
 **Recall** (``recall``, used by the ``prompt`` hook) reads the published lessons on the first prompt of each session and
 whenever one was published since: each lesson through ``brain_resolve_knowledge``, so a key whose lessons disagree is
@@ -91,8 +97,9 @@ def _published(graph):
             and now < item["approval"]["valid_until"]}
 
 
-def propose(key, text, check, expect, root, directory, brain=None):
-    """Observe the lesson as a candidate, run its check, publish it if the check holds. Returns a report."""
+def propose(key, text, check, expect, root, directory, brain=None, proof=None):
+    """Observe the lesson as a candidate, run its check, publish it if the check holds. Returns a report. ``proof``, a
+    ``confirm`` result for this ``HEAD``, spares running the check again."""
     if not KEY.fullmatch(key):
         raise ValueError("key: 3 to 80 of a-z 0-9 : . _ -, starting with a letter or digit")
     if not text.strip() or len(text) > 300:
@@ -109,7 +116,7 @@ def propose(key, text, check, expect, root, directory, brain=None):
     ok, candidate = brain.call("brain_observe_knowledge", {"event": event, "subject": SUBJECT})
     if not ok:
         raise ValueError(f"the brain refused the proposal: {candidate.get('code')}")
-    held, account = confirm(check, expect, root)
+    held, account = proof or confirm(check, expect, root)
     report = {"key": key, "id": candidate["id"], "confirmed": held, "run": account, "published": False}
     if not held:
         report["why"] = f"the check did not {expect.replace('-', ' ')} {account}; the lesson stays a candidate"
@@ -125,6 +132,41 @@ def propose(key, text, check, expect, root, directory, brain=None):
     if not ok:
         report["why"] = f"publish refused: {published.get('code')}"
     return report
+
+
+def recheck(root, directory, brain=None):
+    """Prove every stale lesson again at ``HEAD``: publish it again if its check holds, revoke it if not. Returns one
+    report per lesson rechecked: ``{"key", "id", "stale", "confirmed", "run", "action": "republished"|"revoked"|
+    "refused", ...}``."""
+    if not os.path.isdir(directory):
+        return []
+    from neurons import hygiene
+    sha = head(root)
+    graph = open_brain(directory, read_only=True)
+    stale = [lesson for lesson in hygiene.report(graph, head=sha)["lessons"] if lesson["stale"]]
+    reports = []
+    for lesson in stale:
+        report = {"key": lesson["key"], "id": lesson["id"], "stale": lesson["stale"]}
+        if lesson["expect"] not in EXPECT or not lesson["check"]:
+            report.update(confirmed=False, run="no check to run")
+            held, account = False, report["run"]
+        else:
+            held, account = confirm(lesson["check"], lesson["expect"], root)
+            report.update(confirmed=held, run=account)
+        brain = brain or Brain(directory, source="learn", admin=True)
+        if held:
+            published = propose(lesson["key"], lesson["text"], lesson["check"], lesson["expect"], root, directory,
+                                brain=brain, proof=(held, account))
+            report.update(action="republished" if published["published"] else "refused", new_id=published["id"])
+            if not published["published"]:
+                report["why"] = published.get("why")
+        else:
+            ok, result = brain.call("brain_revoke_knowledge", {"id": lesson["id"]})
+            report["action"] = "revoked" if ok else "refused"
+            if not ok:
+                report["why"] = f"revoke refused: {result.get('code')}"
+        reports.append(report)
+    return reports
 
 
 def recall(directory, root=None):
@@ -166,6 +208,8 @@ def main(argv=None):
     cmd.add_argument("--expect", required=True, choices=EXPECT)
     listing = sub.add_parser("list", help="the lessons a session is told")
     listing.add_argument("--json", action="store_true")
+    again = sub.add_parser("recheck", help="re-run the check of every stale lesson: publish it again or revoke it")
+    again.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     root = os.getcwd()
     directory = shared_brain(root)
@@ -173,6 +217,20 @@ def main(argv=None):
         lessons = recall(directory, root)
         print(json.dumps(lessons, indent=2) if args.json else (recall_text(lessons) or "no lessons yet"))
         return 0
+    if args.command == "recheck":
+        try:
+            reports = recheck(root, directory)
+        except (ValueError, subprocess.SubprocessError, OSError) as error:
+            print(f"recheck failed: {error}", file=sys.stderr)
+            return 2
+        if args.json:
+            print(json.dumps(reports, indent=2))
+        else:
+            for r in reports:
+                print(f"{r['action']:<11} {r['key']} ({', '.join(r['stale'])}): {r['run']}"
+                      + (f"; {r['why']}" if r.get("why") else ""))
+            print(f"{len(reports)} stale lesson(s) rechecked" if reports else "no stale lessons")
+        return 0 if all(r["action"] != "refused" for r in reports) else 1
     try:
         report = propose(args.key, args.text, args.check, args.expect, root, directory)
     except (ValueError, subprocess.SubprocessError, OSError) as error:

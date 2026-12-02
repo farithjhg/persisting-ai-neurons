@@ -24,7 +24,14 @@ With the brain's MCP journal (``journal=``), the tools are judged too, as the ro
 - ``failing_tool``: at least ``FAILING_MIN`` calls and more than ``FAILING_SHARE`` of them errors, vetoes not counted
   (a veto is the tool working): its contract or description misleads the model.
 
-``report(graph)`` returns ``{"ok", "findings", "learning"}``, plus ``"tools"`` with a journal; ``learning`` holds the outcome counts behind the first
+Lessons, the knowledge a repo brain keeps under the subject ``repo`` (``examples/repo_brain/learn.py``), are listed
+under ``"lessons"`` and judged too:
+
+- ``stale_lesson``: a published lesson proven at a commit other than ``head`` (when ``head=`` is given; ``info``), or
+  expired or expiring within ``EXPIRING_DAYS`` (``warn``): ``learn recheck`` proves it again or revokes it.
+- ``unproven_candidate``: a lesson observed and never published (its check did not hold): ``info``.
+
+``report(graph)`` returns ``{"ok", "findings", "learning", "lessons"}``, plus ``"tools"`` with a journal; ``learning`` holds the outcome counts behind the first
 check, so a console can chart them. ``python -m neurons.maintain hygiene --brain DIR`` runs it read-only.
 """
 
@@ -41,6 +48,8 @@ MAX_OPEN_DAYS = 7.0
 UNUSED_SESSIONS = 10
 FAILING_MIN = 10
 FAILING_SHARE = 0.5
+LESSON_SUBJECT = "repo"
+EXPIRING_DAYS = 7.0
 STANDALONE = {CONSTRAINT, SIGNAL, "pack_manifest", "pack"}
 
 
@@ -143,10 +152,51 @@ def _tool_findings(usage):
     return out
 
 
-def report(graph, max_open_days=MAX_OPEN_DAYS, standalone=STANDALONE, journal=None):
-    """The brain's hygiene findings (see the module). Reads only; holds the brain's lock while it reads."""
+def _lessons(graph, head=None, subject=LESSON_SUBJECT):
+    """Every knowledge item kept under ``subject``, newest first, and the findings about them."""
+    from .knowledge import REGISTRY
+    node = graph.node(REGISTRY)
+    items = (node.props.get("items") or {}).values() if node is not None else ()
+    now, lessons, findings = graph.clock(), [], []
+    for item in items:
+        if item.get("subject") != subject:
+            continue
+        event, approval = item["event"], item.get("approval") or {}
+        claim, value = event["claim"], event["claim"].get("value")
+        value = value if isinstance(value, dict) else {"text": value}
+        state, valid_until = item["state"], approval.get("valid_until")
+        if state == "published" and valid_until is not None and now >= valid_until:
+            state = "expired"
+        lesson = {"id": item["id"], "key": claim["key"], "text": value.get("text"), "check": value.get("check"),
+                  "expect": value.get("expect"), "revision": event["source"].get("revision"),
+                  "observed_at": event["observed_at"], "valid_until": valid_until, "state": state, "stale": []}
+        if item["state"] == "published":
+            if valid_until is not None and valid_until - now < EXPIRING_DAYS * 86400:
+                days = (valid_until - now) / 86400
+                lesson["stale"].append("expired" if days <= 0 else "expiring")
+                findings.append(_finding("stale_lesson", lesson["key"], "expired" if days <= 0 else
+                                         f"expires in {days:.1f} days; recheck proves it again or revokes it",
+                                         id=item["id"], valid_until=valid_until))
+            if head and lesson["revision"] != head:
+                lesson["stale"].append("moved")
+                findings.append(_finding("stale_lesson", lesson["key"], f"proven at {str(lesson['revision'])[:7]}, "
+                                         f"HEAD is {head[:7]}; recheck proves it again or revokes it", severity="info",
+                                         id=item["id"], revision=lesson["revision"], head=head))
+        elif item["state"] == "candidate":
+            findings.append(_finding("unproven_candidate", lesson["key"], "observed but never published: its check "
+                                     "did not hold", severity="info", id=item["id"], revision=lesson["revision"]))
+        lessons.append(lesson)
+    lessons.sort(key=lambda lesson: (lesson["key"], -lesson["observed_at"]))
+    return lessons, findings
+
+
+def report(graph, max_open_days=MAX_OPEN_DAYS, standalone=STANDALONE, journal=None, head=None):
+    """The brain's hygiene findings (see the module). Reads only; holds the brain's lock while it reads. ``head``, the
+    repository's current commit, lets a lesson proven elsewhere be found stale."""
     findings = []
     with graph.lock:
+        lessons, lesson_findings = _lessons(graph, head)
+        findings.extend(lesson_findings)
         learning = _learning(graph)
         if learning["settled"] >= STARVED_MIN and (learning["taught_share"] or 0.0) < STARVED_SHARE:
             findings.append(_finding(
@@ -183,7 +233,7 @@ def report(graph, max_open_days=MAX_OPEN_DAYS, standalone=STANDALONE, journal=No
                     and nid != COUNTER and not nid.startswith("pack:"):
                 findings.append(_finding("orphan", nid, f"a {node.layer} {node.type!r} neuron no synapse touches",
                                          severity="info"))
-    out = {"learning": learning}
+    out = {"learning": learning, "lessons": lessons}
     if journal is not None:
         out["tools"] = tool_usage(journal)
         findings.extend(_tool_findings(out["tools"]))

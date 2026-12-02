@@ -69,6 +69,8 @@ test('the endpoint needs the console session and serves journal and weights read
     assert.deepEqual(body.entries.map(entry => entry.error?.code ?? 'ok'), ['ok', 'vetoed']);
     assert.ok(body.next > 0);
     assert.deepEqual(body.learned, []);
+    assert.deepEqual(body.lessons, [], 'no lessons in a brain that never learned one');
+    assert.match(body.head ?? '', /^[0-9a-f]{40}$/, 'judged against the repository HEAD');
     assert.equal(body.learned_error, null);
     assert.equal(body.hygiene.ok, true, 'the brain health report comes with the weights');
     assert.equal(body.hygiene.learning.settled, 0);
@@ -79,4 +81,33 @@ test('the endpoint needs the console session and serves journal and weights read
       assert.equal(off.configured, false);
     } finally { none.close(); }
   } finally { server.close(); done(); }
+});
+
+test('lessons come with the hygiene report: key, text, commit, expiry, state, and the stale ones found', async () => {
+  const { directory, done } = brain();
+  try {
+    const root = fileURLToPath(new URL('../../..', import.meta.url));
+    const made = spawnSync('python3', ['-c', [
+      'import sys, time', 'from neurons import open_brain', 'from neurons.knowledge import KnowledgeBrain',
+      'k = KnowledgeBrain(open_brain(sys.argv[1]))', 'now = time.time()',
+      'def lesson(key, rev, days=None):',
+      '    v = {"text": key + " holds.", "check": "true", "expect": "pass"}',
+      '    e = {"event_id": key, "source": {"id": "t", "revision": rev}, "observed_at": now - 1, "claim": {"key": key, "kind": "fact", "value": v}}',
+      '    i = k.observe(e, subject="repo")["id"]',
+      '    if days: k.publish(i, valid_until=now + days * 86400)',
+      'lesson("verify:here", "abc1234", 30)', 'lesson("verify:moved", "0ld0000", 30)', 'lesson("known-failure:never", "abc1234")'].join('\n'), directory],
+      { cwd: root, encoding: 'utf8' });
+    assert.equal(made.status, 0, made.stderr);
+    const { lessons, hygiene, head, error } = await readLearned(directory, { head: 'abc1234' });
+    assert.equal(error, null);
+    assert.equal(head, 'abc1234');
+    assert.deepEqual(lessons.map(l => [l.key, l.state, l.revision, l.stale]), [
+      ['known-failure:never', 'candidate', 'abc1234', []], ['verify:here', 'published', 'abc1234', []], ['verify:moved', 'published', '0ld0000', ['moved']]]);
+    assert.equal(lessons[1].text, 'verify:here holds.');
+    assert.ok(lessons[1].valid_until > Date.now() / 1000 + 29 * 86400);
+    assert.equal(hygiene.lessons, undefined, 'lessons are served once, beside the report');
+    assert.deepEqual(hygiene.findings.map(f => [f.kind, f.subject]).sort(), [['stale_lesson', 'verify:moved'], ['unproven_candidate', 'known-failure:never']]);
+    const unjudged = await readLearned(directory, { head: null });
+    assert.deepEqual(unjudged.lessons.find(l => l.key === 'verify:moved').stale, [], 'no head, no commit to judge against');
+  } finally { done(); }
 });

@@ -56,6 +56,49 @@ class LearnTest(unittest.TestCase):
         self.assertFalse(os.path.exists(self.brain))
 
 
+class RecheckTest(unittest.TestCase):
+    """A lesson proven at an older commit is proven again at HEAD: published anew if its check still holds, revoked
+    if not. A fresh lesson is left alone."""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix="repo-brain-recheck-")
+        self.addCleanup(shutil.rmtree, self.root, True)
+        self.repo, self.brain = os.path.join(self.root, "repo"), os.path.join(self.root, "brain")
+        os.makedirs(self.repo)
+        self.git("init", "-q")
+        Path(self.repo, "keep").write_text("x")
+        Path(self.repo, "gone").write_text("x")
+        self.commit("one")
+
+    def git(self, *args):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args], cwd=self.repo,
+                       check=True, capture_output=True)
+
+    def commit(self, message):
+        self.git("add", "-A")
+        self.git("commit", "-q", "--allow-empty", "-m", message)
+
+    def test_stale_lessons_are_proven_again_or_revoked(self):
+        for key, check in (("verify:keep", "test -e keep"), ("verify:gone", "test -e gone")):
+            self.assertTrue(learn.propose(key, f"{key} holds.", check, "pass", self.repo, self.brain)["published"])
+        self.assertEqual(learn.recheck(self.repo, self.brain), [], "nothing is stale at the commit it was proven at")
+        Path(self.repo, "gone").unlink()
+        self.commit("two")
+        reports = {r["key"]: r for r in learn.recheck(self.repo, self.brain)}
+        self.assertEqual((reports["verify:keep"]["action"], reports["verify:keep"]["stale"]), ("republished", ["moved"]))
+        self.assertEqual(reports["verify:gone"]["action"], "revoked")
+        self.assertFalse(reports["verify:gone"]["confirmed"])
+        self.assertEqual(learn.recall(self.brain, self.repo), [("verify:keep", "verify:keep holds.", "")])
+        from neurons import hygiene
+        from neurons.store import open_brain
+        sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.repo, capture_output=True, text=True).stdout.strip()
+        states = {(l["key"], l["state"]) for l in hygiene.report(open_brain(self.brain, read_only=True), head=sha)["lessons"]}
+        self.assertEqual(states, {("verify:keep", "published"), ("verify:keep", "superseded"), ("verify:gone", "revoked")})
+        self.assertEqual(learn.recheck(self.repo, self.brain), [], "proven again: no longer stale")
+        journal = [json.loads(line) for line in Path(self.brain, "interactions.jsonl").read_text().splitlines()]
+        self.assertIn("brain_revoke_knowledge", {entry.get("tool") for entry in journal if entry.get("source") == "learn"})
+
+
 class HookTest(unittest.TestCase):
     def setUp(self):
         self.root = tempfile.mkdtemp(prefix="repo-brain-learn-hook-")
