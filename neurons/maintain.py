@@ -7,6 +7,7 @@
     python -m neurons.maintain export --brain DIR --out F [--knowledge-only]   one compressed, checksummed file
     python -m neurons.maintain import --brain NEWDIR --from F                  restore it into an empty directory
     python -m neurons.maintain hygiene --brain DIR          is what it knows still sound? findings, read-only
+    python -m neurons.maintain map --brain DIR              every neuron, synapse, episode and lesson, read-only
     python -m neurons.maintain token-hash < token                              a caller's hash for NEURONS_CALLERS_FILE
 """
 
@@ -31,6 +32,8 @@ def main(argv=None):
     cmd.add_argument("--brain", required=True, help="the brain directory")
     cmd.add_argument("--hygiene", action="store_true", help="add the hygiene report under \"hygiene\"")
     cmd = sub.add_parser("hygiene", help="is what the brain knows still sound? findings only, read-only (no lock)")
+    cmd.add_argument("--brain", required=True, help="the brain directory")
+    cmd = sub.add_parser("map", help="every neuron, synapse, episode and lesson as JSON, read-only (no lock)")
     cmd.add_argument("--brain", required=True, help="the brain directory")
     cmd = sub.add_parser("verify", help="check every checksum and replay the brain, read-only (no lock)")
     cmd.add_argument("--brain", required=True, help="the brain directory")
@@ -61,6 +64,10 @@ def main(argv=None):
         return 0
     if not os.path.isdir(args.brain):
         parser.error(f"{args.brain}: no such brain directory")
+    if args.command == "map":
+        from .brainmap import brain_map
+        print(json.dumps(brain_map(open_brain(args.brain, read_only=True)), sort_keys=True))
+        return 0
     if args.command == "verify":
         report = verify(args.brain)
         print(json.dumps(report, sort_keys=True))
