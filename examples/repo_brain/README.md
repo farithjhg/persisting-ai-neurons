@@ -102,6 +102,18 @@ tasks whose priors are wrong for some areas: told only about catches, the brain 
 defects caught, the same as the priors); told about misses too, it gets close to the best check (72.0% when every miss
 is reported, against an oracle's 75.0%); with the runner's cross-check and no reviewer, 55.5%.
 
+## Changing the pack: replay before promoting
+
+```bash
+python3 -m examples.repo_brain.replay [--base HEAD] [--fail-on-change]
+```
+
+A change to `pack.json` changes what the brain vetoes and suggests from then on. The replay sends every episode call
+in the brain's journal to two fresh in-memory brains, one seeded with the pack at `HEAD` and one with the working copy,
+and lists each commit whose veto flips and each suggestion whose winner changes. A settle is replayed only where the
+winner is the one recorded, since an outcome seen for one check teaches nothing about another. Nothing is written;
+`--fail-on-change` makes it a CI gate, and the reviewer of the pack change reads the list.
+
 ## How a harness task uses it
 
 `.claude/harness/PROTOCOL.md` ("Brain") is the procedure. In short:

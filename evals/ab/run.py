@@ -148,7 +148,9 @@ def changed_files(tree):
         if entry[0] in "RC":  # a rename's source follows it
             paths.append(fields[i])
             i += 1
-    return sorted(set(paths))
+    linked = {p for p in paths if os.path.basename(p.rstrip("/")) == "node_modules"
+              and os.path.islink(os.path.join(tree, p.rstrip("/")))}  # the harness's own links (link_installed)
+    return sorted(set(paths) - linked)
 
 
 def passes(cmd, tree):
@@ -197,21 +199,33 @@ def _lines(path, offset):
     return rows, offset + len(data)
 
 
-def usage(trace_rows, journal_rows):
-    """How a session used the brain: hook runs by mode, vetoes, brain calls by source and the agent's tools."""
+def usage(trace_rows, journal_rows, session=None):
+    """How a session used the brain: hook runs by mode, vetoes, brain calls by source and the agent's tools. With
+    ``session`` (Claude's session id), hook runs of anything else (a test suite the session ran spawns hooks too) are
+    left out, and the hook's brain calls are counted from the trace, not the journal those tests may share."""
+    if session is not None:
+        trace_rows = [row for row in trace_rows if row.get("session") == session]
     hooks = {}
     for row in trace_rows:
         hooks[row.get("mode")] = hooks.get(row.get("mode"), 0) + 1
     by_source, agent_tools = {}, {}
     for row in journal_rows:
         source = row.get("source") or "agent"
+        if row.get("tool") == "initialize" or (session is not None and source == "hook"):
+            continue  # the server starting is not a call; the hook's calls come from the trace
         by_source[source] = by_source.get(source, 0) + 1
-        if source == "agent" and row.get("tool") != "initialize":
+        if source == "agent":
             agent_tools[row["tool"]] = agent_tools.get(row["tool"], 0) + 1
-    vetoes = sum(1 for row in journal_rows if (row.get("error") or {}).get("code") == "vetoed")
+    if session is not None:
+        calls = sum(row.get("brain_calls", 0) for row in trace_rows)
+        if calls:
+            by_source["hook"] = calls
+    vetoed = [row for row in journal_rows if (row.get("error") or {}).get("code") == "vetoed"]
+    hook_vetoes = sum(1 for r in trace_rows if r.get("status") == 2)
+    vetoes = len(vetoed) if session is None else hook_vetoes + sum(1 for r in vetoed if r.get("source") != "hook")
     settled = [row.get("args", {}).get("outcome") for row in journal_rows
                if row.get("tool") == "brain_settle" and row.get("ok")]
-    return {"hooks": hooks, "hook_vetoes": sum(1 for r in trace_rows if r.get("status") == 2), "vetoes": vetoes,
+    return {"hooks": hooks, "hook_vetoes": hook_vetoes, "vetoes": vetoes,
             "brain_calls": by_source, "agent_tools": agent_tools, "settled": settled}
 
 
@@ -241,7 +255,7 @@ def session(task, arm, tree, brain, model, keep):
                claude_exit=proc.returncode, errored=proc.returncode != 0 or bool(out.get("is_error")))
     trace_rows, _ = _lines(trace, trace_at)
     journal_rows, _ = _lines(journal, journal_at)
-    row["brain"] = usage(trace_rows, journal_rows)
+    row["brain"] = usage(trace_rows, journal_rows, session=out.get("session_id"))
     return row, out
 
 
