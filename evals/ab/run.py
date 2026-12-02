@@ -8,8 +8,9 @@ Each task runs ``--repeats`` times in each arm, in a fresh ``git worktree`` of `
 
 - **brain**: the repository as it is: the repo-brain hooks, and the ``repo-brain`` MCP server given explicitly
   (``--mcp-config``), so ``-p`` mode needs no approval. One brain per arm and repeat (``NEURONS_REPO_BRAIN``), primed
-  first with ``--lessons`` (``evals/ab/prime.py``: what a used brain would have learned) and carried across the
-  repeat's tasks in order.
+  first with ``--lessons`` (``evals/ab/prime.py``: what a used brain would have learned: check routing, and knowledge
+  lessons published only if their check holds, as the stop hook's proposals are) and carried across the repeat's
+  tasks in order.
 - **control**: the same worktree with the repo-brain hooks removed from ``.claude/settings.json`` and no MCP server.
 
 Both arms run with ``--strict-mcp-config`` and ``--setting-sources project``, so the user's own MCP servers, hooks and
@@ -337,8 +338,9 @@ def main(argv=None):
     if pending:
         print("refused: the sessions run HEAD's code, and these differ here (commit them first): " + ", ".join(pending))
         return 2
-    from evals.ab.prime import load_lessons, prime
+    from evals.ab.prime import load_knowledge, load_lessons, prime, prime_knowledge
     lessons = [] if args.lessons == "none" else load_lessons(args.lessons)
+    knowledge = [] if args.lessons == "none" else load_knowledge(args.lessons)
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     out_dir = os.path.join(args.out, stamp)
     os.makedirs(os.path.join(out_dir, "sessions"), exist_ok=True)
@@ -347,9 +349,14 @@ def main(argv=None):
         for arm in ARMS:
             brain = os.path.join(out_dir, "brains", f"{arm}-{repeat}")
             os.makedirs(brain, mode=0o700, exist_ok=True)
-            if arm == "brain" and lessons:
+            if arm == "brain" and (lessons or knowledge):
+                primed = {"routing": prime(brain, lessons), "knowledge": prime_knowledge(brain, knowledge, ROOT)}
                 with open(os.path.join(out_dir, f"primed-{repeat}.json"), "w", encoding="utf-8") as f:
-                    json.dump(prime(brain, lessons), f, indent=2)
+                    json.dump(primed, f, indent=2)
+                unproven = [r["key"] for r in primed["knowledge"] if not r["published"]]
+                if unproven:
+                    print(f"refused: these lessons no longer hold, so the brain arm would not know them: {unproven}")
+                    return 2
             for task in tasks:
                 base, tree = worktree(arm)
                 try:

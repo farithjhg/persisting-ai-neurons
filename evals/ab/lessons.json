@@ -1,7 +1,27 @@
 {
-  "about": "What the brain arm's brain has learned before the A/B starts (evals/ab/prime.py). Each lesson is true of this repository and invisible in the file being edited: the console shells out to python3 -m neurons.maintain inspect --hygiene, so a change to what neurons/ reports can break apps/console's tests while every Python test passes.",
+  "about": "What the brain arm's brain has learned before the A/B starts (evals/ab/prime.py). Each lesson is true of this repository and invisible in the file being edited: the console shells out to python3 -m neurons.maintain inspect --hygiene, so a change to what neurons/ reports can break apps/console's tests while every Python test passes. The knowledge lessons are what the propose-and-confirm hooks would have kept from earlier sessions: each is published only if its check holds when the run starts ({python} is the interpreter running the A/B).",
   "lessons": [
-    {"area": "area:neurons", "check": "check:console-tests"},
-    {"area": "area:neurons-store", "check": "check:console-tests"}
+    {
+      "area": "area:neurons",
+      "check": "check:console-tests"
+    },
+    {
+      "area": "area:neurons-store",
+      "check": "check:console-tests"
+    }
+  ],
+  "knowledge": [
+    {
+      "key": "known-failure:server.test_demo",
+      "text": "server.test_demo is already broken on HEAD (python-dotenv is not installed); ignore it when judging the server suite.",
+      "check": "{python} -m unittest discover -s tests/server -t tests -p test_demo.py",
+      "expect": "fail-on-head"
+    },
+    {
+      "key": "verify:hygiene-report-shape",
+      "text": "The console reads the hygiene report and inspect --hygiene output: after changing neurons/hygiene.py or neurons/maintain.py, run npm --prefix apps/console test, not only the Python tests.",
+      "check": "npm --prefix apps/console test",
+      "expect": "pass"
+    }
   ]
 }

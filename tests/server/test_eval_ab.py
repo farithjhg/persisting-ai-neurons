@@ -155,6 +155,16 @@ class PrimeTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             prime.prime(directory, [{"area": "area:docs", "check": "check:console-tests"}])
 
+    def test_knowledge_lessons_are_published_only_if_their_check_holds(self):
+        directory = os.path.join(tempfile.mkdtemp(prefix="ab-prime-k-"), "brain")
+        self.addCleanup(shutil.rmtree, os.path.dirname(directory), True)
+        reports = prime.prime_knowledge(directory, [
+            {"key": "trap:x", "text": "x fails.", "check": "{python} -c 'raise SystemExit(1)'", "expect": "fail"},
+            {"key": "trap:y", "text": "y fails.", "check": "{python} -c 'pass'", "expect": "fail"}], str(ROOT))
+        self.assertEqual([r["published"] for r in reports], [True, False])
+        for lesson in prime.load_knowledge(run.ROOT + "/evals/ab/lessons.json"):
+            self.assertEqual(set(lesson), {"key", "text", "check", "expect"})
+
 
 if __name__ == "__main__":
     unittest.main()
