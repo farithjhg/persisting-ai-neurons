@@ -84,10 +84,16 @@ def diagnose(root):
     try:
         with open(os.path.join(root, ".claude", "settings.json"), encoding="utf-8") as f:
             hooks = json.load(f).get("hooks", {})
-        commands = " ".join(h["command"] for entries in hooks.values() for e in entries for h in e.get("hooks", []))
-        missing = [m for m in ("pre", "post", "bash-pre", "bash", "start", "end", "prompt", "stop")
-                   if not re.search(rf"examples\.repo_brain\.hook {re.escape(m)}(?![\w-])", commands)]
-        results.append(_check("hooks", not missing, "edits, shell commands and the session go through the brain"
+        def runs(event, mode, every_tool=False):
+            return any(re.search(rf"examples\.repo_brain\.hook {re.escape(mode)}(?![\w-])", h.get("command", ""))
+                       and (not every_tool or e.get("matcher") == "*")
+                       for e in hooks.get(event, []) for h in e.get("hooks", []))
+        wanted = [("PreToolUse", "gate", True), ("PostToolUse", "observe", True),
+                  ("PostToolUseFailure", "observe", True), ("SessionStart", "start", False),
+                  ("SessionEnd", "end", False), ("UserPromptSubmit", "prompt", False), ("Stop", "stop", False)]
+        missing = [f"{mode} on {event}" + (" for every tool" if every else "") for event, mode, every in wanted
+                   if not runs(event, mode, every)]
+        results.append(_check("hooks", not missing, "every tool call and the session go through the brain"
                               if not missing else f"missing: {', '.join(missing)}",
                               "restore the repo-brain hooks in .claude/settings.json"))
     except (OSError, ValueError) as error:

@@ -35,7 +35,7 @@ then answers `busy`. A shared brain compacts itself once its log passes 5000 eve
 - **Areas**: FACT `area:<name>` neurons with a `paths` prop. They are `area:neurons`, `area:neurons-store`
   (`store.py`, `maintain.py`, `graph.py`), `area:neurons-api` (`server.py`, `mcp.py`), `area:apps`,
   `area:project` (`pyproject.toml`, `.mcp.json`, `.gitignore`, `.github/`, `lessons.jsonl`), `area:examples`,
-  `area:tests`, `area:docs`, `area:harness-spec` (GOAL,
+  `area:tests`, `area:docs`, `area:wiring` (`.claude/settings.json`, guarded like the gate), `area:harness-spec` (GOAL,
   PLAN, STATUS, dod.sh) and `area:harness-gate` (`.harness/active`, `.harness/.approved`,
   `.claude/harness/approve.sh`).
 - **Scopes**: one `scope:<name>` per area, linked by `area:<name> -in_scope-> scope:<name>`.
@@ -136,6 +136,18 @@ The A/B showed the agent never calls the brain's tools on its own, so lessons go
   and commit; a revoked one is removed. A session whose brain has not proved a committed lesson is briefed with it
   marked as such; `learn sync` proves them into this brain through the same gate; `learn verify` re-proves the file
   with no brain, and CI (`.github/workflows/lessons.yml`) runs it on every push and pull request.
+
+## The gate: every tool call, fail closed
+
+`.claude/settings.json` sends every tool call through `python3 -m examples.repo_brain.hook gate` (`PreToolUse`,
+matcher `*`) and every result through `hook observe` (`PostToolUse` and `PostToolUseFailure`, `*`). The gate classifies
+each call as a **read** (no side effect outside the session), an **act** (edits, commands, web fetches, other MCP
+servers' tools, subagents, unknown tools) or **brain** (the repo-brain server's own tools), logs it with its decision
+to `<brain>/gate.jsonl`, and runs the edit and command checks above. When an act needed the brain and it could not
+answer (busy for 5 s, broken, an unreadable call), the act is **refused**; a read still runs, logged `unchecked`. A
+human who has to work while the brain is down starts Claude Code with `NEURONS_FAIL_OPEN=1`. The wiring itself is
+`area:wiring`, guarded by `constraint:human-only`: an agent's edit of it is refused, and a command that changes it is
+reported to revert. See [docs/ORCHESTRATOR_CONTRACT.md](../../docs/ORCHESTRATOR_CONTRACT.md) for what remains.
 
 ## Settling from the agent's own check runs
 
